@@ -1,0 +1,231 @@
+{
+  "revision": "e3453a686f54a7936d8b745175ce909eeb078784",
+  "purpose": "Restore exact pre-telemetry runtime bytes for historical evidence verification",
+  "files": {
+    "scripts/public_ci_report.py": {
+      "original_sha256": "143dfce1f5cae17c81ec8259651ac06c9c232dde4e69183d6ccb5d3e8f50d538",
+      "patched_sha256": "53e1d5ac11b71ec15880d56654ac59ae37d40a10d8375f1bb8003faa6e65e0f9",
+      "reverse_edits": [
+        [
+          13,
+          13,
+          "import math\n"
+        ],
+        [
+          14,
+          15,
+          ""
+        ],
+        [
+          27,
+          28,
+          ""
+        ],
+        [
+          174,
+          181,
+          ""
+        ],
+        [
+          182,
+          194,
+          ""
+        ],
+        [
+          205,
+          206,
+          "    result = float(value)\n    if not math.isfinite(result) or not 0 <= result <= MAX_DURATION_SECONDS:\n        return None\n    return round(result, 3)\n"
+        ],
+        [
+          221,
+          296,
+          ""
+        ],
+        [
+          302,
+          306,
+          ""
+        ],
+        [
+          362,
+          364,
+          "        timestamp = event[\"cooldown_until\"]\n        if name is None or not isinstance(timestamp, str) or len(timestamp) > 35:\n            return None\n        try:\n            deadline = datetime.fromisoformat(timestamp)\n            if deadline.tzinfo is None:\n                return None\n            canonical = deadline.astimezone(timezone.utc).isoformat()\n        except (OverflowError, ValueError):\n"
+        ],
+        [
+          390,
+          399,
+          ""
+        ]
+      ]
+    },
+    "scripts/run_public_ci_step.py": {
+      "original_sha256": "3e40917ca7362deb7f4360a07542576d3ea3a74da1ece169cf275453d925776b",
+      "patched_sha256": "0a7756f3b80a26581c6b892ea2ce3ebb9a99542f9ae0ba29c9ab127fbc6ad99c",
+      "reverse_edits": [
+        [
+          7,
+          8,
+          ""
+        ],
+        [
+          12,
+          13,
+          ""
+        ],
+        [
+          25,
+          26,
+          ""
+        ],
+        [
+          29,
+          30,
+          ""
+        ],
+        [
+          95,
+          97,
+          ""
+        ],
+        [
+          123,
+          132,
+          "                    if event is None or len(events) >= MAX_EVENTS:\n"
+        ],
+        [
+          135,
+          136,
+          ""
+        ],
+        [
+          170,
+          207,
+          ""
+        ],
+        [
+          211,
+          219,
+          ""
+        ],
+        [
+          245,
+          253,
+          "        if event_type == \"run_start\":\n"
+        ],
+        [
+          376,
+          380,
+          ""
+        ]
+      ]
+    },
+    "scripts/update_student_dashboard.py": {
+      "original_sha256": "5cf1200fb84b788e7d91c01829e8a2d9f31aa005097da45db749102abef4cc7a",
+      "patched_sha256": "ee10690a65b9db541301bff879332e8840f1f660e7a1ae91ed5b7037b7b6eb71",
+      "reverse_edits": [
+        [
+          35,
+          36,
+          ""
+        ],
+        [
+          188,
+          189,
+          ""
+        ],
+        [
+          196,
+          197,
+          ""
+        ],
+        [
+          329,
+          330,
+          ""
+        ],
+        [
+          358,
+          367,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/scanner.py": {
+      "original_sha256": "b1dd6c8b1b977127d7e45c722c82929d6b48ff0b5f61c276c6c32621437451e8",
+      "patched_sha256": "3e807bf38d87246f7bc2cd6b5376239e1b46fe5b89de707fff055d190890135e",
+      "reverse_edits": [
+        [
+          85,
+          91,
+          "from src.scraper.company_careers.workday_throttle import WorkdayRateLimit, WorkdayRedirect\n"
+        ],
+        [
+          254,
+          255,
+          ""
+        ],
+        [
+          279,
+          280,
+          ""
+        ],
+        [
+          349,
+          358,
+          ""
+        ],
+        [
+          456,
+          461,
+          ""
+        ],
+        [
+          587,
+          592,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_throttle.py": {
+      "original_sha256": "6a016f02ff10847fd13cbc7de53452928c92289b4ab1e98f52611a69fba7bb04",
+      "patched_sha256": "74caab06beae94f6c1f639f707169d91e7af7b915749cf9fcf7f02ea46fc063a",
+      "reverse_edits": [
+        [
+          35,
+          37,
+          "    def __init__(self, message, *, retry_at=None, physical_response=None, request=None):\n"
+        ],
+        [
+          41,
+          42,
+          ""
+        ],
+        [
+          94,
+          98,
+          "                    raise WorkdayRateLimit(\"Workday listing request deferred after 429s across hosts\")\n"
+        ],
+        [
+          111,
+          113,
+          ""
+        ],
+        [
+          125,
+          135,
+          "            raise WorkdayRateLimit(\"Workday HTTP 429 on this source\", retry_at=self.rejection_deadline)\n        self.throttle.admit(host)\n"
+        ],
+        [
+          136,
+          189,
+          "        response = self.send_admitted(request, **kwargs)\n        if 300 <= response.status_code < 400:\n            response.close()\n            raise WorkdayRedirect(\"Unreviewed Workday CXS redirect for \" + host, response=response, request=request)\n        if response.status_code == 429:\n            delay, self.rejection_deadline = self.throttle.throttled(\n                host, response.headers.get(\"Retry-After\")\n"
+        ],
+        [
+          190,
+          204,
+          "            response.close()\n            hint = \"\" if delay is None else f\" (Retry-After {delay:.0f}s)\"\n            raise WorkdayRateLimit(\"Workday HTTP 429 for \" + host + hint,\n                                   retry_at=self.rejection_deadline, physical_response=response, request=request)\n        return response\n"
+        ]
+      ]
+    }
+  }
+}
