@@ -312,6 +312,8 @@ class CompanyCareersTests(unittest.TestCase):
             location="Toronto, Canada",
             updated_at="2025-01-01T12:00:00+00:00",
         )
+        recent.raw_metadata["source_posted_at"] = "2026-07-28T12:00:00+00:00"
+        old.raw_metadata["source_posted_at"] = "2025-01-01T12:00:00+00:00"
         now = datetime(2026, 8, 3, tzinfo=timezone.utc)
 
         recent_score = score_student_job(

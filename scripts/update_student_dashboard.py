@@ -318,7 +318,7 @@ def run_update(args: argparse.Namespace) -> int:
         reporter.skipped_stage("google_sheets_initialization")
     else:
         with reporter.stage("google_sheets_initialization"):
-            publisher = GoogleSheetsPublisher.from_env()
+            publisher = GoogleSheetsPublisher.from_env(now_factory=lambda: as_of)
     pipeline = build_pipeline(
         args,
         targets,
@@ -330,6 +330,7 @@ def run_update(args: argparse.Namespace) -> int:
         workday_telemetry=WorkdayTelemetry(reporter.emit) if reporter.enabled else None,
     )
 
+    discovery_window_days = publisher.new_job_window_days if publisher is not None else None
     try:
         scan_started = time.monotonic()
         with reporter.stage("company_scanning"):
@@ -378,6 +379,7 @@ def run_update(args: argparse.Namespace) -> int:
                     freshness_config.retention if freshness_config else None
                 ),
                 now=as_of,
+                discovery_window_days=discovery_window_days,
             )
         summary["final_ranked_jobs"] = len(ranked_jobs)
         reporter.emit("ranking_summary", final_ranked_jobs=len(ranked_jobs))
@@ -389,6 +391,7 @@ def run_update(args: argparse.Namespace) -> int:
         with reporter.stage("supabase_synchronization"):
             sync_result = job_store.sync_student_jobs(
                 ranked_jobs,
+                discovery_window_days=discovery_window_days,
                 successful_companies=successful_companies,
                 started_at=started_at,
                 companies_checked=summary["companies_checked"],
@@ -438,7 +441,10 @@ def run_update(args: argparse.Namespace) -> int:
     if publisher is not None:
         try:
             with reporter.stage("dashboard_data_retrieval"):
-                dashboard_data = job_store.fetch_dashboard_data()
+                dashboard_data = job_store.fetch_dashboard_data(
+                    freshness_config=freshness_config,
+                    discovery_window_days=discovery_window_days,
+                )
             sheet_scan_run = _publication_preview(
                 dashboard_data.latest_scan,
                 status="publishing",

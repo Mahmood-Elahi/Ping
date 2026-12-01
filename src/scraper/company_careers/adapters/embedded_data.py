@@ -966,7 +966,8 @@ def _normalize(item: Mapping[str, Any], target: CompanyTarget, page_url: str) ->
         location=" | ".join(locations), url=url, updated_at=updated,
         source=f"embedded_data:{host}", departments=departments, offices=locations,
         raw_metadata={"platform": "javascript_embedded_data", "endpoint_variant": target.endpoint_variant,
-                      "external_job_id": external_id, "work_modes": work_modes},
+                      "external_job_id": external_id, "work_modes": work_modes,
+                      "source_posted_at": item.get("datePosted")},
     )
 
 

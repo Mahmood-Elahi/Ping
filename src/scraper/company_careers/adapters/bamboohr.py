@@ -176,7 +176,7 @@ def _normalize_summary(
         departments=[department] if department else [],
         offices=[location] if location else [],
         description=str(summary.get("description") or "").strip() or None,
-        raw_metadata={"platform": "bamboohr"},
+        raw_metadata={"platform": "bamboohr", "source_posted_at": summary.get("datePosted")},
     )
 
 
@@ -292,6 +292,7 @@ def _normalize(
         description=str(detail.get("description") or "").strip() or None,
         raw_metadata={
             "platform": "bamboohr",
+            "source_posted_at": detail.get("datePosted") or summary.get("datePosted"),
             "employment_status": str(detail.get("employmentStatusLabel") or "").strip(),
         },
     )

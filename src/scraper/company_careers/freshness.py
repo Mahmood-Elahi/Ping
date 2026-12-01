@@ -36,7 +36,8 @@ URGENCY_BANDS = ("apply_now", "high", "normal", "low", "closed")
 POSTED_METADATA_KEYS = frozenset(
     {
         "dateposted", "postedat", "posteddate", "postedon", "publishedat",
-        "publisheddate", "publicationdate", "sourcepostedat",
+        "publisheddate", "publicationdate", "sourcepostedat", "firstpublished",
+        "postingdate", "publishedon",
     }
 )
 CLOSE_METADATA_KEYS = frozenset(
@@ -185,14 +186,16 @@ def parse_source_date(value: Any, *, as_of: datetime) -> Optional[str]:
         return None
     reference = _as_utc(as_of)
     if isinstance(value, datetime):
-        return _timestamp_text(value)
+        return _timestamp_text(value) if value.tzinfo is not None else None
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, (int, float)):
-        number = float(value)
-        if number > 10_000_000_000:
-            number /= 1000
         try:
+            number = float(value)
+            if number <= 0:
+                return None
+            if abs(number) > 10_000_000_000:
+                number /= 1000
             return _timestamp_text(datetime.fromtimestamp(number, tz=timezone.utc))
         except (OSError, OverflowError, ValueError):
             return None
@@ -210,7 +213,10 @@ def parse_source_date(value: Any, *, as_of: datetime) -> Optional[str]:
     if relative:
         lowered = text.casefold()
         days = 0 if lowered == "today" else 1 if lowered == "yesterday" else int(relative.group(1))
-        return (reference.date() - timedelta(days=days)).isoformat()
+        try:
+            return (reference.date() - timedelta(days=days)).isoformat()
+        except OverflowError:
+            return None
     bounded_days = _bounded_relative_days(text)
     if bounded_days is not None:
         # Workday's "30+" label is a lower bound, not an exact timestamp.
@@ -320,10 +326,7 @@ def reconcile_lifecycle(
 
     for source_key in sorted(incoming):
         values = incoming[source_key]
-        posted_at, posted_failures, posted_status = _extract_source_date(
-            values, direct_fields=("source_posted_at", "date_posted"),
-            metadata_keys=POSTED_METADATA_KEYS, as_of=reference, kind="source_posted_at",
-        )
+        posted_at, posted_failures, posted_status = extract_posting_date(values, as_of=reference)
         closes_at, close_failures, close_status = _extract_source_date(
             values, direct_fields=("source_closes_at", "source_deadline_at"),
             metadata_keys=CLOSE_METADATA_KEYS, as_of=reference, kind="source_closes_at",
@@ -336,6 +339,9 @@ def reconcile_lifecycle(
             {"source_key": source_key, **item} for item in posted_failures + close_failures
         )
         prior = prior_jobs.get(source_key)
+        metadata = values.get("raw_metadata")
+        reposted_at = _verified_repost_date(metadata, prior, reference)
+        date_basis = "relative" if posted_status == "relative" else "absolute"
         explicit_closed = _explicitly_closed(values) or _deadline_has_passed(closes_at, reference)
         error_codes = sorted(
             {item["field"] + ":" + item["reason"] for item in posted_failures + close_failures}
@@ -346,7 +352,8 @@ def reconcile_lifecycle(
                 "first_seen_at": seen_at,
                 "last_seen_at": seen_at,
                 "first_seen_basis": first_seen_basis,
-                "source_posted_at": posted_at,
+                "source_posted_at": reposted_at or posted_at,
+                "posting_date_basis": "reposted" if reposted_at else date_basis if posted_at else None,
                 "source_closes_at": closes_at,
                 "lifecycle_status": REMOVED if explicit_closed else ACTIVE,
                 "missing_scan_count": 0,
@@ -362,8 +369,33 @@ def reconcile_lifecycle(
             old_status = entry["lifecycle_status"]
             entry.update(_descriptive_fields(source_key, values))
             entry["last_seen_at"] = seen_at
-            if posted_at is not None and entry.get("source_posted_at") is None:
+            old_date = entry.get("source_posted_at")
+            old_age = _stored_posting_age(entry, reference)
+            post_age = _hours_since(posted_at, reference)
+            repost_age = _hours_since(reposted_at, reference)
+            first_age = _hours_since(entry["first_seen_at"], reference)
+            is_repost = (
+                repost_age is not None and first_age is not None and repost_age < first_age
+                and (old_age is None or repost_age < old_age)
+            )
+            if is_repost:
+                entry["source_posted_at"] = reposted_at
+                entry["posting_date_basis"] = "reposted"
+            elif post_age is not None and (
+                first_age is None or post_age >= first_age or posted_at == old_date
+            ) and (
+                old_age is None or old_age < 0
+                or (
+                    entry.get("posting_date_basis") != "reposted"
+                    and date_basis == "absolute"
+                    and (
+                        entry.get("posting_date_basis") == "relative" or post_age >= old_age
+                        or (len(str(old_date)) == 10 and str(posted_at).startswith(str(old_date) + "T"))
+                    )
+                )
+            ):
                 entry["source_posted_at"] = posted_at
+                entry["posting_date_basis"] = date_basis
             if closes_at is not None:
                 entry["source_closes_at"] = closes_at
             entry["missing_scan_count"] = 0
@@ -374,9 +406,10 @@ def reconcile_lifecycle(
                 transition = "explicitly_closed"
             else:
                 entry["lifecycle_status"] = ACTIVE
-                transition = "rediscovered"
+                transition = "reposted" if is_repost else "rediscovered"
                 if old_status in {POSSIBLY_MISSING, REMOVED}:
-                    transition = "reappeared"
+                    if not is_repost:
+                        transition = "reappeared"
                     entry["reappeared_at"] = seen_at
                     entry["reappearance_count"] = int(entry.get("reappearance_count", 0)) + 1
         ownership = _ownership_for_entry(entry, source_key)
@@ -407,6 +440,10 @@ def reconcile_lifecycle(
                     owner["removed_at"] = owner.get("removed_at") or seen_at
                 else:
                     owner["lifecycle_status"] = POSSIBLY_MISSING
+        entry["posting_date_corrected"] = bool(
+            prior is not None and entry.get("source_posted_at")
+            and entry["source_posted_at"] != prior.get("source_posted_at")
+        )
         entry["scope_ownership"] = ownership
         _apply_aggregate_ownership(entry, seen_at=seen_at)
         state_jobs[source_key] = entry
@@ -486,51 +523,117 @@ def lifecycle_annotation(
     entry: Mapping[str, Any], *, as_of: datetime, config: FreshnessConfig
 ) -> dict[str, Any]:
     reference = _as_utc(as_of)
-    first_seen_age_hours = max(0.0, _hours_since(entry["first_seen_at"], reference) or 0.0)
-    source_age = _hours_since(entry.get("source_posted_at"), reference)
-    if source_age is not None and source_age >= 0:
-        age_hours = source_age
-        age_source = "source_posted_at"
-    else:
-        age_hours = first_seen_age_hours
-        age_source = "first_seen_at"
-    age_days = round(age_hours / 24, 3)
-    freshness_band = classify_freshness(age_hours, config)
-    lifecycle_status = str(entry["lifecycle_status"])
+    first_seen_age_hours = _hours_since(entry.get("first_seen_at"), reference)
+    urgency_discovery_age = (
+        first_seen_age_hours
+        if first_seen_age_hours is not None and first_seen_age_hours >= 0
+        and entry.get("first_seen_basis") in (None, "", "observed_at_scan")
+        else float("inf")
+    )
+    posting = posting_annotation(entry, as_of=reference, config=config)
+    age_days = posting["age_days"]
+    freshness_band = posting["freshness_band"]
+    lifecycle_status = str(entry.get("lifecycle_status") or ACTIVE)
     closes_at = entry.get("source_closes_at")
     deadline_hours = _deadline_hours(closes_at, reference)
     deadline_days = None if deadline_hours is None else round(deadline_hours / 24, 3)
     urgency_band, urgency_reasons = classify_urgency(
         lifecycle_status=lifecycle_status,
         deadline_hours_remaining=deadline_hours,
-        first_seen_age_hours=first_seen_age_hours,
+        first_seen_age_hours=urgency_discovery_age,
         age_days=age_days,
         freshness_band=freshness_band,
         config=config,
     )
     return {
         "source_key": entry["source_key"],
-        "first_seen_at": entry["first_seen_at"],
-        "last_seen_at": entry["last_seen_at"],
-        "first_seen_basis": entry["first_seen_basis"],
-        "source_posted_at": entry.get("source_posted_at"),
+        "first_seen_at": entry.get("first_seen_at"),
+        "last_seen_at": entry.get("last_seen_at"),
+        "first_seen_basis": entry.get("first_seen_basis"),
+        **posting,
+        "posting_date_basis": entry.get("posting_date_basis"),
+        "posting_date_corrected": bool(entry.get("posting_date_corrected")),
         "source_closes_at": closes_at,
         "removed_at": entry.get("removed_at"),
         "is_active": lifecycle_status != REMOVED,
         "status": "closed" if lifecycle_status == REMOVED else "active",
         "lifecycle_status": lifecycle_status,
-        "missing_scan_count": int(entry["missing_scan_count"]),
-        "age_days": age_days,
-        "first_seen_age_hours": round(first_seen_age_hours, 3),
-        "freshness_band": freshness_band,
-        "freshness_age_source": age_source,
-        "freshness_reasons": [_age_reason(age_source, age_hours), f"freshness_band_{freshness_band}"],
+        "missing_scan_count": int(entry.get("missing_scan_count") or 0),
+        "first_seen_age_hours": round(first_seen_age_hours, 3) if first_seen_age_hours is not None else None,
         "deadline_days_remaining": deadline_days,
         "urgency_band": urgency_band,
         "urgency_score": int(config.urgency.scores[urgency_band]),
         "urgency_reasons": urgency_reasons,
-        "date_parse_errors": list(entry.get("date_parse_errors") or []),
+        "date_parse_errors": sorted(set(entry.get("date_parse_errors") or []) | (
+            {"source_posted_at:unparseable"} if posting.get("posting_date_unverified") else set()
+        )),
     }
+
+
+def _verified_repost_date(
+    metadata: Any, prior: Optional[Mapping[str, Any]], as_of: datetime,
+) -> Optional[str]:
+    if not isinstance(metadata, Mapping):
+        return None
+    date_value = parse_source_date(metadata.get("source_reposted_at"), as_of=as_of)
+    if date_value and not _date_is_future(date_value, as_of):
+        return date_value
+    if not prior or prior.get("lifecycle_status") != REMOVED:
+        return None
+    # Ashby's board specifies when the listing was last published. A later
+    # publication following confirmed closure is stronger than a content edit.
+    reposted = parse_source_date(metadata.get("source_last_published_at"), as_of=as_of)
+    repost_age = _hours_since(reposted, as_of)
+    removed_age = _hours_since(prior.get("removed_at"), as_of)
+    if repost_age is not None and removed_age is not None and 0 <= repost_age < removed_age:
+        return reposted
+    return None
+
+
+def posting_annotation(
+    entry: Mapping[str, Any], *, as_of: datetime, config: FreshnessConfig,
+) -> dict[str, Any]:
+    """Compute employer posting age even when stored classification is stale."""
+    date_value = entry.get("source_posted_at")
+    age = _stored_posting_age(entry, as_of)
+    if age is None or age < 0:
+        return {
+            "source_posted_at": None, "freshness_age_source": None,
+            "age_days": None, "freshness_band": None,
+            "freshness_reasons": ["posting_date_unknown"],
+            "posting_date_unverified": date_value is not None,
+        }
+    band = classify_freshness(age, config)
+    return {
+        "source_posted_at": date_value, "freshness_age_source": "source_posted_at",
+        "age_days": round(age / 24, 3), "freshness_band": band,
+        "freshness_reasons": [f"posted_{_reason_number(age / 24)}_days_ago", f"freshness_band_{band}"],
+    }
+
+
+def _stored_posting_age(entry: Mapping[str, Any], as_of: datetime) -> Optional[float]:
+    # The previous Lever adapter copied its undocumented creation timestamp
+    # here. Keep the historical value in storage and omit it from display.
+    legacy_lever = (
+        str(entry.get("source_platform") or entry.get("source") or "").split(":")[0] == "lever"
+        and not entry.get("posting_date_basis")
+    )
+    date_value = entry.get("source_posted_at")
+    if legacy_lever or not isinstance(date_value, (str, date)):
+        return None
+    if isinstance(date_value, str) and not re.match(r"^\d{4}-\d{2}-\d{2}(?:$|[T ])", date_value):
+        return None
+    return _hours_since(date_value, as_of)
+
+
+def is_recently_discovered(entry: Mapping[str, Any], *, as_of: datetime, days: int) -> bool:
+    if entry.get("first_seen_basis") not in (None, "", "observed_at_scan"):
+        return False
+    try:
+        discovered_at = parse_reference_time(str(entry.get("first_seen_at") or ""))
+    except ValueError:
+        return False
+    return timedelta(0) <= _as_utc(as_of) - discovered_at <= timedelta(days=days)
 
 
 def classify_freshness(age_hours: float, config: FreshnessConfig) -> str:
@@ -548,7 +651,7 @@ def classify_freshness(age_hours: float, config: FreshnessConfig) -> str:
 
 def classify_urgency(
     *, lifecycle_status: str, deadline_hours_remaining: Optional[float],
-    first_seen_age_hours: float, age_days: float, freshness_band: str,
+    first_seen_age_hours: float, age_days: Optional[float], freshness_band: Optional[str],
     config: FreshnessConfig,
 ) -> tuple[str, list[str]]:
     """Classify urgency independently from candidate relevance and ranking."""
@@ -568,10 +671,14 @@ def classify_urgency(
             return "apply_now", [deadline_reason]
         if deadline_hours_remaining <= config.urgency.high_deadline_days * 24:
             return "high", [deadline_reason]
+    if age_days is not None and (
+        freshness_band in {"aging", "stale"} or age_days > config.urgency.low_after_days
+    ):
+        return "low", [f"posting_age_{_reason_number(age_days)}_days"]
     if first_seen_age_hours <= config.urgency.newly_seen_high_hours:
         return "high", [f"first_seen_{_reason_number(first_seen_age_hours)}_hours_ago"]
-    if freshness_band in {"aging", "stale"} or age_days > config.urgency.low_after_days:
-        return "low", [f"posting_age_{_reason_number(age_days)}_days"]
+    if freshness_band == "new" and age_days is not None:
+        return "high", [f"posted_{_reason_number(age_days)}_days_ago"]
     return "normal", ["no_strong_urgency_signal"]
 
 
@@ -629,6 +736,15 @@ class FreshnessRuntime:
         return rows
 
 
+def extract_posting_date(
+    values: Mapping[str, Any], *, as_of: datetime,
+) -> tuple[Optional[str], list[dict[str, str]], str]:
+    return _extract_source_date(
+        values, direct_fields=("source_posted_at", "date_posted"),
+        metadata_keys=POSTED_METADATA_KEYS, as_of=as_of, kind="source_posted_at",
+    )
+
+
 def _extract_source_date(
     values: Mapping[str, Any], *, direct_fields: tuple[str, ...],
     metadata_keys: frozenset[str], as_of: datetime, kind: str,
@@ -649,9 +765,17 @@ def _extract_source_date(
         if kind == "source_posted_at" and _date_is_future(parsed, as_of):
             failures.append({"field": kind, "reason": "future_date", "value": _safe_value(value)})
             continue
-        status = "approximate" if _bounded_relative_days(value) is not None else "parsed"
-        return parsed, failures, status
-    return None, failures, "malformed"
+        if kind == "source_posted_at" and _bounded_relative_days(value) is not None:
+            # Workday's 30+ label has no calendar date. Keep the existing
+            # retention guard for unusable dates rather than persisting a moving estimate.
+            failures.append({"field": kind, "reason": "unparseable", "value": _safe_value(value)})
+            continue
+        relative = isinstance(value, str) and re.search(
+            r"(?:today|yesterday|\d+\s+days?\s+ago)$", value.strip(), re.IGNORECASE,
+        )
+        return parsed, failures, "relative" if relative else "parsed"
+    status = "approximate" if any(_bounded_relative_days(value) is not None for _, value in candidates) else "malformed"
+    return None, failures, status
 
 
 def _metadata_date_candidates(
@@ -731,6 +855,7 @@ def _canonical_entry(raw: Mapping[str, Any], source_key: str) -> dict[str, Any]:
         "last_seen_at": raw.get("last_seen_at"),
         "first_seen_basis": str(raw.get("first_seen_basis") or "observed_at_scan"),
         "source_posted_at": raw.get("source_posted_at"),
+        "posting_date_basis": raw.get("posting_date_basis"),
         "source_closes_at": raw.get("source_closes_at") or raw.get("source_deadline_at"),
         "lifecycle_status": str(raw.get("lifecycle_status") or ACTIVE),
         "missing_scan_count": int(raw.get("missing_scan_count", raw.get("missing_successful_runs", 0)) or 0),
@@ -838,15 +963,10 @@ def _build_summary(
     return {
         "total_jobs": len(all_annotations), "current_jobs": len(current),
         **{band: freshness[band] for band in FRESHNESS_BANDS},
+        "posting_date_unknown": freshness[None],
         **{f"urgency_{band}": urgency[band] for band in URGENCY_BANDS},
         "possibly_missing": lifecycle[POSSIBLY_MISSING], "removed": lifecycle[REMOVED],
     }
-
-
-def _age_reason(source: str, age_hours: float) -> str:
-    if source == "first_seen_at":
-        return f"first_seen_{_reason_number(age_hours)}_hours_ago"
-    return f"posted_{_reason_number(age_hours / 24)}_days_ago"
 
 
 def _reason_number(value: float) -> str:

@@ -287,6 +287,7 @@ def _normalize(
         raw_metadata={
             "platform": "deel",
             "endpoint_variant": ENDPOINT_VARIANT,
+            "source_posted_at": date_posted,
             "external_job_id": job_id,
             "employment_type": posting.get("employmentType") or [],
         },

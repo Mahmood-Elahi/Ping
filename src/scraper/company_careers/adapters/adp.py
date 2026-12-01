@@ -588,6 +588,7 @@ def _normalize_wfn(
         raw_metadata={
             "platform": "adp", "endpoint_variant": WORKFORCE_NOW,
             "item_id": item_id, "external_job_id": external_id,
+            "source_posted_at": listing.get("postDate"),
             "detail_url": apply_url, "apply_url": apply_url,
             "api_detail_url": api_detail_url,
         },
@@ -615,6 +616,7 @@ def _normalize_myjobs(row: Mapping[str, Any], target: CompanyTarget) -> JobRecor
         raw_metadata={
             "platform": "adp", "endpoint_variant": MYJOBS,
             "req_id": req_id, "client_requisition_id": str(row.get("clientRequisitionID") or ""),
+            "source_posted_at": row.get("postingDate"),
             "detail_url": detail_url, "apply_url": detail_url,
         },
     )

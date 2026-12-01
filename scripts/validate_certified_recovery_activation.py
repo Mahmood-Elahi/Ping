@@ -14,6 +14,17 @@ REGISTRY = "config/target_companies.yaml"
 PROOF = ROOT / "reports/recovery-2026-11-26/verified-activation.json"
 PROOF_SHA256 = "e2731d8efe19a6286684dd909f7a667a59e115fd513e1386efe8464476ed68f2"
 
+FRESHNESS_REVISION = ROOT / "reports/posting-freshness/runtime-reversal.json"
+FRESHNESS_REVISION_SHA256 = "b8c60819c8817b86d6b632ed422950cdbd45657fc2ea87fc95f5599c86d194f7"
+
+
+@lru_cache(maxsize=1)
+def freshness_revision():
+    raw = FRESHNESS_REVISION.read_bytes()
+    if digest(raw) != FRESHNESS_REVISION_SHA256:
+        raise ValueError("Posting freshness reversal record changed")
+    return json.loads(raw)["files"]
+
 
 def digest(raw):
     return sha256(raw).hexdigest()
@@ -29,6 +40,14 @@ def proof():
 
 def before_activation(path, raw):
     """Recover historical input bytes only from an exact recognized revision."""
+    change = freshness_revision().get(path)
+    if change and digest(raw) == change["patched_sha256"]:
+        lines = raw.decode().splitlines(keepends=True)
+        for start, end, previous in reversed(change["reverse_edits"]):
+            lines[start:end] = previous.splitlines(keepends=True)
+        raw = "".join(lines).encode()
+        if digest(raw) != change["original_sha256"]:
+            raise ValueError("Posting freshness reversal does not match: " + path)
     record = proof()
     loader = record["loader_rollback"]
     if path == loader["path"] and digest(raw) == loader["after_sha256"]:

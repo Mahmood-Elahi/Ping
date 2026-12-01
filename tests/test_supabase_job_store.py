@@ -161,6 +161,9 @@ class FakeTable:
             rows = rows[:1000]
         if self.row_limit is not None:
             rows = rows[: self.row_limit]
+        if self.selected_columns and "posting_date_basis:raw_data->>posting_date_basis" in self.selected_columns:
+            for row in rows:
+                row["posting_date_basis"] = row.get("raw_data", {}).get("posting_date_basis")
         return FakeResponse(rows, count=total_count if self.request_count else None)
 
     def insert(self, row):
@@ -1642,9 +1645,9 @@ class SupabaseJobStoreTests(unittest.TestCase):
             "source_key,company,source_scope,title,location,apply_url,source_url,source_platform,"
             "first_seen_at,last_seen_at,first_seen_basis,source_posted_at,"
             "source_closes_at,removed_at,lifecycle_status,missing_successful_runs,"
-            "date_parse_errors",
+            "date_parse_errors,posting_date_basis:raw_data->>posting_date_basis",
         )
-        self.assertNotIn("raw_data", call["columns"])
+        self.assertNotIn("raw_data", call["columns"].split(","))
         self.assertNotIn("description", call["columns"])
         self.assertFalse(call["count_exact"])
         self.assertIsNone(call["range"])
@@ -1829,13 +1832,31 @@ class SupabaseJobStoreTests(unittest.TestCase):
         self.assertEqual(
             call["columns"],
             "source_key,company,title,location,apply_url,relevance_score,"
-            "positive_signals,first_seen_at,last_seen_at,source_posted_at,age_days,"
-            "status,lifecycle_status,freshness_band,urgency_band",
+            "positive_signals,first_seen_at,last_seen_at,first_seen_basis,source_posted_at,"
+            "source_closes_at,source_platform,age_days,status,lifecycle_status,freshness_band,"
+            "urgency_band,date_parse_errors,posting_date_basis:raw_data->>posting_date_basis",
         )
-        self.assertNotIn("raw_data", call["columns"])
+        self.assertNotIn("raw_data", call["columns"].split(","))
         self.assertNotIn("description", call["columns"])
         self.assertFalse(call["count_exact"])
         self.assertIsNone(call["range"])
+
+    def test_dashboard_recomputes_legacy_fresh_labels_from_stored_dates(self):
+        from src.scraper.company_careers.freshness import load_freshness_config
+
+        self.client.tracked_jobs["old"] = {
+            "source_key": "old", "company": "Example", "status": "active",
+            "first_seen_at": self.clock().isoformat(), "is_ranked_output": True,
+            "freshness_band": "fresh", "source_posted_at": (self.clock() - timedelta(days=30)).isoformat(),
+        }
+        self.client.tracked_jobs["unknown"] = {
+            **self.client.tracked_jobs["old"], "source_key": "unknown", "source_posted_at": None,
+        }
+        config = load_freshness_config()
+        self.store.retention_policy = config.retention
+        rows = self.store.fetch_dashboard_data(freshness_config=config, discovery_window_days=7).active_jobs
+        self.assertEqual([(row["freshness_band"], row["discovery_only"]) for row in rows],
+                         [("stale", True), (None, False)])
 
     def test_dashboard_keyset_rejects_duplicate_keys(self):
         duplicate_page = FakeResponse(

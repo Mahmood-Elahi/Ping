@@ -33,6 +33,18 @@ class FakeWorksheet:
         self.protected = protected
         self.clear_calls = 0
         self.update_calls = []
+        self.resize_calls = []
+        self.row_count = 100
+        self.col_count = 8
+
+    def resize(self, *, rows=None, cols=None):
+        if self.protected:
+            raise AssertionError("Protected worksheet was resized")
+        self.resize_calls.append((rows, cols))
+        if rows is not None:
+            self.row_count = rows
+        if cols is not None:
+            self.col_count = cols
 
     def clear(self):
         if self.protected:
@@ -71,6 +83,8 @@ class FakeSpreadsheet:
     def add_worksheet(self, *, title, rows, cols):
         self.add_calls.append((title, rows, cols))
         worksheet = FakeWorksheet(title, self._next_sheet_id)
+        worksheet.row_count = rows
+        worksheet.col_count = cols
         self._next_sheet_id += 1
         self.sheets[title] = worksheet
         return worksheet
@@ -275,13 +289,15 @@ class GoogleSheetsPublisherTests(unittest.TestCase):
             "Company",
             "Position",
             "Location",
-            "Freshness",
+            "Posting Age",
             "Urgency",
             "Why",
             "Apply",
         ]
         self.assertEqual(DASHBOARD_JOB_HEADERS, expected_headers)
-        self.assertEqual(new_values[0], expected_headers)
+        self.assertEqual(new_values[0], expected_headers + ["Recent Activity", "Employer Posted", "Ping Discovered"])
+        self.assertEqual(self.spreadsheet.sheets["New Jobs"].resize_calls, [(None, 11)])
+        self.assertEqual(self.spreadsheet.sheets["Applications"].resize_calls, [])
         self.assertEqual(
             [row[expected_headers.index("Company")] for row in new_values[1:]],
             ["Alpha", "Beta"],
@@ -291,7 +307,8 @@ class GoogleSheetsPublisherTests(unittest.TestCase):
             [row[expected_headers.index("Company")] for row in active_values[1:]],
             ["Old Co", "Alpha", "Beta"],
         )
-        self.assertTrue(all(len(row) == 8 for row in new_values + active_values))
+        self.assertTrue(all(len(row) == len(new_values[0]) for row in new_values))
+        self.assertTrue(all(len(row) == len(expected_headers) for row in active_values))
         beta = next(row for row in active_values[1:] if row[1] == "Beta")
         self.assertEqual(beta[expected_headers.index("Why")], "intern; software")
         self.assertEqual(beta[expected_headers.index("Apply")], "https://example.com/beta")
@@ -627,8 +644,20 @@ class GoogleSheetsPublisherTests(unittest.TestCase):
         self.publish()
         values = self.spreadsheet.sheets["Active Jobs"].values
         row = next(item for item in values[1:] if item[1] == "Beta")
-        self.assertEqual(row[DASHBOARD_JOB_HEADERS.index("Freshness")], "new")
+        self.assertEqual(row[DASHBOARD_JOB_HEADERS.index("Posting Age")], "New")
         self.assertEqual(row[DASHBOARD_JOB_HEADERS.index("Urgency")], "high")
+
+    def test_new_jobs_distinguishes_posting_from_discovery(self):
+        self.jobs[0].update(freshness_band="stale", source_posted_at="2026-07-04", discovery_only=True)
+        self.jobs[1]["freshness_band"] = "fresh"  # Legacy snapshot without posting evidence.
+        self.publish()
+        headers, *rows = self.spreadsheet.sheets["New Jobs"].values
+        by_company = {row[1]: dict(zip(headers, row)) for row in rows}
+        self.assertEqual(by_company["Beta"]["Posting Age"], "Stale")
+        self.assertEqual(by_company["Beta"]["Recent Activity"], "Recently Discovered")
+        self.assertEqual(by_company["Alpha"]["Posting Age"], "Posting Date Unknown")
+        self.assertEqual(by_company["Alpha"]["Recent Activity"], "Recently Discovered")
+        self.assertNotIn("Beta", [row[1] for row in self.spreadsheet.sheets["Active Jobs"].values[1:]])
 
     def test_hidden_backend_fields_remain_on_source_records(self):
         hidden_fields = {

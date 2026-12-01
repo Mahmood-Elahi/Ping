@@ -129,5 +129,8 @@ def _normalize(item: Any, target: CompanyTarget, slug: str) -> JobRecord:
         source=f"workable:{slug}",
         departments=[department] if department else [],
         offices=list(dict.fromkeys(formatted)),
-        raw_metadata={"platform": "workable", "code": item.get("code")},
+        raw_metadata={
+            "platform": "workable", "code": item.get("code"),
+            "source_posted_at": item.get("published_on"),
+        },
     )

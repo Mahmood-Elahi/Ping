@@ -410,6 +410,7 @@ def _normalize_listing(
             "api_detail_url": _detail_ref(listing.get("ref"), identifier, job_id),
             "ref_number": _clean(listing.get("refNumber")),
             "hydration": "inventory_only",
+            "source_posted_at": listing.get("releasedDate"),
         },
     )
 
@@ -577,6 +578,7 @@ def _normalize(
             "apply_url": apply_url,
             "api_detail_url": detail_ref,
             "ref_number": _clean(detail.get("refNumber")),
+            "source_posted_at": detail.get("releasedDate"),
             **_optional_detail_metadata(detail),
         },
     )

@@ -989,6 +989,7 @@ def _normalize_json_ld(
         raw_metadata={
             "platform": "static_html",
             "endpoint_variant": "json_ld_job_posting",
+            "source_posted_at": date_posted,
             "external_job_id": external_id,
             "work_modes": [
                 value

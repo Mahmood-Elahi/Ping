@@ -22,6 +22,7 @@ from src.utils.source_scope import (
 )
 
 if TYPE_CHECKING:
+    from src.scraper.company_careers.freshness import FreshnessConfig
     from src.scraper.company_careers.incremental import (
         IncrementalCheckpoint,
         ResultAuthority,
@@ -41,13 +42,15 @@ DEFAULT_SYNC_CHUNK_BYTES = 512 * 1024
 DEFAULT_RETENTION_BATCH_SIZE = 1000
 ACTIVE_JOBS_COLUMNS = (
     "source_key,company,title,location,apply_url,relevance_score,positive_signals,"
-    "first_seen_at,last_seen_at,source_posted_at,age_days,status,lifecycle_status,"
-    "freshness_band,urgency_band"
+    "first_seen_at,last_seen_at,first_seen_basis,source_posted_at,source_closes_at,"
+    "source_platform,age_days,status,lifecycle_status,freshness_band,urgency_band,"
+    "date_parse_errors,posting_date_basis:raw_data->>posting_date_basis"
 )
 LIFECYCLE_STATE_COLUMNS = (
     "source_key,company,source_scope,title,location,apply_url,source_url,source_platform,"
     "first_seen_at,last_seen_at,first_seen_basis,source_posted_at,source_closes_at,"
-    "removed_at,lifecycle_status,missing_successful_runs,date_parse_errors"
+    "removed_at,lifecycle_status,missing_successful_runs,date_parse_errors,"
+    "posting_date_basis:raw_data->>posting_date_basis"
 )
 SOURCE_SCOPE_OWNERSHIP_COLUMNS = (
     "ownership_key,source_key,canonical_company,source_scope,source_scope_key,"
@@ -301,7 +304,7 @@ def tracked_job_payload(
         # dedicated column. Excluding it keeps otherwise identical jobs in the
         # RPC's unchanged count while the database still advances last_seen_at.
         # Every other consumed value has a dedicated tracked_jobs column. The
-        # dashboard only reads child-brand attribution from raw_data.
+        # dashboard reads only compact, selected metadata from raw_data.
         "raw_data": _tracked_raw_data(values),
     }
 
@@ -645,6 +648,7 @@ class SupabaseJobStore:
         checkpoint_advances: Optional[
             Mapping[str, IncrementalCheckpoint]
         ] = None,
+        discovery_window_days: Optional[int] = None,
     ) -> SyncResult:
         """Synchronize each source atomically, then record the successful scan.
 
@@ -654,6 +658,7 @@ class SupabaseJobStore:
         staged finalizer so it commits in the same transaction as accepted
         observations.
         """
+        from src.scraper.company_careers.freshness import is_recently_discovered
         from src.scraper.company_careers.incremental import ResultAuthority
 
         seen_at = _ensure_aware(self._now_factory())
@@ -664,6 +669,7 @@ class SupabaseJobStore:
             values = _job_mapping(job)
             if (
                 self.retention_policy is not None
+                and not values.get("posting_date_corrected")
                 and not self.retention_policy.observation_is_persistable(
                     values, as_of=seen_at
                 )
@@ -693,7 +699,12 @@ class SupabaseJobStore:
             if (
                 self.retention_policy is not None
                 and not self.retention_policy.current_output_is_eligible(
-                    values, as_of=seen_at
+                    values, as_of=seen_at,
+                    recently_discovered=(
+                        discovery_window_days is not None and is_recently_discovered(
+                            values, as_of=seen_at, days=discovery_window_days,
+                        )
+                    ),
                 )
             ):
                 continue
@@ -902,7 +913,9 @@ class SupabaseJobStore:
             "p_execute": bool(execute),
             "p_as_of": _iso_timestamp(reference),
             "p_max_job_age_days": policy.max_job_age_days,
-            "p_drop_stale": policy.drop_stale,
+            # A stored band is a historical snapshot. The database still
+            # applies the storage age ceiling and confirmed-closure policies.
+            "p_drop_stale": False,
             "p_removed_job_retention_days": policy.removed_job_retention_days,
             "p_sync_history_retention_days": policy.sync_history_retention_days,
             "p_batch_size": bounded_batch_size,
@@ -1275,8 +1288,13 @@ class SupabaseJobStore:
         self._last_scan_id = scan_id
         self._last_scan_diagnostics = diagnostics
 
-    def fetch_dashboard_data(self) -> DashboardData:
-        """Read active jobs and the latest scan without touching applications."""
+    def fetch_dashboard_data(
+        self, *, freshness_config: Optional[FreshnessConfig] = None,
+        discovery_window_days: Optional[int] = None,
+    ) -> DashboardData:
+        """Read active jobs and derive labels at the time of publication."""
+        from src.scraper.company_careers.freshness import is_recently_discovered, lifecycle_annotation
+
         jobs_data: list[Mapping[str, Any]] = []
         reference = _ensure_aware(self._now_factory())
         seen_source_keys: set[str] = set()
@@ -1310,14 +1328,27 @@ class SupabaseJobStore:
                 )
             if any(source_key in seen_source_keys for source_key in page_source_keys):
                 raise RuntimeError("Supabase active-jobs pagination returned duplicate rows")
-            jobs_data.extend(
-                row
-                for row in page
-                if self.retention_policy is None
-                or self.retention_policy.current_output_is_eligible(
-                    row, as_of=reference
+            for raw_row in page:
+                row = dict(raw_row)
+                if freshness_config is not None:
+                    annotations = lifecycle_annotation(row, as_of=reference, config=freshness_config)
+                    row.update({
+                        field: annotations.get(field) for field in (
+                            "source_posted_at", "age_days", "freshness_band", "urgency_band",
+                            "posting_date_unverified", "date_parse_errors",
+                        )
+                    })
+                discovered = discovery_window_days is not None and is_recently_discovered(
+                    row, as_of=reference, days=discovery_window_days,
                 )
-            )
+                policy = self.retention_policy
+                if policy is None or policy.current_output_is_eligible(
+                    row, as_of=reference, recently_discovered=discovered,
+                ):
+                    row["discovery_only"] = bool(
+                        policy and policy.drop_stale and row.get("freshness_band") == "stale"
+                    )
+                    jobs_data.append(row)
             seen_source_keys.update(page_source_keys)
             if len(page) < page_size:
                 break
@@ -1933,7 +1964,11 @@ def _tracked_raw_data(values: Mapping[str, Any]) -> dict[str, Any]:
         metadata = values.get("raw_metadata")
         if isinstance(metadata, Mapping):
             brands = _string_list(metadata.get("child_brands"))
-    return {"child_brands": brands} if brands else {}
+    data = {"child_brands": brands} if brands else {}
+    basis = values.get("posting_date_basis")
+    if basis in ("absolute", "relative", "reposted"):
+        data["posting_date_basis"] = basis
+    return data
 
 
 def _dashboard_child_brands(row: Mapping[str, Any]) -> list[str]:

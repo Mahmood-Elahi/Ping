@@ -199,5 +199,8 @@ def _normalize(item: Mapping[str, Any], target: CompanyTarget) -> JobRecord:
         departments=[department] if department else [],
         offices=[office] if office else ([location] if location else []),
         description=str(item.get("description") or "") or None,
-        raw_metadata={"platform": "clearcompany", "brand_name": brand},
+        raw_metadata={
+            "platform": "clearcompany", "brand_name": brand,
+            "source_posted_at": item.get("postedDate"),
+        },
     )

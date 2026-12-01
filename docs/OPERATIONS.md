@@ -132,6 +132,17 @@ Status`, `Tech & AI`, `Chips & Hardware`, `Mobility & Robotics`, `Energy &
 Industrial`, `Finance & Fintech`, and `Consumer & Health`. `Applications` is
 never modified.
 
+Posting Age in the managed job tabs comes from the employer's posting evidence,
+evaluated as of the dashboard run. A missing or unusable date displays
+`Posting Date Unknown`. New Jobs shows `Newly Posted` for the configured
+New band, and `Recently Discovered` for a Ping observation inside the
+`NEW_JOB_WINDOW_DAYS` window. A row can show both, or it can show only
+discovery alongside an older or unknown posting age. A stale job within the
+configured storage age limit can appear in New Jobs during that discovery
+window when the stale-output filter is enabled. It stays out of Active Jobs
+and industry tabs.
+
+
 The checked-in workflow `.github/workflows/hourly-job-radar.yml` retains its
 legacy identifier intentionally. Despite the historical “hourly” name, its
 cron is exactly `17 */6 * * *`, every six hours at minute 17 UTC. It expects
@@ -423,10 +434,11 @@ function also restores the prior timeout risk, so rollback is not evidence of
 recovery.
 
 Normal source sync uses bounded retry and staged chunks. The default absence
-threshold is two qualifying runs. Retention is configured for a 60-day maximum
-job age, stale-output filtering, zero-day removed-row retention, and seven-day
-sync-history retention. These storage policies never create source-completion
-evidence.
+threshold is two qualifying runs. The storage policy keeps a 60-day maximum job
+age, zero-day removed-row retention, and seven-day sync-history retention.
+Staleness is an output filter evaluated at publication time. The maintenance
+RPC no longer deletes rows based solely on their previously stored freshness
+band. The storage policies never create source-completion evidence.
 
 `scripts/prune_supabase_retention.py` and
 `retire_student_job_source_scope` can mutate production data. Inspect their

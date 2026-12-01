@@ -130,15 +130,104 @@ class FreshnessTests(unittest.TestCase):
             POSSIBLY_MISSING,
         )
 
-    def test_source_posted_precedence_and_first_seen_fallback(self):
+    def test_posting_age_is_independent_of_first_discovery(self):
         posted = self.annotation(job("posted", posted="2026-08-21T12:00:00Z"))
         self.assertEqual(posted["age_days"], 10)
         self.assertEqual(posted["freshness_age_source"], "source_posted_at")
 
         fallback = self.annotation(job("fallback"))
-        self.assertEqual(fallback["age_days"], 0)
+        self.assertIsNone(fallback["age_days"])
+        self.assertIsNone(fallback["freshness_band"])
         self.assertEqual(fallback["first_seen_age_hours"], 0)
-        self.assertEqual(fallback["freshness_age_source"], "first_seen_at")
+        self.assertIsNone(fallback["freshness_age_source"])
+
+    def test_old_smartrecruiters_listing_found_today_is_stale(self):
+        from src.scraper.company_careers.adapters.smartrecruiters import _normalize_listing
+        from tests.test_phase6_smartrecruiters_contract import item, target
+
+        listing = item(name="Software Engineering Intern")
+        source = target()
+        record = _normalize_listing(listing, source, source.slug, str(listing["id"]))
+        as_of = parse_reference_time("2026-09-09T10:43:36.683Z")
+        result = self.reconcile([record], as_of=as_of)
+        annotation = result.annotations_by_key[stable_job_key(record)]
+        self.assertEqual(annotation["age_days"], 30)
+        self.assertEqual(annotation["freshness_band"], "stale")
+        self.assertEqual(annotation["urgency_band"], "low")
+        self.assertEqual(annotation["first_seen_age_hours"], 0)
+        ranked = rank_student_jobs(
+            [record], now=as_of, freshness_by_key=result.annotations_by_key,
+            retention_policy=self.config.retention, discovery_window_days=7,
+        )
+        self.assertEqual(ranked[0]["freshness_band"], "stale")
+
+    def test_corrected_posting_date_and_changed_url_preserve_discovery(self):
+        from dataclasses import replace
+
+        initial = job("stable", posted="2026-08-31")
+        first = self.reconcile([initial])
+        corrected = replace(initial, url="https://example.com/changed/route",
+                            raw_metadata={"source_posted_at": "2026-08-01"})
+        second = self.reconcile(
+            [corrected], state=first.state, as_of=AS_OF + timedelta(days=1),
+        )
+        annotation = second.annotations_by_key[stable_job_key(initial)]
+        self.assertEqual(annotation["first_seen_at"], "2026-08-31T12:00:00Z")
+        self.assertEqual(annotation["source_posted_at"], "2026-08-01")
+        self.assertEqual(annotation["freshness_band"], "stale")
+        self.assertTrue(annotation["posting_date_corrected"])
+        edited = replace(corrected, raw_metadata={"source_posted_at": "2026-09-01"})
+        third = self.reconcile(
+            [edited], state=second.state, as_of=AS_OF + timedelta(days=2),
+        )
+        self.assertEqual(third.annotations_by_key[stable_job_key(initial)]["source_posted_at"], "2026-08-01")
+
+    def test_explicit_repost_retains_discovery_and_replaces_the_posting_date(self):
+        from dataclasses import replace
+
+        initial = job("repost", posted="2026-08-01")
+        first = self.reconcile([initial])
+        repost = replace(initial, raw_metadata={
+            "source_posted_at": "2026-08-01",
+            "source_reposted_at": "2026-09-01T03:00:00-07:00",
+        })
+        as_of = AS_OF + timedelta(days=1)
+        second = self.reconcile([repost], state=first.state, as_of=as_of)
+        annotation = second.annotations_by_key[stable_job_key(initial)]
+        self.assertEqual(second.transitions[0]["transition"], "reposted")
+        self.assertEqual(annotation["source_posted_at"], "2026-09-01T10:00:00Z")
+        self.assertEqual(annotation["freshness_band"], "new")
+        self.assertEqual(annotation["first_seen_at"], "2026-08-31T12:00:00Z")
+        third = self.reconcile([initial], state=second.state, as_of=as_of + timedelta(days=1))
+        self.assertEqual(third.annotations_by_key[stable_job_key(initial)]["posting_date_basis"], "reposted")
+
+    def test_publication_after_confirmed_closure_marks_an_ashby_repost(self):
+        from dataclasses import replace
+
+        original = replace(job("ashby-repost", posted="2026-08-01"), source="ashby:example")
+        first = self.reconcile([original])
+        missing = self.reconcile([], state=first.state, as_of=AS_OF + timedelta(days=1))
+        removed = self.reconcile([], state=missing.state, as_of=AS_OF + timedelta(days=2))
+        new_publication = replace(original, raw_metadata={
+            "source_posted_at": "2026-09-03T10:00:00Z",
+            "source_last_published_at": "2026-09-03T10:00:00Z",
+        })
+        result = self.reconcile([new_publication], state=removed.state, as_of=AS_OF + timedelta(days=3))
+        self.assertEqual(result.transitions[0]["transition"], "reposted")
+        self.assertEqual(result.annotations_by_key[stable_job_key(original)]["freshness_band"], "new")
+
+    def test_ats_update_time_supplies_neither_posting_age_nor_ranking_bonus(self):
+        from dataclasses import replace
+
+        initial = job("update", title="Software Engineering Intern")
+        edited = replace(initial, updated_at="2026-08-31T10:00:00Z",
+                         raw_metadata={"updated_at": "2026-08-31T10:00:00Z"})
+        annotation = self.annotation(edited)
+        self.assertIsNone(annotation["freshness_band"])
+        self.assertEqual(rank_student_jobs([initial], now=AS_OF)[0]["score"],
+                         rank_student_jobs([edited], now=AS_OF)[0]["score"])
+        self.assertIsNone(parse_source_date(datetime(2026, 8, 31, 10), as_of=AS_OF))
+        self.assertIsNone(self.annotation(job("future", posted="2026-08-31T07:00:00-07:00"))["age_days"])
 
     def test_each_freshness_boundary_is_inclusive(self):
         expected = {
@@ -177,7 +266,7 @@ class FreshnessTests(unittest.TestCase):
         self.assertTrue(annotation["urgency_reasons"][0].startswith("deadline_in_"))
 
     def test_new_posting_without_deadline_is_high(self):
-        annotation = self.annotation(job("new"))
+        annotation = self.annotation(job("new", posted="2026-08-31"))
         self.assertEqual(annotation["freshness_band"], "new")
         self.assertEqual(annotation["urgency_band"], "high")
         self.assertEqual(annotation["urgency_reasons"], ["first_seen_0_hours_ago"])
@@ -200,7 +289,7 @@ class FreshnessTests(unittest.TestCase):
         result = self.reconcile([current])
         self.assertEqual(len(result.date_parse_failures), 2)
         annotation = result.annotations_by_key[stable_job_key(current)]
-        self.assertEqual(annotation["freshness_age_source"], "first_seen_at")
+        self.assertIsNone(annotation["freshness_age_source"])
         self.assertEqual(
             annotation["date_parse_errors"],
             ["source_closes_at:unparseable", "source_posted_at:unparseable"],
@@ -218,7 +307,7 @@ class FreshnessTests(unittest.TestCase):
             },
         )
 
-    def test_workday_thirty_plus_days_is_a_conservative_age_lower_bound(self):
+    def test_workday_thirty_plus_days_does_not_invent_a_posting_date(self):
         current = job("bounded", posted="Posted 30+ Days Ago")
         result = self.reconcile([current])
         annotation = result.annotations_by_key[stable_job_key(current)]
@@ -227,10 +316,9 @@ class FreshnessTests(unittest.TestCase):
             parse_source_date("Posted 30+ Days Ago", as_of=AS_OF),
             "2026-08-01",
         )
-        self.assertEqual(annotation["source_posted_at"], "2026-08-01")
-        self.assertEqual(annotation["age_days"], 30.5)
-        self.assertEqual(annotation["freshness_band"], "stale")
-        self.assertEqual(result.date_parse_failures, ())
+        self.assertIsNone(annotation["source_posted_at"])
+        self.assertIsNone(annotation["age_days"])
+        self.assertIsNone(annotation["freshness_band"])
         self.assertEqual(
             result.date_diagnostic_counts["source_posted_at_approximate"],
             1,
