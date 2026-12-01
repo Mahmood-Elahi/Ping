@@ -130,6 +130,22 @@ SCAN_REASON_LABELS = {
     "unsupported_source": "unsupported source",
     "workday_recovery_deferred": "Workday cooldown recovery deferred",
 }
+WORKDAY_LANE_REASONS = {
+    "workday_lane_board_post_estimate": "estimated Workday board size exceeds remaining POST budget",
+    "workday_lane_board_time_estimate": "estimated Workday board runtime exceeds remaining time",
+    "workday_lane_deadline": "Workday lane deadline reached",
+    "workday_lane_host_cooldown": "Workday host cooldown active",
+    "workday_lane_pause_budget": "Workday provider pause cannot fit the waiting allowance",
+    "workday_lane_post_budget": "Workday lane physical POST budget used",
+    "workday_lane_probe_429_stop": "Workday recovery stopped after four physical 429s",
+    "workday_lane_recovery_reserve": "Workday reserved the remaining warm POST slots for rotating recovery",
+    "workday_lane_probe_budget": "Workday recovery physical POST budget used",
+    "workday_lane_unmetered_route": "Workday refused a POST outside the metered listing route",
+    "workday_lane_unverified_identity": "Workday board lacks an authoritative identity contract",
+    "workday_lane_worker_exit": "Workday worker ended before reporting this source",
+}
+SCAN_REASONS = SCAN_REASONS.union(WORKDAY_LANE_REASONS)
+SCAN_REASON_LABELS.update(WORKDAY_LANE_REASONS)
 
 _EVENT_FIELDS = {
     "run_start": frozenset({"v", "type", "configured_companies"}),
@@ -251,7 +267,7 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
             return None
     if event_type == "workday_result":
         if event["outcome"] == "skipped":
-            if event["reason"] not in ("cooldown_active", "workday_recovery_deferred"):
+            if event["reason"] not in ("cooldown_active", "workday_recovery_deferred", *WORKDAY_LANE_REASONS):
                 return None
         elif event["outcome"] not in ("complete", "incomplete", "failed") or event["reason"] is not None:
             return None
@@ -406,6 +422,9 @@ def classify_scan_reason(result: Any) -> str:
     status = str(getattr(result, "scan_health", "failed") or "failed").casefold()
     if status == "complete":
         return "complete"
+    stop_reason = getattr(result, "stop_reason", None)
+    if stop_reason in WORKDAY_LANE_REASONS:
+        return stop_reason
     tokens = " ".join(
         str(getattr(result, field, "") or "").casefold()
         for field in (

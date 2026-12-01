@@ -49,8 +49,9 @@ class WorkdayTelemetry:
         outcome = result.scan_health
         reason = None
         cooldown_until = None
-        if result.status == CoverageStatus.COOLDOWN_SKIPPED and result.stop_reason in (
-            "cooldown_active", "workday_recovery_deferred",
+        if result.status == CoverageStatus.COOLDOWN_SKIPPED and (
+            result.stop_reason.startswith("workday_lane_")
+            or result.stop_reason in ("cooldown_active", "workday_recovery_deferred")
         ):
             outcome = "skipped"
             reason = result.stop_reason
@@ -58,6 +59,8 @@ class WorkdayTelemetry:
                 state = cooldown_states.get(source_health_key(result.target), {})
                 value = _parse_timestamp(state.get("cooldown_until"))
                 cooldown_until = value.isoformat() if value is not None else None
+            elif reason == "workday_lane_host_cooldown":
+                cooldown_until = result.provider_retry_at
         self.emit("workday_result", source=source, outcome=outcome, reason=reason,
                   cooldown_until=cooldown_until)
 
