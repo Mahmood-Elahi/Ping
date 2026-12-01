@@ -33,11 +33,13 @@ def retry_seconds(value, now):
 class WorkdayRateLimit(requests.HTTPError):
     """A physical 429 or a scan-local admission held by an earlier 429."""
 
-    def __init__(self, message, *, retry_at=None, physical_response=None, request=None):
+    def __init__(self, message, *, retry_at=None, physical_response=None, request=None,
+                 hold_seconds=None):
         super().__init__(message, response=physical_response, request=request)
         self.physical = physical_response is not None
         self.reason = "rate_limit_backpressure"
         self.retry_at = None
+        self.hold_seconds = hold_seconds
         if retry_at is not None:
             self.reason = "rate_limited" if self.physical else "rate_limit_wait"
             try:
@@ -90,7 +92,10 @@ class WorkdayThrottle:
                         "Workday HTTP 429 cooldown for " + host, retry_at=retry_at,
                     )
                 if now < self._paused_until:
-                    raise WorkdayRateLimit("Workday listing request deferred after 429s across hosts")
+                    raise WorkdayRateLimit(
+                        "Workday listing request deferred after 429s across hosts",
+                        hold_seconds=self._paused_until - now,
+                    )
                 wait = self._next_start - now
                 if wait <= 0:
                     spacing = CORRELATED_SPACING if now < self._paced_until else SPACING
@@ -104,6 +109,8 @@ class WorkdayListingSession(requests.Session):
         super().__init__()
         self.throttle = throttle
         self.rejection_deadline = None
+        self.telemetry = None
+        self.telemetry_source = None
 
     def send_admitted(self, request, **kwargs):
         """Dispatch one admitted request, including redirect hops re-entering send()."""
@@ -116,19 +123,82 @@ class WorkdayListingSession(requests.Session):
                 and LISTING.fullmatch(url.path)):
             return self.send_admitted(request, **kwargs)
         if self.rejection_deadline is not None:
-            raise WorkdayRateLimit("Workday HTTP 429 on this source", retry_at=self.rejection_deadline)
-        self.throttle.admit(host)
-        kwargs["allow_redirects"] = False
-        response = self.send_admitted(request, **kwargs)
-        if 300 <= response.status_code < 400:
-            response.close()
-            raise WorkdayRedirect("Unreviewed Workday CXS redirect for " + host, response=response, request=request)
-        if response.status_code == 429:
-            delay, self.rejection_deadline = self.throttle.throttled(
-                host, response.headers.get("Retry-After")
+            limit = WorkdayRateLimit("Workday HTTP 429 on this source", retry_at=self.rejection_deadline)
+            self._observe_deferral(host, "source_429", limit)
+            raise limit
+        try:
+            self.throttle.admit(host)
+        except WorkdayRateLimit as limit:
+            self._observe_deferral(
+                host, "host_cooldown" if limit.retry_at is not None else "cross_host_pause", limit,
             )
-            response.close()
-            hint = "" if delay is None else f" (Retry-After {delay:.0f}s)"
-            raise WorkdayRateLimit("Workday HTTP 429 for " + host + hint,
-                                   retry_at=self.rejection_deadline, physical_response=response, request=request)
-        return response
+            raise
+        kwargs["allow_redirects"] = False
+        observed_response = None
+
+        def observe_headers(response, **_kwargs):
+            # Requests dispatches response hooks before consuming the body.
+            # Keep the status even if the subsequent body read fails.
+            nonlocal observed_response
+            observed_response = response
+
+        receipt = None
+        if self.telemetry is not None and self.telemetry_source is not None:
+            try:
+                receipt = self.telemetry.start(self.telemetry_source, host, self.throttle.clock)
+                request.register_hook("response", observe_headers)
+            except Exception:
+                receipt = None
+        response = None
+        elapsed = None
+        delay = None
+        retry_at = None
+        try:
+            response = self.send_admitted(request, **kwargs)
+            if receipt is not None:
+                elapsed = self.throttle.clock() - receipt[0]
+            if 300 <= response.status_code < 400:
+                response.close()
+                raise WorkdayRedirect(
+                    "Unreviewed Workday CXS redirect for " + host, response=response, request=request,
+                )
+            if response.status_code == 429:
+                delay, self.rejection_deadline = self.throttle.throttled(
+                    host, response.headers.get("Retry-After")
+                )
+                response.close()
+                hint = "" if delay is None else f" (Retry-After {delay:.0f}s)"
+                limit = WorkdayRateLimit(
+                    "Workday HTTP 429 for " + host + hint, retry_at=self.rejection_deadline,
+                    physical_response=response, request=request,
+                )
+                retry_at = limit.retry_at
+                raise limit
+            return response
+        finally:
+            if receipt is not None:
+                request.deregister_hook("response", observe_headers)
+                self._observe_post(
+                    receipt, response if response is not None else observed_response, elapsed, delay, retry_at,
+                )
+
+    def _observe_deferral(self, host, reason, limit):
+        if self.telemetry is not None:
+            self.telemetry.emit(
+                "workday_deferral", source=self.telemetry_source, host_id=self.telemetry.host_id(host),
+                reason=reason, cooldown_until=limit.retry_at, hold_seconds=limit.hold_seconds,
+            )
+
+    def _observe_post(self, receipt, response, elapsed, delay, retry_at):
+        try:
+            status = response.status_code if response is not None else None
+            header = response.headers.get("Retry-After") if response is not None else None
+            if header is not None and retry_at is None:
+                delay = retry_seconds(header, self.throttle.wall_clock())
+            self.telemetry.finish(
+                receipt[1], elapsed=self.throttle.clock() - receipt[0] if elapsed is None else elapsed,
+                status=status, retry_after_present=header is not None, delay=delay, retry_at=retry_at,
+            )
+        except Exception:
+            # Preserve the transport outcome if observation fails.
+            pass

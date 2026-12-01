@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import os
 import subprocess
 import sys
 import time
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +23,11 @@ from scripts.public_ci_report import (
     FAILURE_LABELS,
     MAX_EVENT_BYTES,
     MAX_EVENTS,
+    MAX_WORKDAY_EVENTS,
     PUBLIC_REPORT_PATH_VARIABLE,
     SCAN_REASON_LABELS,
     STAGE_LABELS as REPORT_STAGE_LABELS,
+    WORKDAY_EVENT_TYPES,
     read_public_event_line,
 )
 
@@ -89,6 +93,8 @@ def _read_public_events(path: Path) -> tuple[list[dict[str, Any]], int]:
 
     events: list[dict[str, Any]] = []
     rejected = 0
+    accepted = 0
+    workday_accepted = 0
     pending = b""
     dropping = False
     try:
@@ -115,10 +121,19 @@ def _read_public_events(path: Path) -> tuple[list[dict[str, Any]], int]:
                     pending = b""
                     chunk = chunk[newline + 1 :]
                     event = read_public_event_line(line)
-                    if event is None or len(events) >= MAX_EVENTS:
+                    if event is None:
+                        rejected += 1
+                    elif event["type"] in WORKDAY_EVENT_TYPES:
+                        if workday_accepted < MAX_WORKDAY_EVENTS:
+                            events.append(event)
+                            workday_accepted += 1
+                        else:
+                            rejected += 1
+                    elif accepted >= MAX_EVENTS:
                         rejected += 1
                     else:
                         events.append(event)
+                        accepted += 1
             if dropping or pending:
                 rejected += 1
     except OSError:
@@ -153,10 +168,55 @@ class _PublicReportRenderer:
             (event for event in reversed(events) if event["type"] == "scan_summary"),
             None,
         )
+        self.authoritative = next(
+            (event for event in reversed(events) if event["type"] == "authoritative_coverage"),
+            None,
+        )
+        self.workday_sources = [event for event in events if event["type"] == "workday_queue"]
+        self.workday_results = {
+            event["source"]: event for event in events if event["type"] == "workday_result"
+        }
+        self.workday_posts = Counter()
+        self.workday_host_status = defaultdict(Counter)
+        for event in events:
+            if event["type"] == "workday_post":
+                self.workday_posts[event["source"]] += 1
+                self.workday_host_status[event["host_id"]][str(event["status"] or "transport_error")] += 1
+            elif event["type"] == "workday_deferral":
+                self.workday_host_status.setdefault(event["host_id"], Counter())
+
+    def _workday_totals(self) -> str:
+        counts = Counter(event["outcome"] for event in self.workday_results.values())
+        attempted = counts["complete"] + counts["incomplete"] + counts["failed"]
+        return (
+            f"configured={len(self.workday_sources)}, adapter_attempted={attempted}, "
+            f"completed={counts['complete']}, incomplete={counts['incomplete']}, "
+            f"failed={counts['failed']}, skipped={counts['skipped']}, "
+            f"unclassified={len(self.workday_sources) - len(self.workday_results)}, "
+            f"sources_with_post={len(self.workday_posts)}, physical_posts={sum(self.workday_posts.values())}, "
+            f"http_429={sum(statuses['429'] for statuses in self.workday_host_status.values())}"
+        )
+
+    def _authoritative_totals(self) -> str:
+        coverage = self.authoritative
+        return (
+            f"this_run={coverage['authoritative_sources']}/{coverage['configured_sources']}, "
+            f"rolling_24h={coverage['rolling_authoritative_sources']}/{coverage['configured_sources']}, "
+            f"workday_this_run={coverage['authoritative_workday']}/{coverage['configured_workday']}, "
+            f"workday_rolling_24h={coverage['rolling_authoritative_workday']}/{coverage['configured_workday']}"
+        )
 
     def print_log(self) -> None:
         for event in self.events:
             self._print_event(event)
+        if self.workday_sources:
+            print(f"Ping report: Workday telemetry totals: {self._workday_totals()}.", flush=True)
+            for host_id, statuses in sorted(self.workday_host_status.items()):
+                print(
+                    f"Ping report: Workday host {host_id}: physical_posts={sum(statuses.values())}, "
+                    f"statuses={json.dumps(statuses, sort_keys=True)}.",
+                    flush=True,
+                )
         if self.scan_summary is None and self.companies:
             counts = self._partial_counts()
             configured = self.configured if self.configured is not None else "unknown"
@@ -183,7 +243,14 @@ class _PublicReportRenderer:
 
     def _print_event(self, event: dict[str, Any]) -> None:
         event_type = event["type"]
-        if event_type == "run_start":
+        if event_type in WORKDAY_EVENT_TYPES:
+            payload = dict(event)
+            if event_type == "workday_result":
+                payload["physical_posts"] = self.workday_posts[event["source"]]
+            print(f"Ping report: Workday telemetry {json.dumps(payload, separators=(',', ':'))}", flush=True)
+        elif event_type == "authoritative_coverage":
+            print(f"Ping report: Authoritative coverage: {self._authoritative_totals()}.", flush=True)
+        elif event_type == "run_start":
             print(
                 f"Ping report: Configured companies: {event['configured_companies']}.",
                 flush=True,
@@ -307,6 +374,10 @@ class _PublicReportRenderer:
                     "- Unattempted companies were not classified.",
                 ]
             )
+        if self.authoritative is not None:
+            lines.append(f"- Authoritative coverage ({self._authoritative_totals()})")
+        if self.workday_sources:
+            lines.append(f"- Workday telemetry ({self._workday_totals()})")
         ranking = next(
             (event for event in reversed(self.events) if event["type"] == "ranking_summary"),
             None,

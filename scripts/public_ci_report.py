@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
-import math
 import os
+import re
 import threading
 import time
 import unicodedata
@@ -25,6 +25,7 @@ PUBLIC_REPORT_PATH_VARIABLE = "PING_PUBLIC_REPORT_PATH"
 REPORT_VERSION = 1
 MAX_EVENT_BYTES = 4096
 MAX_EVENTS = 2048
+MAX_WORKDAY_EVENTS = 8192
 MAX_COUNT = 100_000_000
 MAX_DURATION_SECONDS = 172_800.0
 MAX_COMPANY_NAME_LENGTH = 120
@@ -171,7 +172,26 @@ _EVENT_FIELDS = {
         {"v", "type", "new_jobs", "active_jobs", "companies"}
     ),
     "run_summary": frozenset({"v", "type", "runtime_seconds"}),
+    "authoritative_coverage": frozenset(
+        {
+            "v", "type", "configured_sources", "authoritative_sources",
+            "rolling_authoritative_sources", "configured_workday", "authoritative_workday",
+            "rolling_authoritative_workday",
+        }
+    ),
 }
+
+_WORKDAY_FIELDS = {
+    "workday_queue": {"source", "name", "queue", "position"},
+    "workday_result": {"source", "outcome", "reason", "cooldown_until"},
+    "workday_post": {
+        "source", "host_id", "sequence", "start_seconds", "gap_seconds", "host_gap_seconds",
+        "latency_seconds", "status", "retry_after", "retry_after_seconds", "cooldown_until",
+    },
+    "workday_deferral": {"source", "host_id", "reason", "cooldown_until", "hold_seconds"},
+}
+WORKDAY_EVENT_TYPES = frozenset(_WORKDAY_FIELDS)
+_HOST_ID = re.compile(r"[0-9a-f]{16}")
 
 
 def _safe_count(value: Any) -> int | None:
@@ -183,10 +203,7 @@ def _safe_count(value: Any) -> int | None:
 def _safe_duration(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    result = float(value)
-    if not math.isfinite(result) or not 0 <= result <= MAX_DURATION_SECONDS:
-        return None
-    return round(result, 3)
+    return round(float(value), 3) if 0 <= value <= MAX_DURATION_SECONDS else None
 
 
 def _safe_company_name(value: Any) -> str | None:
@@ -202,12 +219,91 @@ def _safe_company_name(value: Any) -> str | None:
     return name
 
 
+def _safe_timestamp(value: Any) -> str | None:
+    if not isinstance(value, str) or len(value) > 35:
+        return None
+    try:
+        deadline = datetime.fromisoformat(value)
+        if deadline.tzinfo is not None:
+            return deadline.astimezone(timezone.utc).isoformat()
+    except (OverflowError, ValueError):
+        pass
+    return None
+
+
+def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str, Any] | None:
+    if set(event) != _WORKDAY_FIELDS[event_type] | {"v", "type"}:
+        return None
+    if not _safe_count(event["source"]):
+        return None
+    if event_type == "workday_queue":
+        name = _safe_company_name(event["name"])
+        if name is None or not _safe_count(event["position"]):
+            return None
+        if event["queue"] not in ("staged", "shared", "recovery_overflow"):
+            return None
+        event["name"] = name
+        return event
+
+    if event["cooldown_until"] is not None:
+        event["cooldown_until"] = _safe_timestamp(event["cooldown_until"])
+        if event["cooldown_until"] is None:
+            return None
+    if event_type == "workday_result":
+        if event["outcome"] == "skipped":
+            if event["reason"] not in ("cooldown_active", "workday_recovery_deferred"):
+                return None
+        elif event["outcome"] not in ("complete", "incomplete", "failed") or event["reason"] is not None:
+            return None
+        return event
+
+    host_id = event["host_id"]
+    if not isinstance(host_id, str) or not _HOST_ID.fullmatch(host_id):
+        return None
+    if event_type == "workday_deferral":
+        if event["reason"] == "cross_host_pause":
+            event["hold_seconds"] = _safe_duration(event["hold_seconds"])
+            if event["hold_seconds"] is None or event["cooldown_until"] is not None:
+                return None
+        elif event["reason"] not in ("source_429", "host_cooldown") or (
+            event["cooldown_until"] is None or event["hold_seconds"] is not None
+        ):
+            return None
+        return event
+
+    if not _safe_count(event["sequence"]):
+        return None
+    status = event["status"]
+    if status is not None and (not _safe_count(status) or not 100 <= status <= 599):
+        return None
+    for field in ("start_seconds", "latency_seconds", "gap_seconds", "host_gap_seconds"):
+        if event[field] is None and field in ("gap_seconds", "host_gap_seconds"):
+            continue
+        event[field] = _safe_duration(event[field])
+        if event[field] is None:
+            return None
+    delay = event["retry_after_seconds"]
+    if event["retry_after"] == "parsed":
+        if type(delay) not in (int, float) or not 0 <= delay <= 999_999_999_999:
+            return None
+        event["retry_after_seconds"] = round(delay, 3)
+    elif event["retry_after"] not in ("missing", "invalid", "out_of_range") or delay is not None:
+        return None
+    if status != 429 and event["cooldown_until"] is not None:
+        return None
+    return event
+
+
 def validate_public_event(value: Any) -> dict[str, Any] | None:
     """Return a canonical event or ``None`` without echoing rejected input."""
 
     if not isinstance(value, Mapping) or value.get("v") != REPORT_VERSION:
         return None
     event_type = value.get("type")
+    if not isinstance(event_type, str):
+        return None
+    if event_type in WORKDAY_EVENT_TYPES:
+        return _validate_workday_event(event_type, dict(value))
     expected_fields = _EVENT_FIELDS.get(event_type)
     if expected_fields is None or frozenset(value) != expected_fields:
         return None
@@ -264,15 +360,8 @@ def validate_public_event(value: Any) -> dict[str, Any] | None:
         event["name"] = name
     elif event_type == "source_cooldown":
         name = _safe_company_name(event["name"])
-        timestamp = event["cooldown_until"]
-        if name is None or not isinstance(timestamp, str) or len(timestamp) > 35:
-            return None
-        try:
-            deadline = datetime.fromisoformat(timestamp)
-            if deadline.tzinfo is None:
-                return None
-            canonical = deadline.astimezone(timezone.utc).isoformat()
-        except (OverflowError, ValueError):
+        canonical = _safe_timestamp(event["cooldown_until"])
+        if name is None or canonical is None:
             return None
         # The public renderer emits only a regenerated UTC timestamp.
         event["cooldown_until"] = canonical
@@ -299,6 +388,15 @@ def validate_public_event(value: Any) -> dict[str, Any] | None:
         if duration is None:
             return None
         event["runtime_seconds"] = duration
+    elif event_type == "authoritative_coverage":
+        if not (
+            event["authoritative_sources"] <= event["rolling_authoritative_sources"] <= event["configured_sources"]
+            and event["authoritative_workday"] <= event["rolling_authoritative_workday"] <= event["configured_workday"]
+            and event["authoritative_workday"] <= event["authoritative_sources"]
+            and event["rolling_authoritative_workday"] <= event["rolling_authoritative_sources"]
+            and event["configured_workday"] <= event["configured_sources"]
+        ):
+            return None
     return event
 
 

@@ -33,6 +33,7 @@ from src.scraper.company_careers.candidate_profile import (
     load_candidate_profile,
 )
 from src.scraper.company_careers.scanner import CompanyCareersScanner
+from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry, authoritative_coverage
 from src.scraper.company_careers.workday_throttle import WorkdayThrottle
 from src.scraper.company_careers.source_cooldown import cooldown_active, reconcile_source_health, source_health_key
 from src.scraper.company_careers.student_roles import (
@@ -185,6 +186,7 @@ def build_pipeline(
     as_of: datetime | None = None,
     source_health: dict[str, dict[str, Any]] | None = None,
     result_observer: Any = None,
+    workday_telemetry: WorkdayTelemetry | None = None,
 ) -> JobSearchPipeline:
     scanner = CompanyCareersScanner(
         session_factory=WorkdayThrottle().session,
@@ -192,6 +194,7 @@ def build_pipeline(
         cooldown_states=source_health,
         as_of=as_of,
         result_observer=result_observer,
+        workday_telemetry=workday_telemetry,
     )
     return JobSearchPipeline(
         keywords=student_search_query(args.include_new_grad),
@@ -324,6 +327,7 @@ def run_update(args: argparse.Namespace) -> int:
         as_of,
         source_health,
         result_observer=reporter.company_result,
+        workday_telemetry=WorkdayTelemetry(reporter.emit) if reporter.enabled else None,
     )
 
     try:
@@ -352,6 +356,15 @@ def run_update(args: argparse.Namespace) -> int:
                 summary.get("scan_runtime_seconds", time.monotonic() - scan_started)
             ),
         )
+        if reporter.enabled:
+            try:
+                reporter.emit(
+                    "authoritative_coverage",
+                    **authoritative_coverage(targets, report.results, source_health, as_of=as_of),
+                )
+            except Exception:
+                # Coverage reporting must stay independent of synchronization.
+                pass
         with reporter.stage("job_ranking"):
             ranked_jobs = rank_student_jobs(
                 report.jobs,
