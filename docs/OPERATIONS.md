@@ -160,6 +160,54 @@ content, credentials, endpoints, job descriptions, or candidate data. The
 workflow uploads no diagnostic artifacts and deletes its temporary credentials,
 private logs, and reporting sidecars in an always-run cleanup step.
 
+### Workday transport baseline
+
+The normal scheduled dashboard reports one `workday_post` receipt per admitted
+CXS listing POST, including POSTs used for pagination, partitioning, and
+collection restarts. Receipts include HTTP status when available, parsed
+`Retry-After` or its disposition, any deadline set by the existing host cooldown
+policy, and elapsed time through response or transport failure. Sequence,
+elapsed start time, and start-to-start gaps across the scan and on the same host
+use the monotonic clock. Requests can finish out of order. The host ID is the
+first 16 hex characters of SHA-256 of the lowercase hostname. The public log
+contains no raw hostnames, URLs, headers, request bodies, or response contents.
+
+Join receipts and deferrals to `workday_queue` by the run-local `source` number.
+Positions start at one in the existing serial Workday queue or among Workday
+submissions to the shared workers. `recovery_overflow` positions are ranks in
+the eligible recovery queue beyond the existing admission limit. Source-level
+cooldown and overflow skips appear in `workday_result`. A host cooldown,
+cross-host pause, or same-source 429 that prevents dispatch appears in
+`workday_deferral`. Adapter attempts include sources held at transport
+admission. The total for sources with a physical POST is reported separately.
+A transport rejection contributes zero physical POSTs. The run log includes
+POST counts by source and host and HTTP status counts by host. The summary
+reports the existing per-run COMPLETE count separately from absence-authorized
+source counts.
+
+Rolling 24-hour coverage counts each current source configuration once if it
+has a recorded authoritative inventory strictly within the 24 hours ending at
+the scan's UTC reference time, or gains one in the current scan. It uses the
+existing source-health snapshot and the current central finalizer results.
+This coverage measure does not grant current-run absence authority.
+
+Review telemetry from two normal scheduled runs before enabling any new
+Workday scheduler. Record physical POST and 429 totals, affected host IDs,
+request latency and spacing, retry deadlines, queue deferrals, per-run COMPLETE,
+rolling coverage, and workflow duration. Confirm the reports contain no
+rejected events or unexplained gaps in request sequences or source outcomes.
+Use the observed range to establish the rollout baseline and evaluate any
+short-lived coverage, runtime, or 429 threshold breaches.
+
+The separate scheduler change must warn when physical Workday 429s exceed
+twice the reviewed baseline, workflow runtime exceeds 45 minutes, or per-run
+COMPLETE falls by more than 10 from the reviewed baseline. It must also warn
+on any unauthorized absence or closure, shortened cooldown, or breached
+request limit. Use the operator-controlled scheduler flag to restore the
+current scheduling path. Roll back immediately for an authority, cooldown, or
+request-limit violation. Compare an isolated 429, runtime, or coverage breach
+with the baseline range before deciding whether to roll back.
+
 ## Production registry and related configuration
 
 `config/target_companies.yaml` is the normal production registry. Each row has
