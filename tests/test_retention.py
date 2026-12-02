@@ -8,7 +8,9 @@ import pytest
 
 from scripts.prune_supabase_retention import EXECUTION_CONFIRMATION, parse_args, run
 from src.integrations.supabase_job_store import SupabaseJobStore
-from src.scraper.company_careers.freshness import load_freshness_config, stable_job_key
+from src.scraper.company_careers.freshness import (
+    lifecycle_annotation, load_freshness_config, stable_job_key,
+)
 from src.scraper.company_careers.models import JobRecord
 from src.scraper.company_careers.student_roles import rank_student_jobs
 from src.utils.job_retention import RetentionPolicy, effective_age_days
@@ -16,7 +18,9 @@ from src.utils.job_retention import RetentionPolicy, effective_age_days
 
 ROOT = Path(__file__).resolve().parents[1]
 AS_OF = datetime(2026, 10, 10, 12, 0, tzinfo=timezone.utc)
-POLICY = load_freshness_config(str(ROOT / "config" / "freshness.yaml")).retention
+CONFIG = load_freshness_config(str(ROOT / "config" / "freshness.yaml"))
+POLICY = CONFIG.retention
+RUN_439_AS_OF = datetime.fromisoformat("2026-12-02T04:23:32.298992+00:00")
 
 
 def values(*, age_days: int, band: str = "aging", **extra):
@@ -129,6 +133,28 @@ def test_exact_boundary_respects_timezone_offset() -> None:
     }
     assert effective_age_days(row, as_of=AS_OF) == 60
     assert POLICY.age_is_eligible(row, as_of=AS_OF)
+
+
+@pytest.mark.parametrize(("company", "old_creation_date", "first_seen"), [
+    ("Zoox", "2026-10-02T20:29:21.193000Z", "2026-10-20T05:00:26.798136Z"),
+    ("Aeva Technologies", "2026-09-30T00:12:30.230000Z", "2026-10-07T23:03:49.428814Z"),
+    ("Magnet Forensics", "2026-09-18T16:11:09.102000Z", "2026-10-06T22:39:11.98549Z"),
+    ("Spotify", "2026-10-01T11:42:05.650000Z", "2026-10-06T13:20:41.253369Z"),
+    ("Caseware", "2026-10-02T18:57:02.551000Z", "2026-10-05T14:31:23.56036Z"),
+])
+def test_run_439_lever_dates_never_authorize_pruning(company, old_creation_date, first_seen):
+    row = {
+        "source_key": company, "source_platform": "lever",
+        "source_posted_at": old_creation_date, "first_seen_at": first_seen,
+        "raw_data": {"posting_date_basis": "unverified"},
+    }
+    as_of = RUN_439_AS_OF
+    assert POLICY.prune_reason(row, as_of=as_of) is None
+    del row["raw_data"]  # The same decision before explicit provenance was added.
+    assert POLICY.prune_reason(row, as_of=as_of) is None
+    annotations = lifecycle_annotation(row, as_of=as_of, config=CONFIG)
+    assert annotations["freshness_band"] is None
+    assert POLICY.prune_reason(annotations, as_of=as_of) is None
 
 
 @pytest.mark.parametrize("first_seen_at", ["invalid", "2026-10-11T00:00:00Z", None])
@@ -295,7 +321,7 @@ def test_retention_migration_protects_applications_and_cascades_ownership() -> N
     ).read_text(encoding="utf-8").casefold()
     schema = (ROOT / "sql" / "supabase_schema.sql").read_text(encoding="utf-8").casefold()
     for sql in (migration, schema):
-        assert "from public.applications application" in sql
+        assert "from public.applications " in sql
         assert "protected_by_application" in sql
         assert "delete from public.tracked_jobs" in sql
         assert "references public.tracked_jobs(source_key) on delete cascade" in schema

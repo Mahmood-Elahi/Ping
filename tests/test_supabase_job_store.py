@@ -11,6 +11,9 @@ from src.integrations.supabase_job_store import (
     SupabaseAccessError,
     SupabaseConfigurationError,
     SupabaseJobStore,
+    _bounded_payload_chunks,
+    _serialized_bytes,
+    _stage_job_payload,
     generate_source_key,
     normalize_url,
     tracked_job_payload,
@@ -774,6 +777,54 @@ class SupabaseJobStoreTests(unittest.TestCase):
         self.assertEqual(owner["lifecycle_status"], "active")
         self.assertEqual(owner["missing_successful_runs"], 0)
 
+    def test_corrected_expired_date_stages_once_then_protects_the_observed_identity(self):
+        prior = self.job(
+            source_posted_at="2026-08-02", first_seen_at="2026-08-02T12:00:00Z",
+        )
+        corrected = {
+            **prior,
+            "source_posted_at": "2026-01-01",
+            "posting_date_basis": "absolute",
+            "posting_date_corrected": True,
+            "freshness_band": "stale",
+        }
+        store = SupabaseJobStore(
+            self.client, now_factory=self.clock, retention_policy=RetentionPolicy(),
+        )
+        begin = []
+        with patch.object(store, "maintain_retention", return_value={}):
+            for n, row in enumerate((prior, corrected, {**corrected, "posting_date_corrected": False})):
+                self.clock.advance()
+                result = store.sync_student_jobs(
+                    [], lifecycle_jobs=[row], successful_companies=["Example"],
+                    started_at=self.started_at + timedelta(minutes=n), companies_checked=1,
+                    jobs_fetched=1,
+                )
+                begin.append(store._last_scan_diagnostics["source_sync"]["over_age_correction_rows"])
+                self.assertEqual(result.missing_incremented, 0)
+        self.assertEqual(begin, [0, 1, 0])
+        self.assertEqual(self.tracked(prior)["source_posted_at"], "2026-01-01")
+        self.assertEqual(self.tracked(prior)["first_seen_at"], "2026-08-02T12:00:00+00:00")
+        begins = [p for name, p in self.client.rpc_calls if name == "begin_student_job_source_sync"]
+        self.assertEqual([params["p_expected_rows"] for params in begins], [1, 1, 0])
+        self.assertIn(generate_source_key(prior), begins[-1]["p_protected_source_keys"])
+
+    def test_sparse_payload_preserves_material_values_and_exact_utf8_chunk_bounds(self):
+        row = tracked_job_payload(
+            self.job(title="Stage — étudiant", source_posted_at=None, is_ranked_output=False),
+            seen_at=self.clock(),
+        )
+        sparse = _stage_job_payload(row)
+        self.assertLess(_serialized_bytes(sparse), _serialized_bytes(row))
+        self.assertNotIn("source_posted_at", sparse)
+        self.assertNotIn("raw_data", sparse)
+        self.assertIs(sparse["is_ranked_output"], False)
+        self.assertEqual(sparse["provider_source_key"], row["provider_source_key"])
+        limit = _serialized_bytes([sparse, sparse])
+        chunks = _bounded_payload_chunks([sparse] * 5, max_rows=3, max_bytes=limit)
+        self.assertEqual([len(rows) for rows, _ in chunks], [2, 2, 1])
+        self.assertEqual([size for _, size in chunks], [_serialized_bytes(rows) for rows, _ in chunks])
+
     def test_stale_storage_respects_age_boundary_and_maintenance_uses_closure_policy(self):
         store = SupabaseJobStore(self.client, now_factory=self.clock, retention_policy=RetentionPolicy())
         in_range = self.job(job_id="limit", freshness_band="stale",
@@ -1398,7 +1449,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
         self.assertEqual(len(staged_keys), 2101)
         self.assertEqual(len(set(staged_keys)), 2101)
         self.assertTrue(
-            all("description" not in row["raw_data"] for call in stage_calls for row in call["p_jobs"])
+            all("description" not in row.get("raw_data", {}) for call in stage_calls for row in call["p_jobs"])
         )
 
     def test_chunking_is_bounded_by_row_count(self):

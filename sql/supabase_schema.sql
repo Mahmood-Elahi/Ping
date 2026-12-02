@@ -615,7 +615,7 @@ comment on function public.sync_student_job_source(uuid, text, jsonb, boolean, i
 -- apply sql/migrations/20260924_staged_source_sync.sql next to install the
 -- bounded durable-staging RPCs used by the application, then apply the later
 -- chronological migrations through
--- 20261015_optimize_source_sync_finalizer.sql. The final migrations keep the
+-- 20261202_retention_and_sync_accounting.sql. The final migrations keep the
 -- SECURITY DEFINER finalizer's fixed search path able to resolve pgcrypto and
 -- bound canonical lifecycle aggregation to the current sync/scope's keys.
 drop function if exists public.sync_student_job_source(
@@ -640,10 +640,13 @@ as $$
 declare
     v_session public.job_sync_sessions%rowtype;
     v_chunks integer; v_rows bigint; v_bytes bigint; v_stage_rows bigint;
-    v_inserted integer := 0; v_updated integer := 0; v_unchanged integer := 0;
+    v_inserted integer := 0; v_updated integer := 0; v_heartbeat integer := 0;
     v_missing_incremented integer := 0; v_closed integer := 0; v_result jsonb;
     v_canonical_updated integer := 0;
 begin
+    -- Other scopes can finalize concurrently. Physical retention takes the
+    -- exclusive side so eligibility and cascade deletion cannot race a refresh.
+    perform pg_advisory_xact_lock_shared(hashtextextended('student_job_retention', 0));
     select * into v_session from public.job_sync_sessions where sync_id = p_sync_id;
     if not found then raise exception 'unknown sync ID'; end if;
 
@@ -692,67 +695,8 @@ begin
         raise exception 'cannot finalize an incomplete staged synchronization';
     end if;
 
-    select count(*) filter(where existing.source_key is null),
-           count(*) filter(where existing.source_key is not null), 0
-      into v_inserted,v_updated,v_unchanged
-    from public.job_sync_stage incoming
-    left join public.tracked_jobs existing using(source_key)
-    where incoming.sync_id=p_sync_id;
-
-    -- Compare wide/material values once. Only rows with a real material change
-    -- assign those columns; the following heartbeat update sees their refreshed
-    -- last_seen_at and therefore touches only materially stable observations.
-    update public.tracked_jobs tracked set
-        company=incoming.company, source_scope=incoming.source_scope,
-        title=incoming.title, location=incoming.location, department=incoming.department,
-        apply_url=incoming.apply_url, source_url=incoming.source_url,
-        source_platform=incoming.source_platform, primary_category=incoming.primary_category,
-        matched_categories=incoming.matched_categories,
-        relevance_score=incoming.relevance_score, relevance_band=incoming.relevance_band,
-        positive_signals=incoming.positive_signals, negative_signals=incoming.negative_signals,
-        location_status=incoming.location_status, source_updated_at=incoming.source_updated_at,
-        source_posted_at=coalesce(incoming.source_posted_at,tracked.source_posted_at),
-        source_closes_at=coalesce(incoming.source_closes_at,tracked.source_closes_at),
-        last_seen_at=incoming.last_seen_at, is_ranked_output=incoming.is_ranked_output,
-        raw_data=incoming.raw_data
-    from public.job_sync_stage incoming
-    where incoming.sync_id=p_sync_id
-      and tracked.source_key=incoming.source_key
-      and row(
-            tracked.company, tracked.source_scope, tracked.title,
-            tracked.location, tracked.department, tracked.apply_url,
-            tracked.source_url, tracked.source_platform,
-            tracked.primary_category, tracked.matched_categories,
-            tracked.relevance_score, tracked.relevance_band,
-            tracked.positive_signals, tracked.negative_signals,
-            tracked.location_status, tracked.source_updated_at,
-            tracked.source_posted_at, tracked.source_closes_at,
-            tracked.is_ranked_output, tracked.raw_data
-          ) is distinct from row(
-            incoming.company, incoming.source_scope, incoming.title,
-            incoming.location, incoming.department, incoming.apply_url,
-            incoming.source_url, incoming.source_platform,
-            incoming.primary_category, incoming.matched_categories,
-            incoming.relevance_score, incoming.relevance_band,
-            incoming.positive_signals, incoming.negative_signals,
-            incoming.location_status, incoming.source_updated_at,
-            coalesce(incoming.source_posted_at,tracked.source_posted_at),
-            coalesce(incoming.source_closes_at,tracked.source_closes_at),
-            incoming.is_ranked_output, incoming.raw_data
-          );
-
-    -- last_seen_at participates in tracked_jobs_retention_removed_idx, so this
-    -- is not generally a HOT update. It still avoids assigning wide JSONB and
-    -- other unchanged material values. Although the comparison may detoast
-    -- JSONB, the measured production gain must come from the controlled rollout,
-    -- not from an inferred HOT benefit.
-    update public.tracked_jobs tracked set
-        last_seen_at=incoming.last_seen_at
-    from public.job_sync_stage incoming
-    where incoming.sync_id=p_sync_id
-      and tracked.source_key=incoming.source_key
-      and tracked.last_seen_at is distinct from incoming.last_seen_at;
-
+    -- Insert first so an exact cross-scope match that races this transaction
+    -- goes through the same conditional update as any other existing row.
     insert into public.tracked_jobs (
         source_key, company, source_scope, title, location, department, apply_url,
         source_url, source_platform, primary_category, matched_categories,
@@ -777,19 +721,64 @@ begin
           select 1 from public.tracked_jobs existing
           where existing.source_key=incoming.source_key
       )
-    on conflict(source_key) do update set
-        company=excluded.company, source_scope=excluded.source_scope,
-        title=excluded.title, location=excluded.location, department=excluded.department,
-        apply_url=excluded.apply_url, source_url=excluded.source_url,
-        source_platform=excluded.source_platform, primary_category=excluded.primary_category,
-        matched_categories=excluded.matched_categories,
-        relevance_score=excluded.relevance_score, relevance_band=excluded.relevance_band,
-        positive_signals=excluded.positive_signals, negative_signals=excluded.negative_signals,
-        location_status=excluded.location_status, source_updated_at=excluded.source_updated_at,
-        source_posted_at=coalesce(excluded.source_posted_at,tracked_jobs.source_posted_at),
-        source_closes_at=coalesce(excluded.source_closes_at,tracked_jobs.source_closes_at),
-        last_seen_at=excluded.last_seen_at, is_ranked_output=excluded.is_ranked_output,
-        raw_data=excluded.raw_data;
+    on conflict(source_key) do nothing;
+    get diagnostics v_inserted = row_count;
+
+    -- Compare wide/material values once. Only rows with a real material change
+    -- assign those columns; the following heartbeat update sees their refreshed
+    -- last_seen_at and therefore touches only materially stable observations.
+    update public.tracked_jobs tracked set
+        company=incoming.company, source_scope=incoming.source_scope,
+        title=incoming.title, location=incoming.location, department=incoming.department,
+        apply_url=incoming.apply_url, source_url=incoming.source_url,
+        source_platform=incoming.source_platform, primary_category=incoming.primary_category,
+        matched_categories=incoming.matched_categories,
+        relevance_score=incoming.relevance_score, relevance_band=incoming.relevance_band,
+        positive_signals=incoming.positive_signals, negative_signals=incoming.negative_signals,
+        location_status=incoming.location_status, source_updated_at=incoming.source_updated_at,
+        source_posted_at=coalesce(incoming.source_posted_at,tracked.source_posted_at),
+        source_closes_at=coalesce(incoming.source_closes_at,tracked.source_closes_at),
+        last_seen_at=incoming.last_seen_at, is_ranked_output=incoming.is_ranked_output,
+        raw_data=incoming.raw_data, date_parse_errors=incoming.date_parse_errors
+    from public.job_sync_stage incoming
+    where incoming.sync_id=p_sync_id
+      and tracked.source_key=incoming.source_key
+      and row(
+            tracked.company, tracked.source_scope, tracked.title,
+            tracked.location, tracked.department, tracked.apply_url,
+            tracked.source_url, tracked.source_platform,
+            tracked.primary_category, tracked.matched_categories,
+            tracked.relevance_score, tracked.relevance_band,
+            tracked.positive_signals, tracked.negative_signals,
+            tracked.location_status, tracked.source_updated_at,
+            tracked.source_posted_at, tracked.source_closes_at,
+            tracked.is_ranked_output, tracked.raw_data, tracked.date_parse_errors
+          ) is distinct from row(
+            incoming.company, incoming.source_scope, incoming.title,
+            incoming.location, incoming.department, incoming.apply_url,
+            incoming.source_url, incoming.source_platform,
+            incoming.primary_category, incoming.matched_categories,
+            incoming.relevance_score, incoming.relevance_band,
+            incoming.positive_signals, incoming.negative_signals,
+            incoming.location_status, incoming.source_updated_at,
+            coalesce(incoming.source_posted_at,tracked.source_posted_at),
+            coalesce(incoming.source_closes_at,tracked.source_closes_at),
+            incoming.is_ranked_output, incoming.raw_data, incoming.date_parse_errors
+          );
+    get diagnostics v_updated = row_count;
+
+    -- last_seen_at participates in tracked_jobs_retention_removed_idx, so this
+    -- is not generally a HOT update. It still avoids assigning wide JSONB and
+    -- other unchanged material values. Although the comparison may detoast
+    -- JSONB, the measured production gain must come from the controlled rollout,
+    -- not from an inferred HOT benefit.
+    update public.tracked_jobs tracked set
+        last_seen_at=incoming.last_seen_at
+    from public.job_sync_stage incoming
+    where incoming.sync_id=p_sync_id
+      and tracked.source_key=incoming.source_key
+      and tracked.last_seen_at is distinct from incoming.last_seen_at;
+    get diagnostics v_heartbeat = row_count;
 
     update public.tracked_job_source_scopes owner set
         provider_source_key=incoming.provider_source_key,
@@ -954,7 +943,8 @@ begin
         where source_scope_key=v_session.source_scope_key
     );
     v_result:=jsonb_build_object('inserted',v_inserted,'updated',v_updated,
-        'unchanged',v_unchanged,'missing_incremented',v_missing_incremented,
+        'unchanged',v_stage_rows-v_inserted-v_updated,'heartbeat_writes',v_heartbeat,
+        'missing_incremented',v_missing_incremented,
         'closed',v_closed,'replayed',false);
     insert into public.scan_source_syncs(scan_id,company,source_scope,result)
     values(v_session.scan_id,v_session.company,v_session.source_scope,v_result);
@@ -1079,6 +1069,45 @@ revoke all on function public.job_retention_source_timestamp(text)
 grant execute on function public.job_retention_source_timestamp(text)
     to service_role;
 
+create or replace function public.job_retention_age_timestamp(
+    p_posted text, p_platform text, p_date_basis text, p_first_seen timestamptz,
+    p_date_errors jsonb
+)
+returns timestamptz
+language sql
+immutable
+set search_path = public, pg_temp
+as $$
+    select case
+        when p_posted is not null then
+            case when p_date_basis = 'unverified'
+                      or (p_date_basis is null and split_part(p_platform, ':', 1) = 'lever')
+                then null
+                -- Preserve the semantics of the existing expression index.
+                -- Only normalized timestamps with a valid hour and UTC offset
+                -- may qualify as trusted evidence.
+                when btrim(p_posted) ~ '^\d{4}-\d{2}-\d{2}([T ]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?(Z|[+-](0\d|1[0-5])(:?[0-5]\d)?))?$'
+                then public.job_retention_source_timestamp(p_posted)
+            end
+        when exists (
+            select 1
+            from jsonb_array_elements(
+                case when jsonb_typeof(p_date_errors) = 'array' then p_date_errors
+                     else '[]'::jsonb end
+            ) as item(error)
+            where (jsonb_typeof(item.error) = 'string' and starts_with(item.error #>> '{}', 'source_posted_at:'))
+               or (item.error->>'field' = 'source_posted_at'
+                   and item.error->>'reason' in ('unparseable', 'future_date'))
+        ) then null
+        else p_first_seen
+    end
+$$;
+
+revoke all on function public.job_retention_age_timestamp(text,text,text,timestamptz,jsonb)
+    from public, anon, authenticated;
+grant execute on function public.job_retention_age_timestamp(text,text,text,timestamptz,jsonb)
+    to service_role;
+
 -- Common execute-mode branches use indexes. Exact dry-run inventory counts
 -- remain intentionally comprehensive and are reserved for the cleanup tool.
 create index if not exists tracked_jobs_retention_removed_idx
@@ -1103,11 +1132,7 @@ create index if not exists job_sync_sessions_active_scan_idx
     on public.job_sync_sessions (scan_id)
     where status = 'staging';
 
-drop function if exists public.maintain_student_job_retention(
-    boolean,timestamptz,integer,boolean,integer,integer,integer
-);
-
-create function public.maintain_student_job_retention(
+create or replace function public.maintain_student_job_retention(
     p_execute boolean,
     p_as_of timestamptz,
     p_max_job_age_days integer,
@@ -1123,12 +1148,14 @@ set search_path = public, pg_temp
 as $$
 declare
     v_removed_closed bigint := 0;
-    v_stale bigint := 0;
+    v_untrusted bigint := 0;
     v_over_age bigint := 0;
     v_protected bigint := 0;
     v_total_candidates bigint := 0;
     v_total_deletable bigint := 0;
     v_scope_rows bigint := 0;
+    v_removed_cutoff timestamptz := p_as_of - p_removed_job_retention_days * interval '24 hours';
+    v_age_cutoff timestamptz := p_as_of - p_max_job_age_days * interval '24 hours';
     v_old_sessions bigint := 0;
     v_old_source_syncs bigint := 0;
     v_current_jobs bigint;
@@ -1145,7 +1172,9 @@ begin
     if p_execute is null or p_as_of is null or p_drop_stale is null then
         raise exception 'execution mode, reference time, and stale policy are required';
     end if;
-    if p_max_job_age_days < 1
+    if p_max_job_age_days is null or p_removed_job_retention_days is null
+       or p_sync_history_retention_days is null or p_batch_size is null
+       or p_max_job_age_days < 1
        or p_removed_job_retention_days < 0
        or p_sync_history_retention_days < 1
        or p_batch_size < 1
@@ -1163,82 +1192,52 @@ begin
         sync_id uuid primary key
     ) on commit drop;
 
+    -- p_drop_stale remains in the public signature for older clients.
+    -- Cached posting bands may never authorize physical deletion.
     if p_execute then
-        -- Execute mode materializes at most one deletable batch. The explicit
-        -- anti-join and the applications FK's ON DELETE RESTRICT protect rows
-        -- even if an application is inserted concurrently.
-        insert into job_retention_candidates (id, source_key, bucket)
+        perform pg_advisory_xact_lock(hashtextextended('student_job_retention', 0));
+        -- Reserve independent budgets. Lock the canonical rows before deleting
+        -- them so a concurrent refresh cannot change the selected age/status.
+        -- The application FK also rejects a concurrent application link.
+        insert into pg_temp.job_retention_candidates (id, source_key, bucket)
         select job.id, job.source_key, 'removed_closed'
         from public.tracked_jobs job
-        where job.lifecycle_status = 'removed'
-          and job.status = 'closed'
-          and coalesce(job.removed_at, job.last_seen_at, job.first_seen_at)
-              <= p_as_of - make_interval(days => p_removed_job_retention_days)
-          and not exists (
-              select 1 from public.applications application
-              where application.job_id = job.id
-          )
-        order by coalesce(job.removed_at, job.last_seen_at, job.first_seen_at),
-                 job.source_key
-        limit p_batch_size;
+        where job.lifecycle_status = 'removed' and job.status = 'closed'
+            and coalesce(job.removed_at, job.last_seen_at, job.first_seen_at) <= v_removed_cutoff
+          and not exists (select 1 from public.applications app where app.job_id = job.id)
+          and (select count(*) from public.tracked_job_source_scopes owner
+               where owner.source_key = job.source_key) <= p_batch_size
+        order by coalesce(job.removed_at, job.last_seen_at, job.first_seen_at), job.source_key
+        limit p_batch_size
+        for update of job skip locked;
 
-        if p_drop_stale then
-            insert into job_retention_candidates (id, source_key, bucket)
-            select job.id, job.source_key, 'stale'
-            from public.tracked_jobs job
-            where job.freshness_band = 'stale'
-              and not exists (
-                  select 1 from job_retention_candidates candidate
-                  where candidate.id = job.id
-              )
-              and not exists (
-                  select 1 from public.applications application
-                  where application.job_id = job.id
-              )
-            order by job.source_key
-            limit greatest(
-                p_batch_size - (select count(*) from job_retention_candidates), 0
-            );
-        end if;
-
-        insert into job_retention_candidates (id, source_key, bucket)
-        select classified.id, classified.source_key, 'over_60_days'
-        from (
-            select job.id, job.source_key
-            from public.tracked_jobs job
-            where nullif(btrim(job.source_posted_at), '') is not null
-              and public.job_retention_source_timestamp(job.source_posted_at)
-                  < p_as_of - make_interval(days => p_max_job_age_days)
-            union all
-            select job.id, job.source_key
-            from public.tracked_jobs job
-            where nullif(btrim(job.source_posted_at), '') is null
-              and not (job.date_parse_errors ?| array[
-                  'source_posted_at:unparseable',
-                  'source_posted_at:future_date'
-              ])
-              and job.first_seen_at
-                  < p_as_of - make_interval(days => p_max_job_age_days)
-        ) classified
-        where not exists (
-              select 1 from job_retention_candidates candidate
-              where candidate.id = classified.id
+        insert into pg_temp.job_retention_candidates (id, source_key, bucket)
+        select job.id, job.source_key, 'over_60_days'
+        from public.tracked_jobs job
+        where (
+            (job.source_posted_at is null and job.first_seen_at < v_age_cutoff)
+            or (nullif(btrim(job.source_posted_at), '') is not null
+                and public.job_retention_source_timestamp(job.source_posted_at) < v_age_cutoff)
           )
-          and not exists (
-              select 1 from public.applications application
-              where application.job_id = classified.id
-          )
-        order by classified.source_key
-        limit greatest(
-            p_batch_size - (select count(*) from job_retention_candidates), 0
-        );
+          and public.job_retention_age_timestamp(
+              job.source_posted_at, job.source_platform, job.raw_data->>'posting_date_basis',
+              job.first_seen_at, job.date_parse_errors
+          ) < v_age_cutoff
+          and not (job.lifecycle_status = 'removed' and job.status = 'closed'
+            and coalesce(job.removed_at, job.last_seen_at, job.first_seen_at) <= v_removed_cutoff)
+          and not exists (select 1 from public.applications app where app.job_id = job.id)
+          and (select count(*) from public.tracked_job_source_scopes owner
+               where owner.source_key = job.source_key) <= p_batch_size
+        order by job.source_key
+        limit p_batch_size
+        for update of job skip locked;
 
-        -- A canonical job can own multiple scope rows. Trim the job batch so
-        -- the ownership cascade also stays within the per-table row cap.
+        -- A canonical deletion cascades to its source ownership. Each bucket
+        -- independently bounds those child rows as well as canonical rows.
         with ownership_counts as (
             select candidate.id, candidate.bucket, candidate.source_key,
                    count(owner.ownership_key) as ownership_rows
-            from job_retention_candidates candidate
+            from pg_temp.job_retention_candidates candidate
             left join public.tracked_job_source_scopes owner
               on owner.source_key = candidate.source_key
             group by candidate.id, candidate.bucket, candidate.source_key
@@ -1247,7 +1246,7 @@ begin
             from (
                 select id, ownership_rows,
                     sum(ownership_rows) over (
-                        order by bucket, source_key
+                        partition by bucket order by source_key
                         rows between unbounded preceding and current row
                     ) as running_ownership_rows
                 from ownership_counts
@@ -1255,72 +1254,51 @@ begin
             ) ranked
             where running_ownership_rows <= p_batch_size
         )
-        delete from job_retention_candidates candidate
+        delete from pg_temp.job_retention_candidates candidate
         where not exists (select 1 from bounded where bounded.id = candidate.id);
     else
-        -- Dry-run mode gives exact, non-overlapping counts without mutating
-        -- persistent rows. Protected rows are separate from deletable totals.
-        insert into job_retention_candidates (id, source_key, bucket)
-        select classified.id, classified.source_key,
-            case when exists (
-                select 1 from public.applications application
-                where application.job_id = classified.id
-            ) then 'protected_by_application' else classified.reason end
-        from (
-            select job.id, job.source_key,
-                case
-                    when job.lifecycle_status = 'removed'
-                         and job.status = 'closed'
-                         and coalesce(job.removed_at, job.last_seen_at, job.first_seen_at)
-                             <= p_as_of - make_interval(days => p_removed_job_retention_days)
-                        then 'removed_closed'
-                    when p_drop_stale and job.freshness_band = 'stale'
-                        then 'stale'
-                    when (
-                        case
-                            when nullif(btrim(job.source_posted_at), '') is not null
-                                then case
-                                    when public.job_retention_source_timestamp(
-                                        job.source_posted_at
-                                    ) <= p_as_of
-                                    then extract(epoch from (
-                                        p_as_of - public.job_retention_source_timestamp(
-                                            job.source_posted_at
-                                        )
-                                    )) / 86400.0
-                                end
-                            when job.date_parse_errors ?| array[
-                                'source_posted_at:unparseable',
-                                'source_posted_at:future_date'
-                            ] then null
-                            when job.first_seen_at <= p_as_of
-                                then extract(epoch from (
-                                    p_as_of - job.first_seen_at
-                                )) / 86400.0
-                        end
-                    ) > p_max_job_age_days
-                        then 'over_60_days'
-                    else null
-                end as reason
-            from public.tracked_jobs job
-        ) classified
-        where classified.reason is not null;
+        -- Use the same age and closure evidence for the exact dry-run counts.
+        insert into pg_temp.job_retention_candidates (id, source_key, bucket)
+        select job.id, job.source_key,
+            case when app.job_id is not null then 'protected_by_application'
+                 else eligibility.bucket end
+        from public.tracked_jobs job
+        cross join lateral (select case
+            when job.lifecycle_status = 'removed' and job.status = 'closed'
+            and coalesce(job.removed_at, job.last_seen_at, job.first_seen_at) <= v_removed_cutoff then 'removed_closed'
+            when public.job_retention_age_timestamp(
+              job.source_posted_at, job.source_platform, job.raw_data->>'posting_date_basis',
+              job.first_seen_at, job.date_parse_errors
+          ) < v_age_cutoff then 'over_60_days'
+        end as bucket) eligibility
+        left join lateral (
+            select job_id from public.applications where job_id = job.id limit 1
+        ) app on true
+        where eligibility.bucket is not null;
+
+        select count(*) into v_untrusted
+        from public.tracked_jobs job
+        where nullif(btrim(job.source_posted_at), '') is not null
+          and public.job_retention_source_timestamp(job.source_posted_at) < v_age_cutoff
+          and public.job_retention_age_timestamp(
+              job.source_posted_at, job.source_platform, job.raw_data->>'posting_date_basis',
+              job.first_seen_at, job.date_parse_errors
+          ) is null;
     end if;
 
     select
         count(*) filter (where bucket = 'removed_closed'),
-        count(*) filter (where bucket = 'stale'),
         count(*) filter (where bucket = 'over_60_days'),
         count(*) filter (where bucket = 'protected_by_application'),
         count(*),
         count(*) filter (where bucket <> 'protected_by_application')
-    into v_removed_closed, v_stale, v_over_age, v_protected,
+    into v_removed_closed, v_over_age, v_protected,
          v_total_candidates, v_total_deletable
-    from job_retention_candidates;
+    from pg_temp.job_retention_candidates;
 
     select count(*) into v_scope_rows
     from public.tracked_job_source_scopes owner
-    join job_retention_candidates candidate using (source_key)
+    join pg_temp.job_retention_candidates candidate using (source_key)
     where candidate.bucket <> 'protected_by_application';
 
     if not p_execute then
@@ -1346,12 +1324,12 @@ begin
         select count(*) into v_current_source_syncs from public.scan_source_syncs;
     else
         delete from public.tracked_jobs job
-        using job_retention_candidates candidate
+        using pg_temp.job_retention_candidates candidate
         where job.id = candidate.id;
         get diagnostics v_jobs_deleted = row_count;
         v_scope_rows_deleted := v_scope_rows;
 
-        insert into sync_retention_candidates (sync_id)
+        insert into pg_temp.sync_retention_candidates (sync_id)
         select session.sync_id
         from public.job_sync_sessions session
         where session.status = 'finalized'
@@ -1368,7 +1346,7 @@ begin
         with batch as (
             select staged.ctid
             from public.job_sync_stage staged
-            join sync_retention_candidates candidate using (sync_id)
+            join pg_temp.sync_retention_candidates candidate using (sync_id)
             order by staged.sync_id, staged.source_key
             limit p_batch_size
         )
@@ -1380,7 +1358,7 @@ begin
         with batch as (
             select chunk.ctid
             from public.job_sync_chunks chunk
-            join sync_retention_candidates candidate using (sync_id)
+            join pg_temp.sync_retention_candidates candidate using (sync_id)
             order by chunk.sync_id, chunk.chunk_number
             limit p_batch_size
         )
@@ -1390,7 +1368,7 @@ begin
         get diagnostics v_sync_chunks_deleted = row_count;
 
         delete from public.job_sync_sessions session
-        using sync_retention_candidates candidate
+        using pg_temp.sync_retention_candidates candidate
         where session.sync_id = candidate.sync_id
           and not exists (
               select 1 from public.job_sync_stage staged
@@ -1402,7 +1380,7 @@ begin
           );
         get diagnostics v_sessions_deleted = row_count;
         v_old_sessions := (
-            select count(*) from sync_retention_candidates
+            select count(*) from pg_temp.sync_retention_candidates
         );
 
         with batch as (
@@ -1432,9 +1410,13 @@ begin
         'dry_run', not p_execute,
         'counts_complete', not p_execute,
         'batch_size', p_batch_size,
+        'job_bucket_batch_sizes', jsonb_build_object(
+            'removed_closed', p_batch_size, 'over_60_days', p_batch_size
+        ),
         'before', jsonb_build_object(
             'removed_closed', v_removed_closed,
-            'stale', v_stale,
+            'stale', 0,
+            'untrusted_old_posting_dates', case when not p_execute then v_untrusted end,
             'over_60_days', v_over_age,
             'protected_by_application', v_protected,
             'total_unique_job_candidates', v_total_candidates,
@@ -1464,7 +1446,8 @@ begin
                 greatest(v_old_source_syncs - v_source_syncs_deleted, 0)
         ) else jsonb_build_object(
             'removed_closed', v_removed_closed,
-            'stale', v_stale,
+            'stale', 0,
+            'untrusted_old_posting_dates', case when not p_execute then v_untrusted end,
             'over_60_days', v_over_age,
             'protected_by_application', v_protected,
             'total_unique_job_candidates', v_total_candidates,

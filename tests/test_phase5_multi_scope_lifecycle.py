@@ -492,6 +492,7 @@ def test_latest_finalizer_state_has_no_unresolved_pgcrypto_dependency() -> None:
         "20261010_phase5_multi_scope_lifecycle.sql",
         "20261010_phase5_scope_local_finalizer.sql",
         "20261015_optimize_source_sync_finalizer.sql",
+        "20261202_retention_and_sync_accounting.sql",
     ]
     assert PGCRYPTO_REPAIR_MIGRATION.name < definitions[-1]
     assert "set search_path to public, extensions, pg_temp" in (
@@ -579,7 +580,8 @@ def test_scope_local_finalizer_keeps_reconciliation_replay_and_cleanup_contracts
 
 
 def test_latest_finalizer_bootstrap_definition_matches_forward_migration() -> None:
-    migration = OPTIMIZED_FINALIZER_MIGRATION.read_text(encoding="utf-8")
+    migration_name = "20261202_retention_and_sync_accounting.sql"
+    migration = (ROOT / "sql" / "migrations" / migration_name).read_text(encoding="utf-8")
     schema = (ROOT / "sql" / "supabase_schema.sql").read_text(encoding="utf-8")
     pattern = re.compile(
         r"create or replace function public\.finalize_student_job_source_sync"
@@ -599,7 +601,7 @@ def test_latest_finalizer_bootstrap_definition_matches_forward_migration() -> No
     assert normalized_definition(migration_definition.group(0)) == normalized_definition(
         schema_definition.group(0)
     )
-    assert "20261015_optimize_source_sync_finalizer.sql" in schema
+    assert migration_name in schema
 
 
 def test_optimized_finalizer_limits_lifecycle_work_and_serializes_scope() -> None:

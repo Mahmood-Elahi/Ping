@@ -184,10 +184,11 @@ Source synchronization is staged and scope-local:
 6. Commit the idempotency result and any accepted checkpoint atomically.
 
 Current server-enforced staging ceilings are 200 rows and 524,288 serialized
-bytes per chunk. Clients may lower but not raise them. The deployed retention
-policy drops stale/over-60-day jobs, immediately removes retired job rows, and
-keeps sync history for seven days while protecting identities required for
-safe absence decisions and application-linked records.
+bytes per chunk. Clients omit nullable and empty values that the staging RPC
+restores and size chunks from each row's serialized bytes. The storage policy
+prunes jobs older than 60 days and confirmed closures in separate bounded
+batches. Staleness affects output eligibility. Maintenance keeps finalized sync
+history for seven days and protects application-linked records.
 
 For a clean database, `sql/supabase_schema.sql` is canonical. The ordered
 migration path is:
@@ -201,6 +202,7 @@ migration path is:
 7. `20261010_phase5_scope_local_finalizer.sql`
 8. `20261010_phase6_incremental_checkpoints.sql`
 9. `20261015_optimize_source_sync_finalizer.sql`
+10. `20261202_retention_and_sync_accounting.sql`
 
 The latest finalizer serializes each logical source scope across scans and with
 explicit source retirement, uses a scope/key index for ownership enumeration,
@@ -208,6 +210,9 @@ and writes canonical lifecycle only when the ownership-derived state differs.
 It validates observed keys and reconciles missing-owner transitions without a
 full-table canonical update. Materially stable jobs and owners update only
 `last_seen_at`, avoiding assignment of unchanged wide/material values.
+The finalizer reports material updates separately from unchanged observations.
+An unchanged observation can still write a heartbeat. Aging and urgency are
+computed at publication time.
 
 That heartbeat update is **not generally HOT eligible** on `tracked_jobs`:
 `tracked_jobs_retention_removed_idx` indexes

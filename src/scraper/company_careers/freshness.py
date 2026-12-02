@@ -15,7 +15,11 @@ from src.integrations.supabase_job_store import (
     generate_provider_source_key,
     generate_source_key,
 )
-from src.utils.job_retention import RetentionPolicy
+from src.utils.job_retention import (
+    RetentionPolicy,
+    posting_date_is_unverified,
+    trusted_stored_posting_timestamp,
+)
 from src.utils.source_scope import (
     DEFAULT_SOURCE_SCOPE,
     normalize_source_scope,
@@ -369,7 +373,7 @@ def reconcile_lifecycle(
             old_status = entry["lifecycle_status"]
             old_date = entry.get("source_posted_at")
             old_age = _stored_posting_age(entry, reference)
-            if old_date and _unverified_posting_date(entry):
+            if old_date and posting_date_is_unverified(entry):
                 entry["posting_date_basis"] = "unverified"
             entry.update(_descriptive_fields(source_key, values))
             entry["last_seen_at"] = seen_at
@@ -616,20 +620,9 @@ def posting_annotation(
     }
 
 
-def _unverified_posting_date(entry: Mapping[str, Any]) -> bool:
-    basis = entry.get("posting_date_basis")
-    platform = str(entry.get("source_platform") or entry.get("source") or "").split(":")[0]
-    # The previous Lever adapter copied its undocumented creation timestamp.
-    return basis == "unverified" or (basis is None and platform == "lever")
-
-
 def _stored_posting_age(entry: Mapping[str, Any], as_of: datetime) -> Optional[float]:
-    date_value = entry.get("source_posted_at")
-    if _unverified_posting_date(entry) or not isinstance(date_value, (str, date)):
-        return None
-    if isinstance(date_value, str) and not re.match(r"^\d{4}-\d{2}-\d{2}(?:$|[T ])", date_value):
-        return None
-    return _hours_since(date_value, as_of)
+    posted_at = trusted_stored_posting_timestamp(entry)
+    return None if posted_at is None else (_as_utc(as_of) - posted_at).total_seconds() / 3600
 
 
 def is_recently_discovered(entry: Mapping[str, Any], *, as_of: datetime, days: int) -> bool:

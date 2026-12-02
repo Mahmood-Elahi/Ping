@@ -480,14 +480,68 @@ recovery.
 Normal source sync uses bounded retry and staged chunks. The default absence
 threshold is two qualifying runs. The storage policy keeps a 60-day maximum job
 age, zero-day removed-row retention, and seven-day sync-history retention.
-Staleness is an output filter evaluated at publication time. The maintenance
-RPC no longer deletes rows based solely on their previously stored freshness
-band. The storage policies never create source-completion evidence.
+Staleness is an output filter evaluated at publication time. Retention uses a
+trusted employer posting timestamp or, when posting evidence is genuinely
+absent, the original first-seen time. Malformed, future, and unverified dates
+cannot establish age. This includes legacy Lever creation dates with missing
+or explicitly unverified provenance. The storage policies never create
+source-completion evidence.
 
 `scripts/prune_supabase_retention.py` and
 `retire_student_job_source_scope` can mutate production data. Inspect their
 plan/read-only modes and exact target before execution. Retirement requires an
 explicit reason and approver; it is not a recovery shortcut.
+
+### Posting-age backlog recovery
+
+Review [the retention and sync migration](../sql/migrations/20261202_retention_and_sync_accounting.sql)
+as a database change. Assess its security-definer definitions and their
+service-role ACLs against the deployed functions, capture a recovery point,
+and apply it while source sync, retention, and retirement writers are idle.
+The migration replaces function definitions and leaves existing records intact.
+The October optimization verifier checks the historical function body and is
+for the October migration step. Use the current regression fixture in a
+disposable `ping_retention_test` database.
+
+After the migration, run the maintenance script without `--execute` against
+the approved target. Supply an explicit UTC `--as-of` and retain the JSON
+report. Review `before.removed_closed`, `before.over_60_days`,
+`before.protected_by_application`, `before.untrusted_old_posting_dates` and
+the reported ownership rows. Confirm the reviewed job sample matches the
+new decision rules:
+
+- A confirmed closure qualifies at the configured closure deadline.
+- A trusted posting date strictly more than 60 days before the reference
+  qualifies for age cleanup. A genuinely missing date permits the same test
+  on original discovery. Exactly 60 days remains eligible for storage.
+- Application-linked jobs are protected. An eligible closure appears in its
+  own bucket even if it also exceeds the age limit.
+
+The read-only assessment at the #439 reference found 658 confirmed closures
+and 58,917 over-age candidates, including the 13,729 records with corrected
+posting dates. It found no eligible application-linked rows and 120 old raw
+timestamps excluded by date trust. Refresh counts at the approved execution
+window before using these numbers to allocate batches.
+
+Run small waves after separate deletion approval. For example, a
+`--batch-size 500 --max-batches 4` wave can delete up to 2,000 jobs from
+each category, with separate ownership limits. Add `--execute --confirm
+DELETE_RETENTION_CANDIDATES` only for the approved execution window. Both
+categories get capacity on every batch. Age cleanup covers the policy-wide
+backlog, including the corrected cohort. With one owner per job and no new
+arrivals, 58,917 over-age rows require at least 118 batches at 500 per
+category. A wave that reaches its batch cap reports a resumable incomplete
+result. Repeat the dry-run and compare the remaining count after each wave.
+Review lock waits and unexpected counts before resuming. A job with more
+owners than the configured per-category limit needs a separately reviewed
+batch size.
+
+Compare recurring sync using `diagnostics.source_sync.payload_rows`,
+`payload_bytes`, `over_age_correction_rows` and `heartbeat_writes`, together
+with the inserted, updated and unchanged scan counts. Updated now counts
+material assignments on existing jobs. Unchanged includes observations
+that advance `last_seen_at` without a material change. Compare write volume
+and runtime on the same source scopes after date-correction traffic settles.
 
 ## Replays
 

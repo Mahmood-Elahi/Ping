@@ -48,7 +48,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--batch-size",
         type=int,
         default=DEFAULT_RETENTION_BATCH_SIZE,
-        help="Maximum rows deleted from each table per transaction",
+        help="Maximum jobs and ownership rows per job category, and history rows per table",
     )
     parser.add_argument(
         "--max-batches",
