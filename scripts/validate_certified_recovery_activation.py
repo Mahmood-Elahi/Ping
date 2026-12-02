@@ -16,13 +16,15 @@ PROOF_SHA256 = "e2731d8efe19a6286684dd909f7a667a59e115fd513e1386efe8464476ed68f2
 
 FRESHNESS_REVISION = ROOT / "reports/posting-freshness/runtime-reversal.json"
 FRESHNESS_REVISION_SHA256 = "86717075ba800f91099696d78c8c73a76a9c41380f71e758795e30ff7ba841f3"
+RETENTION_REVISION = ROOT / "reports/posting-freshness/retention-runtime-reversal.json"
+RETENTION_REVISION_SHA256 = "5433860447a9bc287995e4a07dda42f18e381d9ce03316d11e84b677601e3814"
 
 
-@lru_cache(maxsize=1)
-def freshness_revision():
-    raw = FRESHNESS_REVISION.read_bytes()
-    if digest(raw) != FRESHNESS_REVISION_SHA256:
-        raise ValueError("Posting freshness reversal record changed")
+@lru_cache(maxsize=2)
+def runtime_revision(record, expected_hash):
+    raw = record.read_bytes()
+    if digest(raw) != expected_hash:
+        raise ValueError(f"Runtime reversal record changed: {record.name}")
     return json.loads(raw)["files"]
 
 
@@ -40,14 +42,19 @@ def proof():
 
 def before_activation(path, raw):
     """Recover historical input bytes only from an exact recognized revision."""
-    change = freshness_revision().get(path)
-    if change and digest(raw) == change["patched_sha256"]:
+    for revision, expected_hash in (
+        (RETENTION_REVISION, RETENTION_REVISION_SHA256),
+        (FRESHNESS_REVISION, FRESHNESS_REVISION_SHA256),
+    ):
+        change = runtime_revision(revision, expected_hash).get(path)
+        if not change or digest(raw) != change["patched_sha256"]:
+            continue
         lines = raw.decode().splitlines(keepends=True)
         for start, end, previous in reversed(change["reverse_edits"]):
             lines[start:end] = previous.splitlines(keepends=True)
         raw = "".join(lines).encode()
         if digest(raw) != change["original_sha256"]:
-            raise ValueError("Posting freshness reversal does not match: " + path)
+            raise ValueError(f"Runtime reversal does not match {path}: {revision.name}")
     record = proof()
     loader = record["loader_rollback"]
     if path == loader["path"] and digest(raw) == loader["after_sha256"]:
