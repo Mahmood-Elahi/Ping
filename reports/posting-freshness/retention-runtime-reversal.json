@@ -1,0 +1,406 @@
+{
+  "files": {
+    "scripts/prune_supabase_retention.py": {
+      "original_sha256": "9d4c4c7b989bc79ff577ad2cdf682738fc6e7d77973d399c2272fbbd2d45dd39",
+      "patched_sha256": "421f2da0f45965e16d980e0a560946bb84424cdd96b59f912192b277ac1d3d73",
+      "reverse_edits": [
+        [
+          1,
+          2,
+          "\"\"\"Dry-run or explicitly execute bounded Supabase retention maintenance.\"\"\"\n"
+        ],
+        [
+          10,
+          10,
+          "from typing import Any\n"
+        ],
+        [
+          27,
+          27,
+          "EXECUTION_CONFIRMATION = \"DELETE_RETENTION_CANDIDATES\"\n\n"
+        ],
+        [
+          30,
+          31,
+          "        description=\"Plan or execute bounded Ping retention maintenance.\",\n"
+        ],
+        [
+          47,
+          48,
+          "        help=\"Maximum rows deleted from each table per transaction\",\n    )\n    parser.add_argument(\n        \"--max-batches\",\n        type=int,\n        default=500,\n        help=\"Safety limit for explicit execution\",\n    )\n    parser.add_argument(\n        \"--execute\",\n        action=\"store_true\",\n        help=\"Opt in to real bounded deletion; default is dry-run\",\n    )\n    parser.add_argument(\n        \"--confirm\",\n        help=f\"Required with --execute: {EXECUTION_CONFIRMATION}\",\n"
+        ],
+        [
+          52,
+          52,
+          "    if args.max_batches < 1:\n        parser.error(\"--max-batches must be at least 1\")\n    if args.execute and args.confirm != EXECUTION_CONFIRMATION:\n        parser.error(\n            f\"--execute requires --confirm {EXECUTION_CONFIRMATION}\"\n        )\n    if not args.execute and args.confirm:\n        parser.error(\"--confirm is valid only with --execute\")\n"
+        ],
+        [
+          64,
+          68,
+          "    initial = store.maintain_retention(\n        execute=False,\n        as_of=as_of,\n        batch_size=args.batch_size,\n    )\n    if not args.execute:\n        print(json.dumps(initial, indent=2, sort_keys=True))\n        return 0\n\n    deleted_totals = {\n        \"tracked_jobs\": 0,\n        \"tracked_job_source_scope_rows\": 0,\n        \"job_sync_sessions\": 0,\n        \"job_sync_chunks\": 0,\n        \"job_sync_stage\": 0,\n        \"scan_source_syncs\": 0,\n    }\n    batches = 0\n    while batches < args.max_batches:\n        try:\n            latest = store.maintain_retention(\n                execute=True,\n                as_of=as_of,\n                batch_size=args.batch_size,\n            )\n        except Exception:\n            checkpoint = {\n                \"dry_run\": False,\n                \"as_of\": as_of.isoformat(),\n                \"batches_completed\": batches,\n                \"deleted\": deleted_totals,\n                \"complete\": False,\n                \"resumable\": True,\n            }\n            print(json.dumps(checkpoint, indent=2, sort_keys=True), file=sys.stderr)\n            raise\n        batches += 1\n        deleted = latest[\"deleted\"]\n        for field in deleted_totals:\n            deleted_totals[field] += int(deleted.get(field, 0) or 0)\n        if not any(\n            int(deleted.get(field, 0) or 0)\n            for field in (\n                \"tracked_jobs\",\n                \"job_sync_sessions\",\n                \"job_sync_chunks\",\n                \"job_sync_stage\",\n                \"scan_source_syncs\",\n            )\n        ):\n            break\n\n    final = store.maintain_retention(\n        execute=False,\n        as_of=as_of,\n        batch_size=args.batch_size,\n    )\n    remaining = sum(\n        int(final[\"before\"].get(field, 0) or 0)\n        for field in (\n            \"total_jobs_deletable\",\n            \"old_sync_sessions\",\n            \"old_scan_source_syncs\",\n        )\n    )\n\n    result = {\n        \"dry_run\": False,\n        \"as_of\": as_of.isoformat(),\n        \"batches\": batches,\n        \"before\": initial[\"before\"],\n        \"deleted\": deleted_totals,\n        \"after\": final[\"before\"],\n        \"complete\": remaining == 0,\n        \"resumable\": True,\n    }\n    print(json.dumps(result, indent=2, sort_keys=True))\n    if not result[\"complete\"]:\n        raise RuntimeError(\n            \"retention maintenance reached --max-batches before cleanup completed\"\n        )\n"
+        ]
+      ]
+    },
+    "sql/supabase_schema.sql": {
+      "original_sha256": "ffa9c039b601c48a63aaaa253af276b0a65459482107434ef0a13b8c6974d22b",
+      "patched_sha256": "1fd76c5664f0f2571c1794f87aa8b201b9c7c25fbfc1439b2e76026ce9254025",
+      "reverse_edits": [
+        [
+          617,
+          618,
+          "-- 20261015_optimize_source_sync_finalizer.sql. The final migrations keep the\n"
+        ],
+        [
+          642,
+          643,
+          "    v_inserted integer := 0; v_updated integer := 0; v_unchanged integer := 0;\n"
+        ],
+        [
+          646,
+          649,
+          ""
+        ],
+        [
+          697,
+          699,
+          "    select count(*) filter(where existing.source_key is null),\n           count(*) filter(where existing.source_key is not null), 0\n      into v_inserted,v_updated,v_unchanged\n    from public.job_sync_stage incoming\n    left join public.tracked_jobs existing using(source_key)\n    where incoming.sync_id=p_sync_id;\n\n    -- Compare wide/material values once. Only rows with a real material change\n    -- assign those columns; the following heartbeat update sees their refreshed\n    -- last_seen_at and therefore touches only materially stable observations.\n    update public.tracked_jobs tracked set\n        company=incoming.company, source_scope=incoming.source_scope,\n        title=incoming.title, location=incoming.location, department=incoming.department,\n        apply_url=incoming.apply_url, source_url=incoming.source_url,\n        source_platform=incoming.source_platform, primary_category=incoming.primary_category,\n        matched_categories=incoming.matched_categories,\n        relevance_score=incoming.relevance_score, relevance_band=incoming.relevance_band,\n        positive_signals=incoming.positive_signals, negative_signals=incoming.negative_signals,\n        location_status=incoming.location_status, source_updated_at=incoming.source_updated_at,\n        source_posted_at=coalesce(incoming.source_posted_at,tracked.source_posted_at),\n        source_closes_at=coalesce(incoming.source_closes_at,tracked.source_closes_at),\n        last_seen_at=incoming.last_seen_at, is_ranked_output=incoming.is_ranked_output,\n        raw_data=incoming.raw_data\n    from public.job_sync_stage incoming\n    where incoming.sync_id=p_sync_id\n      and tracked.source_key=incoming.source_key\n      and row(\n            tracked.company, tracked.source_scope, tracked.title,\n            tracked.location, tracked.department, tracked.apply_url,\n            tracked.source_url, tracked.source_platform,\n            tracked.primary_category, tracked.matched_categories,\n            tracked.relevance_score, tracked.relevance_band,\n            tracked.positive_signals, tracked.negative_signals,\n            tracked.location_status, tracked.source_updated_at,\n            tracked.source_posted_at, tracked.source_closes_at,\n            tracked.is_ranked_output, tracked.raw_data\n          ) is distinct from row(\n            incoming.company, incoming.source_scope, incoming.title,\n            incoming.location, incoming.department, incoming.apply_url,\n            incoming.source_url, incoming.source_platform,\n            incoming.primary_category, incoming.matched_categories,\n            incoming.relevance_score, incoming.relevance_band,\n            incoming.positive_signals, incoming.negative_signals,\n            incoming.location_status, incoming.source_updated_at,\n            coalesce(incoming.source_posted_at,tracked.source_posted_at),\n            coalesce(incoming.source_closes_at,tracked.source_closes_at),\n            incoming.is_ranked_output, incoming.raw_data\n          );\n\n    -- last_seen_at participates in tracked_jobs_retention_removed_idx, so this\n    -- is not generally a HOT update. It still avoids assigning wide JSONB and\n    -- other unchanged material values. Although the comparison may detoast\n    -- JSONB, the measured production gain must come from the controlled rollout,\n    -- not from an inferred HOT benefit.\n    update public.tracked_jobs tracked set\n        last_seen_at=incoming.last_seen_at\n    from public.job_sync_stage incoming\n    where incoming.sync_id=p_sync_id\n      and tracked.source_key=incoming.source_key\n      and tracked.last_seen_at is distinct from incoming.last_seen_at;\n\n"
+        ],
+        [
+          723,
+          781,
+          "    on conflict(source_key) do update set\n        company=excluded.company, source_scope=excluded.source_scope,\n        title=excluded.title, location=excluded.location, department=excluded.department,\n        apply_url=excluded.apply_url, source_url=excluded.source_url,\n        source_platform=excluded.source_platform, primary_category=excluded.primary_category,\n        matched_categories=excluded.matched_categories,\n        relevance_score=excluded.relevance_score, relevance_band=excluded.relevance_band,\n        positive_signals=excluded.positive_signals, negative_signals=excluded.negative_signals,\n        location_status=excluded.location_status, source_updated_at=excluded.source_updated_at,\n        source_posted_at=coalesce(excluded.source_posted_at,tracked_jobs.source_posted_at),\n        source_closes_at=coalesce(excluded.source_closes_at,tracked_jobs.source_closes_at),\n        last_seen_at=excluded.last_seen_at, is_ranked_output=excluded.is_ranked_output,\n        raw_data=excluded.raw_data;\n"
+        ],
+        [
+          945,
+          947,
+          "        'unchanged',v_unchanged,'missing_incremented',v_missing_incremented,\n"
+        ],
+        [
+          1071,
+          1110,
+          ""
+        ],
+        [
+          1134,
+          1135,
+          "drop function if exists public.maintain_student_job_retention(\n    boolean,timestamptz,integer,boolean,integer,integer,integer\n);\n\ncreate function public.maintain_student_job_retention(\n"
+        ],
+        [
+          1149,
+          1150,
+          ""
+        ],
+        [
+          1151,
+          1152,
+          "    v_stale bigint := 0;\n"
+        ],
+        [
+          1157,
+          1159,
+          ""
+        ],
+        [
+          1175,
+          1178,
+          "    if p_max_job_age_days < 1\n"
+        ],
+        [
+          1183,
+          1202,
+          ""
+        ],
+        [
+          1214,
+          1216,
+          ""
+        ],
+        [
+          1217,
+          1221,
+          "        -- Execute mode materializes at most one deletable batch. The explicit\n        -- anti-join and the applications FK's ON DELETE RESTRICT protect rows\n        -- even if an application is inserted concurrently.\n        insert into job_retention_candidates (id, source_key, bucket)\n"
+        ],
+        [
+          1223,
+          1239,
+          "        where job.lifecycle_status = 'removed'\n          and job.status = 'closed'\n          and coalesce(job.removed_at, job.last_seen_at, job.first_seen_at)\n              <= p_as_of - make_interval(days => p_removed_job_retention_days)\n          and not exists (\n              select 1 from public.applications application\n              where application.job_id = job.id\n"
+        ],
+        [
+          1240,
+          1252,
+          "        order by coalesce(job.removed_at, job.last_seen_at, job.first_seen_at),\n                 job.source_key\n        limit p_batch_size;\n"
+        ],
+        [
+          1253,
+          1255,
+          "        if p_drop_stale then\n            insert into job_retention_candidates (id, source_key, bucket)\n            select job.id, job.source_key, 'stale'\n            from public.tracked_jobs job\n            where job.freshness_band = 'stale'\n              and not exists (\n                  select 1 from job_retention_candidates candidate\n                  where candidate.id = job.id\n              )\n              and not exists (\n                  select 1 from public.applications application\n                  where application.job_id = job.id\n              )\n            order by job.source_key\n            limit greatest(\n                p_batch_size - (select count(*) from job_retention_candidates), 0\n            );\n        end if;\n\n        insert into job_retention_candidates (id, source_key, bucket)\n        select classified.id, classified.source_key, 'over_60_days'\n        from (\n            select job.id, job.source_key\n            from public.tracked_jobs job\n            where nullif(btrim(job.source_posted_at), '') is not null\n              and public.job_retention_source_timestamp(job.source_posted_at)\n                  < p_as_of - make_interval(days => p_max_job_age_days)\n            union all\n            select job.id, job.source_key\n            from public.tracked_jobs job\n            where nullif(btrim(job.source_posted_at), '') is null\n              and not (job.date_parse_errors ?| array[\n                  'source_posted_at:unparseable',\n                  'source_posted_at:future_date'\n              ])\n              and job.first_seen_at\n                  < p_as_of - make_interval(days => p_max_job_age_days)\n        ) classified\n        where not exists (\n              select 1 from job_retention_candidates candidate\n              where candidate.id = classified.id\n          )\n          and not exists (\n              select 1 from public.applications application\n              where application.job_id = classified.id\n          )\n        order by classified.source_key\n        limit greatest(\n            p_batch_size - (select count(*) from job_retention_candidates), 0\n        );\n\n        -- A canonical job can own multiple scope rows. Trim the job batch so\n        -- the ownership cascade also stays within the per-table row cap.\n"
+        ],
+        [
+          1258,
+          1259,
+          "            from job_retention_candidates candidate\n"
+        ],
+        [
+          1267,
+          1268,
+          "                        order by bucket, source_key\n"
+        ],
+        [
+          1275,
+          1276,
+          "        delete from job_retention_candidates candidate\n"
+        ],
+        [
+          1278,
+          1305,
+          "        -- Dry-run mode gives exact, non-overlapping counts without mutating\n        -- persistent rows. Protected rows are separate from deletable totals.\n        insert into job_retention_candidates (id, source_key, bucket)\n        select classified.id, classified.source_key,\n            case when exists (\n                select 1 from public.applications application\n                where application.job_id = classified.id\n            ) then 'protected_by_application' else classified.reason end\n        from (\n            select job.id, job.source_key,\n                case\n                    when job.lifecycle_status = 'removed'\n                         and job.status = 'closed'\n                         and coalesce(job.removed_at, job.last_seen_at, job.first_seen_at)\n                             <= p_as_of - make_interval(days => p_removed_job_retention_days)\n                        then 'removed_closed'\n                    when p_drop_stale and job.freshness_band = 'stale'\n                        then 'stale'\n                    when (\n                        case\n                            when nullif(btrim(job.source_posted_at), '') is not null\n                                then case\n                                    when public.job_retention_source_timestamp(\n                                        job.source_posted_at\n                                    ) <= p_as_of\n                                    then extract(epoch from (\n                                        p_as_of - public.job_retention_source_timestamp(\n                                            job.source_posted_at\n                                        )\n                                    )) / 86400.0\n                                end\n                            when job.date_parse_errors ?| array[\n                                'source_posted_at:unparseable',\n                                'source_posted_at:future_date'\n                            ] then null\n                            when job.first_seen_at <= p_as_of\n                                then extract(epoch from (\n                                    p_as_of - job.first_seen_at\n                                )) / 86400.0\n                        end\n                    ) > p_max_job_age_days\n                        then 'over_60_days'\n                    else null\n                end as reason\n            from public.tracked_jobs job\n        ) classified\n        where classified.reason is not null;\n"
+        ],
+        [
+          1309,
+          1309,
+          "        count(*) filter (where bucket = 'stale'),\n"
+        ],
+        [
+          1313,
+          1314,
+          "    into v_removed_closed, v_stale, v_over_age, v_protected,\n"
+        ],
+        [
+          1315,
+          1316,
+          "    from job_retention_candidates;\n"
+        ],
+        [
+          1319,
+          1320,
+          "    join job_retention_candidates candidate using (source_key)\n"
+        ],
+        [
+          1345,
+          1346,
+          "        using job_retention_candidates candidate\n"
+        ],
+        [
+          1350,
+          1351,
+          "        insert into sync_retention_candidates (sync_id)\n"
+        ],
+        [
+          1367,
+          1368,
+          "            join sync_retention_candidates candidate using (sync_id)\n"
+        ],
+        [
+          1379,
+          1380,
+          "            join sync_retention_candidates candidate using (sync_id)\n"
+        ],
+        [
+          1389,
+          1390,
+          "        using sync_retention_candidates candidate\n"
+        ],
+        [
+          1401,
+          1402,
+          "            select count(*) from sync_retention_candidates\n"
+        ],
+        [
+          1428,
+          1429,
+          ""
+        ],
+        [
+          1430,
+          1436,
+          ""
+        ],
+        [
+          1438,
+          1441,
+          ""
+        ],
+        [
+          1443,
+          1445,
+          "            'stale', v_stale,\n"
+        ],
+        [
+          1474,
+          1476,
+          "            'stale', v_stale,\n"
+        ]
+      ]
+    },
+    "src/integrations/supabase_job_store.py": {
+      "original_sha256": "87ed516b63462b940a5c5d1a68b9096d121d7590e7c80affccc356c9dbb38d4f",
+      "patched_sha256": "387d2826195fb1b825bedf0f3df5fb12013c83b575ba89e42a0dff45accd848f",
+      "reverse_edits": [
+        [
+          42,
+          46,
+          ""
+        ],
+        [
+          306,
+          307,
+          "        # last_seen_at advances on every successful rediscovery and has a\n        # dedicated column. Excluding it keeps otherwise identical jobs in the\n        # RPC's unchanged count while the database still advances last_seen_at.\n        # Every other consumed value has a dedicated tracked_jobs column. The\n        # dashboard reads only compact, selected metadata from raw_data.\n"
+        ],
+        [
+          667,
+          668,
+          ""
+        ],
+        [
+          672,
+          672,
+          "                and not values.get(\"posting_date_corrected\")\n"
+        ],
+        [
+          676,
+          693,
+          "                logical_scope = source_scope_key(\n                    values.get(\"company\"), values.get(\"source_scope\")\n                )\n                retention_protected_by_scope.setdefault(logical_scope, set()).add(\n                    generate_provider_source_key(values)\n                )\n                retention_scope_labels.setdefault(\n                    logical_scope,\n                    (\n                        str(values.get(\"company\") or \"\").strip(),\n                        normalize_source_scope(values.get(\"source_scope\")),\n                    ),\n                )\n                continue\n"
+        ],
+        [
+          802,
+          803,
+          ""
+        ],
+        [
+          809,
+          810,
+          "                rows_by_scope.get(logical_scope, []),\n"
+        ],
+        [
+          829,
+          832,
+          ""
+        ],
+        [
+          841,
+          842,
+          "            try:\n                self.last_retention_report = self.maintain_retention(\n                    execute=True,\n                    as_of=seen_at,\n                    batch_size=self.retention_batch_size,\n                )\n            except SupabaseAccessError as exc:\n                # Maintenance is deliberately best-effort. Source-scoped\n                # persistence has already finalized safely, and a cleanup RPC\n                # outage or not-yet-applied migration must not relabel that\n                # authoritative scan as a failed scan.\n                self.last_retention_report = {\n                    \"status\": \"failed\",\n                    \"error_type\": exc.__class__.__name__,\n                    \"error\": str(exc),\n                }\n"
+        ],
+        [
+          869,
+          871,
+          ""
+        ],
+        [
+          895,
+          900,
+          "        \"\"\"Plan or execute one bounded retention-maintenance batch.\"\"\"\n"
+        ],
+        [
+          905,
+          906,
+          "        bounded_batch_size = int(batch_size or self.retention_batch_size)\n"
+        ],
+        [
+          910,
+          911,
+          "            \"p_execute\": bool(execute),\n"
+        ],
+        [
+          939,
+          940,
+          "                operation=(\n                    \"retention maintenance execution\"\n                    if execute\n                    else \"retention maintenance dry-run\"\n                ),\n"
+        ],
+        [
+          1808,
+          1816,
+          ""
+        ],
+        [
+          1827,
+          1828,
+          ""
+        ],
+        [
+          1829,
+          1831,
+          "        candidate = [*current, row]\n        candidate_bytes = _serialized_bytes(candidate)\n        if current and (len(candidate) > max_rows or candidate_bytes > max_bytes):\n            chunks.append((current, _serialized_bytes(current)))\n            current = [row]\n            candidate_bytes = _serialized_bytes(current)\n        else:\n            current = candidate\n        if candidate_bytes > max_bytes:\n"
+        ],
+        [
+          1834,
+          1835,
+          "                f\"source_key={source_key!r}, payload_bytes={candidate_bytes}, \"\n"
+        ],
+        [
+          1843,
+          1844,
+          "                    \"payload_bytes\": candidate_bytes,\n"
+        ],
+        [
+          1849,
+          1851,
+          "        if len(current) == max_rows:\n            chunks.append((current, candidate_bytes))\n"
+        ],
+        [
+          1852,
+          1855,
+          ""
+        ],
+        [
+          1856,
+          1857,
+          "        chunks.append((current, _serialized_bytes(current)))\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/freshness.py": {
+      "original_sha256": "bd9994844ee5702f5f7850225beac061f184cf14bf50a66e41f57977222d8ab7",
+      "patched_sha256": "6229faaf5d5e3f6367803db833d5a14069fc9ca41243948cefc7bb326ebc4273",
+      "reverse_edits": [
+        [
+          17,
+          22,
+          "from src.utils.job_retention import RetentionPolicy\n"
+        ],
+        [
+          375,
+          376,
+          "            if old_date and _unverified_posting_date(entry):\n"
+        ],
+        [
+          622,
+          622,
+          "def _unverified_posting_date(entry: Mapping[str, Any]) -> bool:\n    basis = entry.get(\"posting_date_basis\")\n    platform = str(entry.get(\"source_platform\") or entry.get(\"source\") or \"\").split(\":\")[0]\n    # The previous Lever adapter copied its undocumented creation timestamp.\n    return basis == \"unverified\" or (basis is None and platform == \"lever\")\n\n\n"
+        ],
+        [
+          623,
+          625,
+          "    date_value = entry.get(\"source_posted_at\")\n    if _unverified_posting_date(entry) or not isinstance(date_value, (str, date)):\n        return None\n    if isinstance(date_value, str) and not re.match(r\"^\\d{4}-\\d{2}-\\d{2}(?:$|[T ])\", date_value):\n        return None\n    return _hours_since(date_value, as_of)\n"
+        ]
+      ]
+    },
+    "src/utils/job_retention.py": {
+      "original_sha256": "993f6b70d3d72b73c0775311de43b89c7b8771c10777f0b349cb5b14dc20482e",
+      "patched_sha256": "c8b73239cd263f64594609451912dccefbf3c66a139153358ae53dcf6ba7110e",
+      "reverse_edits": [
+        [
+          5,
+          6,
+          "from datetime import datetime, timezone\n"
+        ],
+        [
+          11,
+          15,
+          ""
+        ],
+        [
+          125,
+          127,
+          "    if _is_present(source_value):\n        source_posted_at = _timestamp(source_value)\n"
+        ],
+        [
+          141,
+          163,
+          ""
+        ]
+      ]
+    }
+  },
+  "purpose": "Recover exact pre-correction operational files for historical activation replay only.",
+  "revision": "9715b0703bede657dbbf20ede442d8256d8c9069"
+}

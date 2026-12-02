@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import re
 from typing import Any, Mapping, Optional
 
 
 RETENTION_REASONS = ("removed_closed", "stale", "over_60_days")
+STORED_POSTING_DATE = re.compile(
+    r"\d{4}-\d{2}-\d{2}(?:[T ](?:[01]\d|2[0-3]):[0-5]\d"
+    r"(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:0\d|1[0-5])(?::?[0-5]\d)?))?"
+)
 
 
 @dataclass(frozen=True)
@@ -119,8 +123,8 @@ def effective_age_days(
     """
     reference = _as_utc(as_of)
     source_value = values.get("source_posted_at")
-    if _is_present(source_value):
-        source_posted_at = _timestamp(source_value)
+    if source_value is not None:
+        source_posted_at = trusted_stored_posting_timestamp(values)
         if source_posted_at is None or source_posted_at > reference:
             return None
         return (reference - source_posted_at).total_seconds() / 86400
@@ -135,6 +139,28 @@ def effective_age_days(
     if first_seen_at is None or first_seen_at > reference:
         return None
     return (reference - first_seen_at).total_seconds() / 86400
+
+
+def posting_date_is_unverified(values: Mapping[str, Any]) -> bool:
+    basis = values.get("posting_date_basis")
+    raw_data = values.get("raw_data")
+    if "posting_date_basis" not in values and isinstance(raw_data, Mapping):
+        basis = raw_data.get("posting_date_basis")
+    platform = str(values.get("source_platform") or values.get("source") or "").split(":")[0]
+    # The previous Lever adapter copied its undocumented creation timestamp.
+    return basis == "unverified" or (basis is None and platform == "lever")
+
+
+def trusted_stored_posting_timestamp(values: Mapping[str, Any]) -> Optional[datetime]:
+    """Interpret normalized persisted dates for display and retention."""
+    if values.get("posting_date_unverified") or posting_date_is_unverified(values):
+        return None
+    value = values.get("source_posted_at")
+    if isinstance(value, date):
+        return _timestamp(value)
+    if not isinstance(value, str) or not STORED_POSTING_DATE.fullmatch(value.strip(" ")):
+        return None
+    return _timestamp(value)
 
 
 def _timestamp(value: Any) -> Optional[datetime]:

@@ -40,6 +40,10 @@ MIN_ACTIVE_JOBS_PAGE_SIZE = 100
 DEFAULT_SYNC_CHUNK_ROWS = 200
 DEFAULT_SYNC_CHUNK_BYTES = 512 * 1024
 DEFAULT_RETENTION_BATCH_SIZE = 1000
+STAGE_EMPTY_DEFAULTS = frozenset({
+    "matched_categories", "positive_signals", "negative_signals",
+    "urgency_reasons", "date_parse_errors", "raw_data",
+})
 ACTIVE_JOBS_COLUMNS = (
     "source_key,company,title,location,apply_url,relevance_score,positive_signals,"
     "first_seen_at,last_seen_at,first_seen_basis,source_posted_at,source_closes_at,"
@@ -300,11 +304,7 @@ def tracked_job_payload(
         "urgency_reasons": _string_list(values.get("urgency_reasons")),
         "date_parse_errors": _string_list(values.get("date_parse_errors")),
         "is_ranked_output": bool(values.get("is_ranked_output", True)),
-        # last_seen_at advances on every successful rediscovery and has a
-        # dedicated column. Excluding it keeps otherwise identical jobs in the
-        # RPC's unchanged count while the database still advances last_seen_at.
-        # Every other consumed value has a dedicated tracked_jobs column. The
-        # dashboard reads only compact, selected metadata from raw_data.
+        # Keep material metadata independent of observation time.
         "raw_data": _tracked_raw_data(values),
     }
 
@@ -665,29 +665,32 @@ class SupabaseJobStore:
         jobs_by_key: MutableMapping[tuple[str, str], dict[str, Any]] = {}
         retention_protected_by_scope: dict[str, set[str]] = {}
         retention_scope_labels: dict[str, tuple[str, str]] = {}
+        over_age_corrections = 0
         for job in lifecycle_jobs or ():
             values = _job_mapping(job)
             if (
                 self.retention_policy is not None
-                and not values.get("posting_date_corrected")
                 and not self.retention_policy.observation_is_persistable(
                     values, as_of=seen_at
                 )
             ):
-                logical_scope = source_scope_key(
-                    values.get("company"), values.get("source_scope")
-                )
-                retention_protected_by_scope.setdefault(logical_scope, set()).add(
-                    generate_provider_source_key(values)
-                )
-                retention_scope_labels.setdefault(
-                    logical_scope,
-                    (
-                        str(values.get("company") or "").strip(),
-                        normalize_source_scope(values.get("source_scope")),
-                    ),
-                )
-                continue
+                if values.get("posting_date_corrected"):
+                    over_age_corrections += 1
+                else:
+                    logical_scope = source_scope_key(
+                        values.get("company"), values.get("source_scope")
+                    )
+                    retention_protected_by_scope.setdefault(logical_scope, set()).add(
+                        generate_provider_source_key(values)
+                    )
+                    retention_scope_labels.setdefault(
+                        logical_scope,
+                        (
+                            str(values.get("company") or "").strip(),
+                            normalize_source_scope(values.get("source_scope")),
+                        ),
+                    )
+                    continue
             payload = tracked_job_payload(
                 {**values, "is_ranked_output": False}, seen_at=seen_at
             )
@@ -797,13 +800,14 @@ class SupabaseJobStore:
         scan_id = str(uuid.uuid5(SYNC_SCAN_NAMESPACE, scan["started_at"]))
         totals = SyncResult(0, 0, 0, 0, 0)
         total_bytes = 0
+        heartbeat_writes: int | None = 0
         sync_started = time.perf_counter()
         for logical_scope in logical_scopes:
             company, scope = scope_labels.get(logical_scope, ("", ""))
             if not company:
                 raise ValueError(f"Unknown source-scope identity: {logical_scope!r}")
             source_rows = sorted(
-                rows_by_scope.get(logical_scope, []),
+                (_stage_job_payload(row) for row in rows_by_scope.get(logical_scope, ())),
                 key=lambda row: str(row["source_key"]),
             )
             payload_bytes = _serialized_bytes(source_rows)
@@ -823,6 +827,9 @@ class SupabaseJobStore:
                 seen_at=seen_at,
                 payload_bytes=payload_bytes,
             )
+            if heartbeat_writes is not None:
+                writes = data.get("heartbeat_writes")
+                heartbeat_writes = heartbeat_writes + int(writes) if writes is not None else None
             totals = SyncResult(
                 totals.inserted + int(data.get("inserted", 0)),
                 totals.updated + int(data.get("updated", 0)),
@@ -832,22 +839,7 @@ class SupabaseJobStore:
             )
 
         if self.retention_policy is not None:
-            try:
-                self.last_retention_report = self.maintain_retention(
-                    execute=True,
-                    as_of=seen_at,
-                    batch_size=self.retention_batch_size,
-                )
-            except SupabaseAccessError as exc:
-                # Maintenance is deliberately best-effort. Source-scoped
-                # persistence has already finalized safely, and a cleanup RPC
-                # outage or not-yet-applied migration must not relabel that
-                # authoritative scan as a failed scan.
-                self.last_retention_report = {
-                    "status": "failed",
-                    "error_type": exc.__class__.__name__,
-                    "error": str(exc),
-                }
+            self.last_retention_report = {"status": "operator_managed"}
 
         elapsed = time.perf_counter() - sync_started
         self.last_sync_diagnostics = SyncDiagnostics(
@@ -875,6 +867,8 @@ class SupabaseJobStore:
                 "source_count": len(logical_scopes),
                 "payload_rows": len(jobs_by_key),
                 "payload_bytes": total_bytes,
+                "over_age_correction_rows": over_age_corrections,
+                "heartbeat_writes": heartbeat_writes,
                 "chunk_row_limit": self.sync_chunk_rows,
                 "chunk_byte_limit": self.sync_chunk_bytes,
                 "elapsed_seconds": round(elapsed, 3),
@@ -899,18 +893,22 @@ class SupabaseJobStore:
         as_of: Optional[datetime] = None,
         batch_size: Optional[int] = None,
     ) -> dict[str, Any]:
-        """Plan or execute one bounded retention-maintenance batch."""
+        """Read a retention plan through the application service role."""
+        if execute:
+            raise SupabaseConfigurationError(
+                "Retention deletion requires the reviewed direct-database operator command"
+            )
         if self.retention_policy is None:
             raise SupabaseConfigurationError(
                 "retention maintenance requires an explicit RetentionPolicy"
             )
         reference = _ensure_aware(as_of or self._now_factory())
-        bounded_batch_size = int(batch_size or self.retention_batch_size)
+        bounded_batch_size = int(self.retention_batch_size if batch_size is None else batch_size)
         if bounded_batch_size < 1 or bounded_batch_size > 5000:
             raise ValueError("retention batch_size must be between 1 and 5000")
         policy = self.retention_policy
         params = {
-            "p_execute": bool(execute),
+            "p_execute": False,
             "p_as_of": _iso_timestamp(reference),
             "p_max_job_age_days": policy.max_job_age_days,
             # A stored band is a historical snapshot. The database still
@@ -939,11 +937,7 @@ class SupabaseJobStore:
         except Exception as exc:
             raise _supabase_access_error(
                 exc,
-                operation=(
-                    "retention maintenance execution"
-                    if execute
-                    else "retention maintenance dry-run"
-                ),
+                operation="retention maintenance dry-run",
                 payload_rows=bounded_batch_size,
                 secrets=self._redaction_secrets,
             ) from None
@@ -1812,6 +1806,14 @@ def _payload_hash(value: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _stage_job_payload(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Omit values the staging recordset already restores to null or empty."""
+    return {
+        key: value for key, value in row.items()
+        if value is not None and not (key in STAGE_EMPTY_DEFAULTS and value in ([], {}))
+    }
+
+
 def _bounded_payload_chunks(
     rows: list[dict[str, Any]],
     *,
@@ -1823,20 +1825,14 @@ def _bounded_payload_chunks(
     """Partition rows while bounding both serialized JSON rows and bytes."""
     chunks: list[tuple[list[dict[str, Any]], int]] = []
     current: list[dict[str, Any]] = []
+    current_bytes = 2  # JSON array delimiters
     for row in rows:
-        candidate = [*current, row]
-        candidate_bytes = _serialized_bytes(candidate)
-        if current and (len(candidate) > max_rows or candidate_bytes > max_bytes):
-            chunks.append((current, _serialized_bytes(current)))
-            current = [row]
-            candidate_bytes = _serialized_bytes(current)
-        else:
-            current = candidate
-        if candidate_bytes > max_bytes:
+        row_bytes = _serialized_bytes(row)
+        if row_bytes + 2 > max_bytes:
             source_key = str(row.get("source_key") or "")
             raise SupabaseAccessError(
                 "One tracked job exceeds SUPABASE_SYNC_CHUNK_BYTES; "
-                f"source_key={source_key!r}, payload_bytes={candidate_bytes}, "
+                f"source_key={source_key!r}, payload_bytes={row_bytes + 2}, "
                 f"limit_bytes={max_bytes}",
                 diagnostics={
                     "classification": "payload_too_large",
@@ -1845,17 +1841,20 @@ def _bounded_payload_chunks(
                     "sync_id": sync_id,
                     "source_key": source_key,
                     "payload_rows": 1,
-                    "payload_bytes": candidate_bytes,
+                    "payload_bytes": row_bytes + 2,
                     "limit_bytes": max_bytes,
                     "total_rows": len(rows),
                     "total_bytes": _serialized_bytes(rows),
                 },
             )
-        if len(current) == max_rows:
-            chunks.append((current, candidate_bytes))
+        if len(current) == max_rows or current_bytes + row_bytes + bool(current) > max_bytes:
+            chunks.append((current, current_bytes))
             current = []
+            current_bytes = 2
+        current_bytes += row_bytes + bool(current)
+        current.append(row)
     if current:
-        chunks.append((current, _serialized_bytes(current)))
+        chunks.append((current, current_bytes))
     return chunks
 
 
