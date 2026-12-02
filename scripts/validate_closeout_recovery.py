@@ -16,6 +16,8 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+ADAPTIVE_REVISION = ROOT / "reports/workday-adaptive-admission/runtime-reversal.json"
+ADAPTIVE_REVISION_SHA256 = "bf57a3283f7af960aa9bc630dd6127359e04a199a6e519ba40559e6e23ca621c"
 TELEMETRY_REVISION = ROOT / "reports/workday-telemetry/runtime-reversal.json"
 TELEMETRY_REVISION_SHA256 = "5531bcbfca111fc43d21ea8cb85e460af1737a4b64eaf7209b9dc947b479c3f3"
 BATCH_REVISION = ROOT / "reports/recovery-2026-11-27/runtime-reversal.json"
@@ -39,7 +41,7 @@ def certificate():
     return json.loads(raw)
 
 
-@lru_cache(maxsize=5)
+@lru_cache(maxsize=6)
 def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_SHA256):
     evidence = path.read_bytes()
     if digest(evidence) != expected_sha256:
@@ -51,6 +53,7 @@ def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
     raw = activation.before_activation(path, raw)
     revisions = (
+        recovery_revision(ADAPTIVE_REVISION, ADAPTIVE_REVISION_SHA256),
         recovery_revision(TELEMETRY_REVISION, TELEMETRY_REVISION_SHA256),
         recovery_revision(BATCH_REVISION, BATCH_REVISION_SHA256),
         recovery_revision(COLLECTION_REVISION, COLLECTION_REVISION_SHA256),

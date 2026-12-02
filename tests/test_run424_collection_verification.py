@@ -103,3 +103,29 @@ def test_rate_limit_stops_source_without_adapter_retry(monkeypatch):
     assert result["canary_outcome"] == "FAIL_TRANSIENT"
     assert result["requests_started"] == 1
     assert not result["authoritative_for_absence"]
+
+
+def test_mutation_restart_uses_the_explicit_traversal_even_without_session_metadata():
+    from types import SimpleNamespace
+
+    from src.scraper.company_careers.models import AdapterResult, InventoryItem, SourceScanMetadata
+    from src.scraper.company_careers.mutable_collection import fetch_with_mutation_restart
+
+    for second_mutated in (False, True):
+        session = SimpleNamespace()
+        first = AdapterResult(
+            jobs=[], inventory_items=(InventoryItem("first-only", "fixture"),),
+            scan=SourceScanMetadata(collection_changed_during_scan=True, pages_requested=2, pages_completed=2),
+        )
+        second = AdapterResult(
+            jobs=[], inventory_items=(InventoryItem("replacement-only", "fixture"),),
+            scan=SourceScanMetadata(collection_changed_during_scan=second_mutated, scan_complete=not second_mutated,
+                                    pages_requested=1, pages_completed=1),
+        )
+        outputs = iter([first, second])
+        result = fetch_with_mutation_restart(session, lambda: next(outputs))
+        assert [item.item_id for item in result.inventory_items] == ["replacement-only"]
+        assert result.scan["total_pages_requested_across_traversals"] == 3
+        assert result.scan["first_traversal_mutation"]["pages_completed"] == 2
+        assert result.scan["scan_complete"] is not second_mutated
+        assert result.scan.get("collection_retry_exhausted", False) is second_mutated

@@ -223,6 +223,46 @@ current scheduling path. Roll back immediately for an authority, cooldown, or
 request-limit violation. Compare an isolated 429, runtime, or coverage breach
 with the baseline range before deciding whether to roll back.
 
+### Adaptive Workday scheduler review
+
+The default dashboard path uses the existing scheduler. The adaptive path
+requires `PING_WORKDAY_ADAPTIVE_SCHEDULER=true` and a local JSON file named by
+`PING_WORKDAY_REVIEWED_PROFILE`. Operators must review physical transport
+receipts from two normal scheduled production runs before preparing that file.
+The profile records two distinct `reviewed_scheduled_run_ids`, a measured
+`p90_post_seconds`, and `expected_posts` by exact source-health key. Estimate
+board costs from complete physical-request receipts, with conservative headroom
+for partitioning and mutation checks. An explicit `unknown_board_posts` applies
+to sources with insufficient measurements. Set reviewed `lane_posts` and
+`probe_posts` ceilings at or below 1,000 and 200. The largest permitted values
+are engineering bounds and require a separate assessment against the observed
+provider traffic envelope. The scheduler requires an exact profile SHA-256 approved in the repository
+after reviewers verify the run trigger and traffic caps. The allowlist is
+empty until that review. A file and an enabled environment flag alone cannot
+authorize the lane.
+
+The adaptive scheduler gives recently authoritative Workday sources priority
+and reserves room for one affordable recovery board from the rotating roster.
+Additional boards with measured costs run in increasing estimated size, with
+rotation breaking cost ties. Boards without an authoritative identity contract
+are deferred. A physical 429 invalidates the current traversal. The next
+permitted inventory starts from offset zero. Four physical 429s across the
+lane stop further recovery admissions in that scan.
+
+The isolated Workday process has a 1,200-second deadline and cannot run past
+40 minutes of dashboard elapsed time. It can spend at most 120 seconds waiting
+through the existing shared provider pauses. The isolated process limits
+in-flight requests even if transport stalls. A source that stops on a budget
+grants no absence authority. Runs #436 and #437 were manually dispatched.
+They describe traffic up to 33 POSTs and cannot supply the required scheduled
+receipts. Higher reviewed caps require evidence that the provider can sustain
+them.
+
+Clear or set `PING_WORKDAY_ADAPTIVE_SCHEDULER=false` to restore the default
+path. Review the exact scope gains and losses in each run and compare physical
+POSTs, 429s, provider deadlines, and workflow duration against the reviewed
+baseline. [Offline admission analysis](../reports/workday-adaptive-admission/REPORT.md)
+
 ## Production registry and related configuration
 
 `config/target_companies.yaml` is the normal production registry. Each row has

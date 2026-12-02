@@ -83,6 +83,8 @@ from src.scraper.company_careers.parent_sources import (
     load_parent_source_mappings,
     original_company_coverage,
 )
+from src.scraper.company_careers.workday_admission import order_workday_candidates
+from src.scraper.company_careers.workday_lane import WorkdayLane
 from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry
 from src.scraper.company_careers.workday_throttle import (
     WorkdayListingSession,
@@ -253,6 +255,7 @@ class CompanyCareersScanner:
         as_of: Optional[datetime] = None,
         result_observer: Optional[ResultObserver] = None,
         workday_telemetry: Optional[WorkdayTelemetry] = None,
+        workday_lane: Optional[WorkdayLane] = None,
     ):
         self.targets = (
             targets
@@ -278,6 +281,7 @@ class CompanyCareersScanner:
         self.as_of = as_of or datetime.now(timezone.utc)
         self.result_observer = result_observer
         self.workday_telemetry = workday_telemetry
+        self.workday_lane = workday_lane
         self.original_company_inventory_path = original_company_inventory_path
         self.parent_source_mappings = list(
             parent_source_mappings
@@ -343,7 +347,16 @@ class CompanyCareersScanner:
         scan_local_target = partial(
             scan_target, browser_batch=browser_batch, browser_batch_error=browser_batch_error,
         )
-        workday_targets, deferred = self._stage_workday_recovery()
+        if self.workday_lane is None:
+            workday_targets, deferred = self._stage_workday_recovery()
+            adaptive_candidates = []
+        else:
+            adaptive_candidates = order_workday_candidates(
+                [pair for pair in indexed_targets if pair[1].platform == "workday"],
+                self.cooldown_states, self.as_of, self.workday_lane.profile,
+            )
+            workday_targets = [(candidate.index, candidate.target) for candidate in adaptive_candidates]
+            deferred = []
         if workday_targets:
             staged = {index for index, _ in (*workday_targets, *deferred)}
             indexed_targets = [pair for pair in indexed_targets if pair[0] not in staged]
@@ -358,6 +371,13 @@ class CompanyCareersScanner:
                 pass
 
         def scan_workday() -> None:
+            if adaptive_candidates:
+                for index, result in self.workday_lane.scan(
+                    adaptive_candidates, self.cooldown_states, self.as_of, self.timeout,
+                    self.parent_source_mappings, scan_http_target.keywords, self.workday_telemetry,
+                ):
+                    results[index] = self._observe_result(result)
+                return
             # Keep this order at the physical provider boundary. Independent
             # adapters can still progress in the other workers.
             for index, target in workday_targets:
