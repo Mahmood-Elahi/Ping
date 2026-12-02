@@ -2,7 +2,7 @@
   "files": {
     "src/integrations/google_sheets_publisher.py": {
       "original_sha256": "7b907868534acbe0164dd5253fc1e808fbc43ee8e96f36898dcf72e4eac6f580",
-      "patched_sha256": "7696f94eb183cb1b0f0eb54f7fc594eb34158ad8e84772b32b9dfd8c78cd0a2d",
+      "patched_sha256": "ca44b37fb402b0bbabbe9a33bb94d3387a2150c2f6e66f9eaf9cbda89c3edff1",
       "reverse_edits": [
         [
           9,
@@ -10,65 +10,80 @@
           "from datetime import date, datetime, timedelta, timezone\n"
         ],
         [
-          19,
-          21,
+          18,
+          25,
           ""
         ],
         [
-          63,
-          64,
+          68,
+          69,
           "    \"Freshness\",\n"
         ],
         [
-          69,
-          70,
+          74,
+          75,
           "# Compatibility aliases for callers that distinguish the two job tabs. Both tabs\n# intentionally use the same user-facing projection; these are not canonical job\n# model schemas.\nNEW_JOBS_HEADERS = DASHBOARD_JOB_HEADERS\n"
         ],
         [
-          98,
-          102,
+          103,
+          107,
           "        \"Freshness\": 100,\n"
         ],
         [
-          305,
-          306,
-          "        active_jobs_sorted = sorted(jobs, key=_job_sort_key)\n"
-        ],
-        [
-          316,
-          317,
-          "            + [_dashboard_job_row(job) for job in new_jobs],\n"
-        ],
-        [
-          357,
-          371,
+          296,
+          297,
           ""
         ],
         [
-          441,
-          441,
+          301,
+          305,
+          ""
+        ],
+        [
+          315,
+          316,
+          "        active_jobs_sorted = sorted(jobs, key=_job_sort_key)\n"
+        ],
+        [
+          326,
+          327,
+          "            + [_dashboard_job_row(job) for job in new_jobs],\n"
+        ],
+        [
+          351,
+          374,
+          ""
+        ],
+        [
+          390,
+          404,
+          ""
+        ],
+        [
+          474,
+          474,
           "        cutoff = now - timedelta(days=self.new_job_window_days)\n"
         ],
         [
-          443,
-          447,
+          476,
+          480,
           "            first_seen = _parse_timestamp(job.get(\"first_seen_at\"))\n            if first_seen is not None and first_seen >= cutoff:\n                recent.append(job)\n"
         ],
         [
-          791,
-          792,
+          824,
+          825,
           "        _cell(job.get(\"freshness_band\")),\n"
         ],
         [
-          795,
-          816,
+          828,
+          849,
           ""
         ]
       ]
     },
     "src/integrations/supabase_job_store.py": {
       "original_sha256": "adbac8341235db59829c6b63be6e871504da7db22ab315adbe06462e1b601381",
-      "patched_sha256": "ec7fdd168b342dee6892839c37d0610bd37844573b23ab66ea61ca854261598f",
+      "patched_sha256": "87ed516b63462b940a5c5d1a68b9096d121d7590e7c80affccc356c9dbb38d4f",
       "reverse_edits": [
         [
           24,
@@ -301,7 +316,7 @@
     },
     "src/scraper/company_careers/freshness.py": {
       "original_sha256": "a74884dcd1628b587ed45a700f5e7f8edf77ddefc812ded1b077620d43352f24",
-      "patched_sha256": "456f90b5f69d07743cc3cc44baed1292de60bf6c0f8e6d74869616be4fd16550",
+      "patched_sha256": "bd9994844ee5702f5f7850225beac061f184cf14bf50a66e41f57977222d8ab7",
       "reverse_edits": [
         [
           38,
@@ -344,98 +359,113 @@
           "                \"source_posted_at\": posted_at,\n"
         ],
         [
-          371,
-          396,
+          369,
+          373,
+          ""
+        ],
+        [
+          375,
+          401,
           "            if posted_at is not None and entry.get(\"source_posted_at\") is None:\n"
         ],
         [
-          397,
-          398,
+          402,
+          403,
           ""
         ],
         [
-          408,
-          409,
+          413,
+          414,
           "                transition = \"rediscovered\"\n"
         ],
         [
-          410,
-          412,
+          415,
+          417,
           "                    transition = \"reappeared\"\n"
         ],
         [
-          442,
-          446,
+          447,
+          451,
           ""
         ],
         [
-          525,
-          536,
+          530,
+          541,
           "    first_seen_age_hours = max(0.0, _hours_since(entry[\"first_seen_at\"], reference) or 0.0)\n    source_age = _hours_since(entry.get(\"source_posted_at\"), reference)\n    if source_age is not None and source_age >= 0:\n        age_hours = source_age\n        age_source = \"source_posted_at\"\n    else:\n        age_hours = first_seen_age_hours\n        age_source = \"first_seen_at\"\n    age_days = round(age_hours / 24, 3)\n    freshness_band = classify_freshness(age_hours, config)\n    lifecycle_status = str(entry[\"lifecycle_status\"])\n"
         ],
         [
-          542,
-          543,
+          547,
+          548,
           "        first_seen_age_hours=first_seen_age_hours,\n"
         ],
         [
-          549,
-          555,
+          554,
+          560,
           "        \"first_seen_at\": entry[\"first_seen_at\"],\n        \"last_seen_at\": entry[\"last_seen_at\"],\n        \"first_seen_basis\": entry[\"first_seen_basis\"],\n        \"source_posted_at\": entry.get(\"source_posted_at\"),\n"
         ],
         [
-          560,
-          562,
+          565,
+          567,
           "        \"missing_scan_count\": int(entry[\"missing_scan_count\"]),\n        \"age_days\": age_days,\n        \"first_seen_age_hours\": round(first_seen_age_hours, 3),\n        \"freshness_band\": freshness_band,\n        \"freshness_age_source\": age_source,\n        \"freshness_reasons\": [_age_reason(age_source, age_hours), f\"freshness_band_{freshness_band}\"],\n"
         ],
         [
-          566,
-          569,
+          571,
+          574,
           "        \"date_parse_errors\": list(entry.get(\"date_parse_errors\") or []),\n"
         ],
         [
-          570,
-          636,
+          575,
+          642,
           ""
         ],
         [
-          653,
-          654,
+          659,
+          660,
           "    first_seen_age_hours: float, age_days: float, freshness_band: str,\n"
         ],
         [
-          673,
-          677,
+          679,
+          683,
           ""
         ],
         [
-          679,
-          681,
+          685,
+          687,
           "    if freshness_band in {\"aging\", \"stale\"} or age_days > config.urgency.low_after_days:\n        return \"low\", [f\"posting_age_{_reason_number(age_days)}_days\"]\n"
         ],
         [
-          738,
-          747,
+          744,
+          753,
+          ""
+        ],
+        [
+          765,
+          766,
           ""
         ],
         [
           767,
+          771,
+          ""
+        ],
+        [
           778,
+          784,
           "        status = \"approximate\" if _bounded_relative_days(value) is not None else \"parsed\"\n        return parsed, failures, status\n    return None, failures, \"malformed\"\n"
         ],
         [
-          857,
-          858,
+          863,
+          864,
           ""
         ],
         [
-          965,
-          966,
+          971,
+          972,
           ""
         ],
         [
-          969,
-          969,
+          975,
+          975,
           "\n\ndef _age_reason(source: str, age_hours: float) -> str:\n    if source == \"first_seen_at\":\n        return f\"first_seen_{_reason_number(age_hours)}_hours_ago\"\n    return f\"posted_{_reason_number(age_hours / 24)}_days_ago\"\n"
         ]
       ]
@@ -488,7 +518,7 @@
     },
     "src/utils/job_retention.py": {
       "original_sha256": "b4163190659fef45269aeef4801c4a7b203748352138f468c28341ce1f8675e6",
-      "patched_sha256": "531f6169c4a559118bde818c397b8a1252889bc6a0c657eaed447b2fe6fe513b",
+      "patched_sha256": "993f6b70d3d72b73c0775311de43b89c7b8771c10777f0b349cb5b14dc20482e",
       "reverse_edits": [
         [
           75,
@@ -506,8 +536,13 @@
           "        if values.get(\"is_active\") is False:\n"
         ],
         [
-          129,
-          130,
+          105,
+          105,
+          "        if self.drop_stale and str(values.get(\"freshness_band\") or \"\") == \"stale\":\n            return \"stale\"\n"
+        ],
+        [
+          127,
+          128,
           "    if _has_source_date_error(values.get(\"date_parse_errors\")):\n"
         ]
       ]

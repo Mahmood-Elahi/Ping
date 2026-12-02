@@ -367,10 +367,12 @@ def reconcile_lifecycle(
         else:
             entry = _canonical_entry(prior, source_key)
             old_status = entry["lifecycle_status"]
-            entry.update(_descriptive_fields(source_key, values))
-            entry["last_seen_at"] = seen_at
             old_date = entry.get("source_posted_at")
             old_age = _stored_posting_age(entry, reference)
+            if old_date and _unverified_posting_date(entry):
+                entry["posting_date_basis"] = "unverified"
+            entry.update(_descriptive_fields(source_key, values))
+            entry["last_seen_at"] = seen_at
             post_age = _hours_since(posted_at, reference)
             repost_age = _hours_since(reposted_at, reference)
             first_age = _hours_since(entry["first_seen_at"], reference)
@@ -386,11 +388,14 @@ def reconcile_lifecycle(
             ) and (
                 old_age is None or old_age < 0
                 or (
-                    entry.get("posting_date_basis") != "reposted"
-                    and date_basis == "absolute"
-                    and (
-                        entry.get("posting_date_basis") == "relative" or post_age >= old_age
-                        or (len(str(old_date)) == 10 and str(posted_at).startswith(str(old_date) + "T"))
+                    date_basis == "absolute" and (
+                        entry.get("posting_date_basis") == "relative"
+                        or (entry.get("posting_date_basis") is None and post_age >= old_age)
+                        or (
+                            entry.get("posting_date_basis") != "reposted"
+                            and len(str(old_date)) == 10
+                            and str(posted_at).startswith(str(old_date) + "T")
+                        )
                     )
                 )
             ):
@@ -611,15 +616,16 @@ def posting_annotation(
     }
 
 
+def _unverified_posting_date(entry: Mapping[str, Any]) -> bool:
+    basis = entry.get("posting_date_basis")
+    platform = str(entry.get("source_platform") or entry.get("source") or "").split(":")[0]
+    # The previous Lever adapter copied its undocumented creation timestamp.
+    return basis == "unverified" or (basis is None and platform == "lever")
+
+
 def _stored_posting_age(entry: Mapping[str, Any], as_of: datetime) -> Optional[float]:
-    # The previous Lever adapter copied its undocumented creation timestamp
-    # here. Keep the historical value in storage and omit it from display.
-    legacy_lever = (
-        str(entry.get("source_platform") or entry.get("source") or "").split(":")[0] == "lever"
-        and not entry.get("posting_date_basis")
-    )
     date_value = entry.get("source_posted_at")
-    if legacy_lever or not isinstance(date_value, (str, date)):
+    if _unverified_posting_date(entry) or not isinstance(date_value, (str, date)):
         return None
     if isinstance(date_value, str) and not re.match(r"^\d{4}-\d{2}-\d{2}(?:$|[T ])", date_value):
         return None
@@ -757,7 +763,12 @@ def _extract_source_date(
     if not candidates:
         return None, [], "missing"
     failures: list[dict[str, str]] = []
+    has_posting_bound = False
     for _field, value in candidates:
+        if kind == "source_posted_at" and _bounded_relative_days(value) is not None:
+            # A floor supplies no calendar date. Discovery can still bound storage age.
+            has_posting_bound = True
+            continue
         parsed = parse_source_date(value, as_of=as_of)
         if parsed is None:
             failures.append({"field": kind, "reason": "unparseable", "value": _safe_value(value)})
@@ -765,16 +776,11 @@ def _extract_source_date(
         if kind == "source_posted_at" and _date_is_future(parsed, as_of):
             failures.append({"field": kind, "reason": "future_date", "value": _safe_value(value)})
             continue
-        if kind == "source_posted_at" and _bounded_relative_days(value) is not None:
-            # Workday's 30+ label has no calendar date. Keep the existing
-            # retention guard for unusable dates rather than persisting a moving estimate.
-            failures.append({"field": kind, "reason": "unparseable", "value": _safe_value(value)})
-            continue
         relative = isinstance(value, str) and re.search(
             r"(?:today|yesterday|\d+\s+days?\s+ago)$", value.strip(), re.IGNORECASE,
         )
         return parsed, failures, "relative" if relative else "parsed"
-    status = "approximate" if any(_bounded_relative_days(value) is not None for _, value in candidates) else "malformed"
+    status = "approximate" if has_posting_bound else "malformed"
     return None, failures, status
 
 

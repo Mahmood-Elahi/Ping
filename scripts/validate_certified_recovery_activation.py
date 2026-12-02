@@ -15,7 +15,7 @@ PROOF = ROOT / "reports/recovery-2026-11-26/verified-activation.json"
 PROOF_SHA256 = "e2731d8efe19a6286684dd909f7a667a59e115fd513e1386efe8464476ed68f2"
 
 FRESHNESS_REVISION = ROOT / "reports/posting-freshness/runtime-reversal.json"
-FRESHNESS_REVISION_SHA256 = "b8c60819c8817b86d6b632ed422950cdbd45657fc2ea87fc95f5599c86d194f7"
+FRESHNESS_REVISION_SHA256 = "86717075ba800f91099696d78c8c73a76a9c41380f71e758795e30ff7ba841f3"
 
 
 @lru_cache(maxsize=1)

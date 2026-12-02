@@ -1966,7 +1966,7 @@ def _tracked_raw_data(values: Mapping[str, Any]) -> dict[str, Any]:
             brands = _string_list(metadata.get("child_brands"))
     data = {"child_brands": brands} if brands else {}
     basis = values.get("posting_date_basis")
-    if basis in ("absolute", "relative", "reposted"):
+    if basis in ("absolute", "relative", "reposted", "unverified"):
         data["posting_date_basis"] = basis
     return data
 

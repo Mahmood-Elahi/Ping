@@ -103,8 +103,6 @@ class RetentionPolicy:
             removed_age = (_as_utc(as_of) - removed_at).total_seconds() / 86400
             if removed_age >= self.removed_job_retention_days:
                 return "removed_closed"
-        if self.drop_stale and str(values.get("freshness_band") or "") == "stale":
-            return "stale"
         if not self.age_is_eligible(values, as_of=as_of):
             return "over_60_days"
         return None

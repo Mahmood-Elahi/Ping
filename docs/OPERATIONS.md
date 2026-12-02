@@ -141,6 +141,10 @@ discovery alongside an older or unknown posting age. A stale job within the
 configured storage age limit can appear in New Jobs during that discovery
 window when the stale-output filter is enabled. It stays out of Active Jobs
 and industry tabs.
+Ping checks worksheet protections before writing. Protection on a managed tab
+blocks publication before any resize, clear, write, or formatting. Other
+worksheets are outside the managed set.
+
 
 
 The checked-in workflow `.github/workflows/hourly-job-radar.yml` retains its

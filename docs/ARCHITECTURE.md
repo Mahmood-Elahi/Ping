@@ -166,12 +166,11 @@ lifecycle store. `tracked_job_source_scopes` records scope ownership.
 - Intentional source-scope retirement is a separate approved administrative
   RPC; registry removal is never inferred as retirement.
 
-Freshness and urgency are deterministic annotations, not ranking authority.
-Reliable `source_posted_at` is preferred for age, otherwise `first_seen_at` is
-used. Malformed, naive, unknown, or future posting dates remain unknown rather
-than being guessed. Urgency evaluates explicit closure/deadline evidence before
-age. Relevance, candidate preference, freshness, urgency, and resume match stay
-separate so downstream consumers can inspect each signal.
+Employer posting evidence determines the freshness band. Missing, malformed,
+naive and future posting dates publish as unknown. `first_seen_at` measures
+discovery and can bound storage age when posting evidence is absent. Urgency
+evaluates explicit closure and deadlines before age. Ranking can award recency
+points for a verified posting date.
 
 ## Persistence boundary
 

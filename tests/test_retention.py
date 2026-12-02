@@ -145,6 +145,8 @@ def test_missing_source_with_untrustworthy_first_seen_fails_safe(first_seen_at) 
 def test_removed_closed_is_prunable_only_after_authoritative_closure() -> None:
     active = values(age_days=2, band="fresh")
     assert POLICY.prune_reason(active, as_of=AS_OF) is None
+    assert POLICY.prune_reason(values(age_days=60, band="stale"), as_of=AS_OF) is None
+    assert POLICY.prune_reason(values(age_days=61, band="stale"), as_of=AS_OF) == "over_60_days"
     removed = values(
         age_days=2,
         band="fresh",
@@ -177,8 +179,7 @@ def test_application_protection_and_reason_precedence_are_non_overlapping() -> N
     )
     assert buckets == {
         "removed_closed": 1,
-        "stale": 1,
-        "over_60_days": 1,
+        "over_60_days": 2,
         "protected_by_application": 1,
     }
     assert sum(buckets.values()) == len(rows)

@@ -457,6 +457,7 @@ def run_update(args: argparse.Namespace) -> int:
                     companies=report.coverage(),
                     company_statuses=company_statuses,
                     coverage_summary=report.original_coverage,
+                    freshness_config=freshness_config,
                 )
             reporter.emit(
                 "sheets_summary",

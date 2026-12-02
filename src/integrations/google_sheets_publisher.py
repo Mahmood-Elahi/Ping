@@ -18,7 +18,12 @@ from src.integrations.company_industries import (
     load_company_industry_groups,
 )
 
-from src.scraper.company_careers.freshness import is_recently_discovered
+from src.scraper.company_careers.freshness import (
+    FreshnessConfig,
+    is_recently_discovered,
+    load_freshness_config,
+    posting_annotation,
+)
 
 
 DEFAULT_NEW_JOB_WINDOW_DAYS = 7
@@ -289,10 +294,15 @@ class GoogleSheetsPublisher:
         companies: Iterable[Mapping[str, Any] | Any],
         company_statuses: Optional[Mapping[str, str]] = None,
         coverage_summary: Optional[Mapping[str, Any]] = None,
+        freshness_config: Optional[FreshnessConfig] = None,
     ) -> dict[str, int]:
         """Replace all managed tabs and return the number of data rows written."""
         jobs = [_as_mapping(job) for job in active_jobs]
         jobs = [job for job in jobs if str(job.get("status") or "active") == "active"]
+        config = freshness_config or load_freshness_config()
+        as_of = _ensure_aware(self._now_factory())
+        for job in jobs:
+            job.update(posting_annotation(job, as_of=as_of, config=config))
         company_values = [_as_mapping(company) for company in companies]
         for company in company_values:
             company_name = company.get("name") or company.get("company")
@@ -339,6 +349,29 @@ class GoogleSheetsPublisher:
                     allow_retry=True,
                 )
             }
+            protected_metadata = _run_google_operation(
+                "read_worksheet_protections",
+                lambda: self.spreadsheet.fetch_sheet_metadata(
+                    params={"fields": "sheets(properties(sheetId),protectedRanges(protectedRangeId))"},
+                ),
+                sleep_func=self._sleep_func,
+                retry_delays=self._retry_delays,
+                allow_retry=True,
+            )
+            protected_ids = {
+                entry["properties"]["sheetId"]
+                for entry in protected_metadata["sheets"]
+                if entry.get("protectedRanges")
+            }
+            protected_managed_tabs = [
+                title for title in MANAGED_TABS
+                if title in worksheets and worksheets[title].id in protected_ids
+            ]
+            if protected_managed_tabs:
+                raise GoogleSheetsAccessError(
+                    "Google Sheets publication failed because a managed worksheet is protected: "
+                    + ", ".join(protected_managed_tabs)
+                )
             managed_worksheets = {}
             for title in MANAGED_TABS:
                 values = tab_values[title]

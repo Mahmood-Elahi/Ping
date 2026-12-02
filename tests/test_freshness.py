@@ -166,6 +166,7 @@ class FreshnessTests(unittest.TestCase):
 
         initial = job("stable", posted="2026-08-31")
         first = self.reconcile([initial])
+        first.state["jobs"][stable_job_key(initial)].pop("posting_date_basis")
         corrected = replace(initial, url="https://example.com/changed/route",
                             raw_metadata={"source_posted_at": "2026-08-01"})
         second = self.reconcile(
@@ -181,6 +182,18 @@ class FreshnessTests(unittest.TestCase):
             [edited], state=second.state, as_of=AS_OF + timedelta(days=2),
         )
         self.assertEqual(third.annotations_by_key[stable_job_key(initial)]["source_posted_at"], "2026-08-01")
+
+    def test_verified_posting_date_survives_conflicting_observations(self):
+        initial = job("verified", posted="2026-08-19T12:00:00Z")
+        first = self.reconcile([initial])
+        for value in (None, "2026-08-16T12:00:00Z", "2026-08-28", "Yesterday", "invalid"):
+            result = self.reconcile(
+                [job("verified", posted=value)], state=first.state, as_of=AS_OF + timedelta(days=1),
+            )
+            annotation = result.annotations_by_key[stable_job_key(initial)]
+            self.assertEqual(annotation["source_posted_at"], "2026-08-19T12:00:00Z")
+            self.assertEqual(annotation["first_seen_at"], "2026-08-31T12:00:00Z")
+            self.assertFalse(annotation["posting_date_corrected"])
 
     def test_explicit_repost_retains_discovery_and_replaces_the_posting_date(self):
         from dataclasses import replace
@@ -319,6 +332,10 @@ class FreshnessTests(unittest.TestCase):
         self.assertIsNone(annotation["source_posted_at"])
         self.assertIsNone(annotation["age_days"])
         self.assertIsNone(annotation["freshness_band"])
+        self.assertEqual(annotation["date_parse_errors"], [])
+        self.assertFalse(self.config.retention.observation_is_persistable(
+            annotation, as_of=AS_OF + timedelta(days=61),
+        ))
         self.assertEqual(
             result.date_diagnostic_counts["source_posted_at_approximate"],
             1,
