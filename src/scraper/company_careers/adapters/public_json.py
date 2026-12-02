@@ -1064,6 +1064,7 @@ def _normalize_dyson(row: Mapping[str, Any], target: CompanyTarget) -> JobRecord
             "external_job_id": external_id,
             "platform": "public_json",
             "endpoint_variant": DYSON_JOBS,
+            "source_posted_at": row.get("postedDateIso") or row.get("postedDate"),
         },
     )
 
@@ -1295,6 +1296,7 @@ def _normalize_shazamme(row: Mapping[str, Any], target: CompanyTarget) -> JobRec
             "advertiser": attribution,
             "platform": "public_json",
             "endpoint_variant": SHAZAMME_JOB_RESULTS,
+            "source_posted_at": data.get("postedDate"),
         },
     )
 
@@ -1604,6 +1606,7 @@ def _normalize_aurora(row: Any, target: CompanyTarget) -> JobRecord:
         raw_metadata={
             "external_job_id": external_id,
             "ats_job_id": str(row.get("jobId") or ""),
+            "source_posted_at": row.get("publishedDate"),
             "employment_type": str(row.get("employmentType") or ""),
             "is_remote": bool(row.get("isRemote")),
             "platform": "public_json",

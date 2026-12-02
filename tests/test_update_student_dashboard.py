@@ -79,7 +79,7 @@ class FakeStore:
             closed=0,
         )
 
-    def fetch_dashboard_data(self):
+    def fetch_dashboard_data(self, **kwargs):
         self.fetch_calls += 1
         return self.dashboard_data
 
@@ -91,6 +91,7 @@ class FakeStore:
 
 
 class FakePublisher:
+    new_job_window_days = 7
     def __init__(self, *, publish_error=None):
         self.publish_calls = []
         self.publish_error = publish_error

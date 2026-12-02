@@ -901,6 +901,7 @@ def _html_job(
             "board_id": target.board_id,
             "external_job_id": external_id,
             "work_modes": work_modes,
+            "source_posted_at": posted,
             "listing_html": html.tostring(item, encoding="unicode")[:10000],
         },
     )

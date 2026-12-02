@@ -73,20 +73,20 @@ class RetentionPolicy:
     def observation_is_persistable(
         self, values: Mapping[str, Any], *, as_of: datetime
     ) -> bool:
-        """Keep closure evidence, but do not restage stale/over-age observations."""
-        if self.drop_stale and str(values.get("freshness_band") or "") == "stale":
-            return False
+        """Apply the storage age limit independently of the output freshness band."""
         return self.age_is_eligible(values, as_of=as_of)
 
     def current_output_is_eligible(
-        self, values: Mapping[str, Any], *, as_of: datetime
+        self, values: Mapping[str, Any], *, as_of: datetime, recently_discovered: bool = False,
     ) -> bool:
         """Return whether a row may appear in normal ranked/dashboard output."""
         if str(values.get("lifecycle_status") or "active") == "removed":
             return False
         if str(values.get("status") or "active") == "closed":
             return False
-        if values.get("is_active") is False:
+        if values.get("is_active") is False or values.get("urgency_band") == "closed":
+            return False
+        if self.drop_stale and not recently_discovered and values.get("freshness_band") == "stale":
             return False
         return self.observation_is_persistable(values, as_of=as_of)
 
@@ -103,8 +103,6 @@ class RetentionPolicy:
             removed_age = (_as_utc(as_of) - removed_at).total_seconds() / 86400
             if removed_age >= self.removed_job_retention_days:
                 return "removed_closed"
-        if self.drop_stale and str(values.get("freshness_band") or "") == "stale":
-            return "stale"
         if not self.age_is_eligible(values, as_of=as_of):
             return "over_60_days"
         return None
@@ -127,7 +125,7 @@ def effective_age_days(
             return None
         return (reference - source_posted_at).total_seconds() / 86400
 
-    if _has_source_date_error(values.get("date_parse_errors")):
+    if values.get("posting_date_unverified") or _has_source_date_error(values.get("date_parse_errors")):
         return None
 
     first_seen_value = values.get("first_seen_at")

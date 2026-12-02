@@ -222,7 +222,7 @@ def _shape_previous_state(
 def _representative_rows(ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
     chosen: dict[tuple[str, str], dict[str, Any]] = {}
     for item in ranked:
-        chosen.setdefault((item["freshness_band"], item["urgency_band"]), item)
+        chosen.setdefault((item["freshness_band"] or "posting_date_unknown", item["urgency_band"]), item)
     return [
         {
             "company": item["company"], "title": item["title"],
@@ -250,7 +250,7 @@ def _full_artifact_report(
     urgency = Counter(item.get("urgency_band") for item in annotations)
     age_basis = Counter(item.get("freshness_age_source") for item in annotations)
     first_seen_basis = Counter(item.get("first_seen_basis") for item in annotations)
-    valid_freshness = {"new", "fresh", "normal", "aging", "stale"}
+    valid_freshness = {"new", "fresh", "normal", "aging", "stale", None}
     valid_urgency = {"apply_now", "high", "normal", "low", "closed"}
     unclassifiable = sum(
         item.get("freshness_band") not in valid_freshness
@@ -294,14 +294,14 @@ def _full_artifact_report(
             "removed": lifecycle["removed"],
         },
         "freshness_distribution": {
-            band: freshness[band]
-            for band in ("new", "fresh", "normal", "aging", "stale")
+            **{band: freshness[band] for band in ("new", "fresh", "normal", "aging", "stale")},
+            "posting_date_unknown": freshness[None],
         },
         "urgency_distribution": {
             band: urgency[band]
             for band in ("apply_now", "high", "normal", "low", "closed")
         },
-        "timestamp_basis_distribution": dict(sorted(age_basis.items())),
+        "timestamp_basis_distribution": dict(sorted((key or "posting_date_unknown", count) for key, count in age_basis.items())),
         "first_seen_basis_distribution": dict(sorted(first_seen_basis.items())),
         "parse_error_count": len(result.date_parse_failures),
         "unknown_or_unclassifiable_count": unclassifiable,

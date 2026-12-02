@@ -7,7 +7,7 @@ import os
 import re
 import time
 from dataclasses import asdict, is_dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
 
@@ -16,6 +16,13 @@ from src.integrations.company_industries import (
     build_company_industry_lookup,
     industry_for_company,
     load_company_industry_groups,
+)
+
+from src.scraper.company_careers.freshness import (
+    FreshnessConfig,
+    is_recently_discovered,
+    load_freshness_config,
+    posting_annotation,
 )
 
 
@@ -59,16 +66,13 @@ DASHBOARD_JOB_HEADERS = [
     "Company",
     "Position",
     "Location",
-    "Freshness",
+    "Posting Age",
     "Urgency",
     "Why",
     "Apply",
 ]
 
-# Compatibility aliases for callers that distinguish the two job tabs. Both tabs
-# intentionally use the same user-facing projection; these are not canonical job
-# model schemas.
-NEW_JOBS_HEADERS = DASHBOARD_JOB_HEADERS
+NEW_JOBS_HEADERS = [*DASHBOARD_JOB_HEADERS, "Recent Activity", "Employer Posted", "Ping Discovered"]
 ACTIVE_JOBS_HEADERS = DASHBOARD_JOB_HEADERS
 
 SYSTEM_STATUS_HEADERS = ["Metric", "Value"]
@@ -97,7 +101,10 @@ JOB_TAB_FORMAT = {
         "Company": 150,
         "Position": 320,
         "Location": 240,
-        "Freshness": 100,
+        "Posting Age": 155,
+        "Recent Activity": 220,
+        "Employer Posted": 145,
+        "Ping Discovered": 145,
         "Urgency": 110,
         "Why": 300,
         "Apply": 240,
@@ -287,10 +294,15 @@ class GoogleSheetsPublisher:
         companies: Iterable[Mapping[str, Any] | Any],
         company_statuses: Optional[Mapping[str, str]] = None,
         coverage_summary: Optional[Mapping[str, Any]] = None,
+        freshness_config: Optional[FreshnessConfig] = None,
     ) -> dict[str, int]:
         """Replace all managed tabs and return the number of data rows written."""
         jobs = [_as_mapping(job) for job in active_jobs]
         jobs = [job for job in jobs if str(job.get("status") or "active") == "active"]
+        config = freshness_config or load_freshness_config()
+        as_of = _ensure_aware(self._now_factory())
+        for job in jobs:
+            job.update(posting_annotation(job, as_of=as_of, config=config))
         company_values = [_as_mapping(company) for company in companies]
         for company in company_values:
             company_name = company.get("name") or company.get("company")
@@ -301,7 +313,7 @@ class GoogleSheetsPublisher:
         }
 
         new_jobs = self._new_jobs(jobs)
-        active_jobs_sorted = sorted(jobs, key=_job_sort_key)
+        active_jobs_sorted = sorted((job for job in jobs if not job.get("discovery_only")), key=_job_sort_key)
         industry_jobs = {title: [] for title in INDUSTRY_TABS}
         for job in active_jobs_sorted:
             industry = industry_for_company(
@@ -312,7 +324,7 @@ class GoogleSheetsPublisher:
             industry_jobs[industry].append(industry_job)
         tab_values = {
             "New Jobs": [NEW_JOBS_HEADERS]
-            + [_dashboard_job_row(job) for job in new_jobs],
+            + [_dashboard_job_row(job) + _new_job_activity(job) for job in new_jobs],
             "Active Jobs": [ACTIVE_JOBS_HEADERS]
             + [_dashboard_job_row(job) for job in active_jobs_sorted],
             **{
@@ -337,6 +349,29 @@ class GoogleSheetsPublisher:
                     allow_retry=True,
                 )
             }
+            protected_metadata = _run_google_operation(
+                "read_worksheet_protections",
+                lambda: self.spreadsheet.fetch_sheet_metadata(
+                    params={"fields": "sheets(properties(sheetId),protectedRanges(protectedRangeId))"},
+                ),
+                sleep_func=self._sleep_func,
+                retry_delays=self._retry_delays,
+                allow_retry=True,
+            )
+            protected_ids = {
+                entry["properties"]["sheetId"]
+                for entry in protected_metadata["sheets"]
+                if entry.get("protectedRanges")
+            }
+            protected_managed_tabs = [
+                title for title in MANAGED_TABS
+                if title in worksheets and worksheets[title].id in protected_ids
+            ]
+            if protected_managed_tabs:
+                raise GoogleSheetsAccessError(
+                    "Google Sheets publication failed because a managed worksheet is protected: "
+                    + ", ".join(protected_managed_tabs)
+                )
             managed_worksheets = {}
             for title in MANAGED_TABS:
                 values = tab_values[title]
@@ -353,6 +388,20 @@ class GoogleSheetsPublisher:
                         retry_delays=self._retry_delays,
                         allow_retry=False,
                     )
+                else:
+                    needed = {}
+                    if len(values) > worksheet.row_count:
+                        needed["rows"] = len(values) + 10
+                    if len(values[0]) > worksheet.col_count:
+                        needed["cols"] = len(values[0])
+                    if needed:
+                        _run_google_operation(
+                            f"resize: {title}",
+                            lambda worksheet=worksheet, needed=needed: worksheet.resize(**needed),
+                            sleep_func=self._sleep_func,
+                            retry_delays=self._retry_delays,
+                            allow_retry=True,
+                        )
                 managed_worksheets[title] = worksheet
                 _run_google_operation(
                     f"clear: {title}",
@@ -423,12 +472,12 @@ class GoogleSheetsPublisher:
 
     def _new_jobs(self, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         now = _ensure_aware(self._now_factory())
-        cutoff = now - timedelta(days=self.new_job_window_days)
         recent = []
         for job in jobs:
-            first_seen = _parse_timestamp(job.get("first_seen_at"))
-            if first_seen is not None and first_seen >= cutoff:
-                recent.append(job)
+            discovered = is_recently_discovered(job, as_of=now, days=self.new_job_window_days)
+            posted = job.get("freshness_band") == "new" and bool(job.get("source_posted_at"))
+            if discovered or posted:
+                recent.append({**job, "newly_posted": posted, "recently_discovered": discovered})
         return sorted(recent, key=_job_sort_key)
 
 
@@ -773,10 +822,31 @@ def _dashboard_job_row(job: Mapping[str, Any]) -> list[Any]:
         _cell(job.get("company")),
         _cell(job.get("title", job.get("position"))),
         _cell(job.get("location")),
-        _cell(job.get("freshness_band")),
+        str(job["freshness_band"]).title() if job.get("source_posted_at") and job.get("freshness_band") else "Posting Date Unknown",
         _cell(job.get("urgency_band")),
         _cell(job.get("positive_signals")),
         _cell(job.get("apply_url", job.get("url"))),
+    ]
+
+
+def _new_job_activity(job: Mapping[str, Any]) -> list[str]:
+    activity = []
+    if job["newly_posted"]:
+        activity.append("Newly Posted")
+    if job["recently_discovered"]:
+        activity.append("Recently Discovered")
+    discovery = (
+        _parse_timestamp(job.get("first_seen_at"))
+        if job.get("first_seen_basis") in (None, "", "observed_at_scan")
+        else None
+    )
+    posted = str(job.get("source_posted_at") or "")[:10]
+    if posted and job.get("posting_date_basis") == "relative":
+        posted = f"Approx. {posted}"
+    return [
+        " / ".join(activity),
+        posted,
+        discovery.date().isoformat() if discovery else "",
     ]
 
 

@@ -484,6 +484,7 @@ def _listing_record(
         raw_metadata={
             "platform": "ashby",
             "source_posted_at": item.get("publishedDate") or item.get("publishedAt"),
+            "source_last_published_at": item.get("publishedAt"),
             "external_job_id": job_id,
             "employmentType": item.get("employmentType"),
             "workplaceType": item.get("workplaceType"),
@@ -653,6 +654,8 @@ def _normalize_legacy(item: Any, target: CompanyTarget) -> JobRecord:
         raw_metadata={
             "platform": "ashby",
             "external_job_id": job_id,
+            "source_posted_at": item.get("publishedDate") or item.get("publishedAt"),
+            "source_last_published_at": item.get("publishedAt"),
             "employmentType": item.get("employmentType"),
             "workplaceType": item.get("workplaceType"),
         },

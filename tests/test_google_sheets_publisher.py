@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 from gspread.exceptions import APIError
@@ -33,6 +33,18 @@ class FakeWorksheet:
         self.protected = protected
         self.clear_calls = 0
         self.update_calls = []
+        self.resize_calls = []
+        self.row_count = 100
+        self.col_count = 8
+
+    def resize(self, *, rows=None, cols=None):
+        if self.protected:
+            raise AssertionError("Protected worksheet was resized")
+        self.resize_calls.append((rows, cols))
+        if rows is not None:
+            self.row_count = rows
+        if cols is not None:
+            self.col_count = cols
 
     def clear(self):
         if self.protected:
@@ -68,9 +80,20 @@ class FakeSpreadsheet:
     def worksheets(self):
         return list(self.sheets.values())
 
+    def fetch_sheet_metadata(self, *, params):
+        return {"sheets": [
+            {
+                "properties": {"sheetId": sheet.id},
+                "protectedRanges": [{"protectedRangeId": sheet.id}] if sheet.protected else [],
+            }
+            for sheet in self.sheets.values()
+        ]}
+
     def add_worksheet(self, *, title, rows, cols):
         self.add_calls.append((title, rows, cols))
         worksheet = FakeWorksheet(title, self._next_sheet_id)
+        worksheet.row_count = rows
+        worksheet.col_count = cols
         self._next_sheet_id += 1
         self.sheets[title] = worksheet
         return worksheet
@@ -275,13 +298,15 @@ class GoogleSheetsPublisherTests(unittest.TestCase):
             "Company",
             "Position",
             "Location",
-            "Freshness",
+            "Posting Age",
             "Urgency",
             "Why",
             "Apply",
         ]
         self.assertEqual(DASHBOARD_JOB_HEADERS, expected_headers)
-        self.assertEqual(new_values[0], expected_headers)
+        self.assertEqual(new_values[0], expected_headers + ["Recent Activity", "Employer Posted", "Ping Discovered"])
+        self.assertEqual(self.spreadsheet.sheets["New Jobs"].resize_calls, [(None, 11)])
+        self.assertEqual(self.spreadsheet.sheets["Applications"].resize_calls, [])
         self.assertEqual(
             [row[expected_headers.index("Company")] for row in new_values[1:]],
             ["Alpha", "Beta"],
@@ -291,7 +316,8 @@ class GoogleSheetsPublisherTests(unittest.TestCase):
             [row[expected_headers.index("Company")] for row in active_values[1:]],
             ["Old Co", "Alpha", "Beta"],
         )
-        self.assertTrue(all(len(row) == 8 for row in new_values + active_values))
+        self.assertTrue(all(len(row) == len(new_values[0]) for row in new_values))
+        self.assertTrue(all(len(row) == len(expected_headers) for row in active_values))
         beta = next(row for row in active_values[1:] if row[1] == "Beta")
         self.assertEqual(beta[expected_headers.index("Why")], "intern; software")
         self.assertEqual(beta[expected_headers.index("Apply")], "https://example.com/beta")
@@ -627,8 +653,20 @@ class GoogleSheetsPublisherTests(unittest.TestCase):
         self.publish()
         values = self.spreadsheet.sheets["Active Jobs"].values
         row = next(item for item in values[1:] if item[1] == "Beta")
-        self.assertEqual(row[DASHBOARD_JOB_HEADERS.index("Freshness")], "new")
+        self.assertEqual(row[DASHBOARD_JOB_HEADERS.index("Posting Age")], "New")
         self.assertEqual(row[DASHBOARD_JOB_HEADERS.index("Urgency")], "high")
+
+    def test_new_jobs_distinguishes_posting_from_discovery(self):
+        self.jobs[0].update(freshness_band="stale", source_posted_at="2026-07-04", discovery_only=True)
+        self.jobs[1]["freshness_band"] = "fresh"  # Legacy snapshot without posting evidence.
+        self.publish()
+        headers, *rows = self.spreadsheet.sheets["New Jobs"].values
+        by_company = {row[1]: dict(zip(headers, row)) for row in rows}
+        self.assertEqual(by_company["Beta"]["Posting Age"], "Stale")
+        self.assertEqual(by_company["Beta"]["Recent Activity"], "Recently Discovered")
+        self.assertEqual(by_company["Alpha"]["Posting Age"], "Posting Date Unknown")
+        self.assertEqual(by_company["Alpha"]["Recent Activity"], "Recently Discovered")
+        self.assertNotIn("Beta", [row[1] for row in self.spreadsheet.sheets["Active Jobs"].values[1:]])
 
     def test_hidden_backend_fields_remain_on_source_records(self):
         hidden_fields = {
@@ -867,14 +905,76 @@ class GoogleSheetsPublisherTests(unittest.TestCase):
             self.assertNotIn(secret, emitted)
         self.assertIn("[REDACTED", emitted)
 
-    def test_failed_sheets_write_raises_safe_access_error(self):
-        self.spreadsheet.sheets["New Jobs"].protected = True
+    def test_protected_managed_sheet_aborts_before_any_changes(self):
+        self.spreadsheet.add_worksheet(title="Active Jobs", rows=100, cols=8).protected = True
+        self.spreadsheet.add_calls.clear()
 
-        with self.assertRaisesRegex(
-            GoogleSheetsAccessError,
-            "Google Sheets publication failed",
-        ):
+        with self.assertRaisesRegex(GoogleSheetsAccessError, "managed worksheet is protected"):
             self.publish()
+
+        self.assertEqual(self.spreadsheet.add_calls, [])
+        self.assertEqual(self.spreadsheet.batch_update_calls, [])
+        for sheet in self.spreadsheet.sheets.values():
+            self.assertEqual((sheet.resize_calls, sheet.clear_calls, sheet.update_calls), ([], 0, []))
+
+    def test_first_publication_reads_legacy_rows_and_only_grows_managed_sheets(self):
+        from src.integrations.supabase_job_store import SupabaseJobStore
+        from src.scraper.company_careers.freshness import load_freshness_config
+        from tests.test_supabase_job_store import FakeSupabaseClient
+
+        sheets = self.spreadsheet
+        sheets.sheets["New Jobs"].row_count = 1
+        protected = sheets.add_worksheet(title="Private notes", rows=5, cols=3)
+        protected.protected = True
+        client = FakeSupabaseClient()
+        config = load_freshness_config()
+        store = SupabaseJobStore(client, now_factory=lambda: self.now, retention_policy=config.retention)
+
+        def instant(days):
+            return (self.now - timedelta(days=days)).isoformat()
+
+        rows = {
+            "old": {"source_posted_at": instant(30), "freshness_band": "fresh"},
+            "limit": {"source_posted_at": instant(60), "freshness_band": "stale"},
+            "over": {"source_posted_at": instant(61), "freshness_band": "new"},
+            "unknown": {"source_posted_at": None, "freshness_band": "new"},
+            "malformed": {"source_posted_at": "invalid", "freshness_band": "fresh"},
+            "future": {"source_posted_at": instant(-1), "freshness_band": "new"},
+            "legacy-lever": {"source_posted_at": instant(1), "freshness_band": "new", "source_platform": "lever"},
+            "newly-posted": {"source_posted_at": instant(1), "first_seen_at": instant(14)},
+            "expired": {"source_posted_at": instant(1), "source_closes_at": instant(1)},
+            "closed": {"source_posted_at": instant(1), "status": "closed", "lifecycle_status": "removed"},
+        }
+        for key, fields in rows.items():
+            client.tracked_jobs[key] = {
+                "source_key": key, "title": key, "company": "Alpha",
+                "status": "active", "lifecycle_status": "active", "is_ranked_output": True,
+                "first_seen_at": instant(0), **fields,
+            }
+        dashboard = store.fetch_dashboard_data(freshness_config=config, discovery_window_days=7)
+        self.publisher.publish(active_jobs=dashboard.active_jobs, scan_run=None, companies=[])
+        new_sheet = sheets.sheets["New Jobs"]
+        headers, *rows = new_sheet.values
+        actual = {row[2]: dict(zip(headers, row)) for row in rows}
+        self.assertEqual(set(actual), {
+            "old", "limit", "unknown", "malformed", "future", "legacy-lever", "newly-posted",
+        })
+        for title in ("unknown", "malformed", "future", "legacy-lever"):
+            self.assertEqual(actual[title]["Posting Age"], "Posting Date Unknown")
+            self.assertEqual(actual[title]["Recent Activity"], "Recently Discovered")
+            self.assertEqual(actual[title]["Employer Posted"], "")
+        self.assertEqual(actual["old"]["Posting Age"], "Stale")
+        self.assertEqual(actual["newly-posted"]["Recent Activity"], "Newly Posted")
+        self.assertEqual(actual["newly-posted"]["Ping Discovered"], instant(14)[:10])
+        self.assertEqual(new_sheet.resize_calls, [(len(rows) + 11, len(headers))])
+        active_titles = {row[2] for row in sheets.sheets["Active Jobs"].values[1:]}
+        self.assertFalse({"old", "limit", "over", "expired", "closed"} & active_titles)
+        formatted = {request_sheet_id(request) for batch in sheets.batch_update_calls for request in batch["requests"]}
+        for sheet in (protected, sheets.sheets["Applications"]):
+            self.assertEqual((sheet.resize_calls, sheet.clear_calls, sheet.update_calls), ([], 0, []))
+            self.assertNotIn(sheet.id, formatted)
+        self.assertEqual(client.tracked_jobs["newly-posted"]["first_seen_at"], instant(14))
+        self.assertEqual(client.tracked_jobs["old"]["source_posted_at"], instant(30))
 
 
 if __name__ == "__main__":

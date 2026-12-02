@@ -161,6 +161,9 @@ class FakeTable:
             rows = rows[:1000]
         if self.row_limit is not None:
             rows = rows[: self.row_limit]
+        if self.selected_columns and "posting_date_basis:raw_data->>posting_date_basis" in self.selected_columns:
+            for row in rows:
+                row["posting_date_basis"] = row.get("raw_data", {}).get("posting_date_basis")
         return FakeResponse(rows, count=total_count if self.request_count else None)
 
     def insert(self, row):
@@ -770,6 +773,38 @@ class SupabaseJobStoreTests(unittest.TestCase):
         owner = next(iter(self.client.scope_ownership.values()))
         self.assertEqual(owner["lifecycle_status"], "active")
         self.assertEqual(owner["missing_successful_runs"], 0)
+
+    def test_stale_storage_respects_age_boundary_and_maintenance_uses_closure_policy(self):
+        store = SupabaseJobStore(self.client, now_factory=self.clock, retention_policy=RetentionPolicy())
+        in_range = self.job(job_id="limit", freshness_band="stale",
+                            source_posted_at=(self.clock() - timedelta(days=60)).isoformat())
+        over_age = self.job(job_id="over", freshness_band="stale",
+                            source_posted_at=(self.clock() - timedelta(days=60, seconds=1)).isoformat())
+        rpc = self.client.rpc
+        maintenance = []
+
+        def fake_rpc(name, params):
+            if name == "maintain_student_job_retention":
+                maintenance.append(params)
+                return FakeRequest(lambda: {"before": {}, "deleted": {}, "after": {}})
+            return rpc(name, params)
+
+        with patch.object(self.client, "rpc", side_effect=fake_rpc):
+            store.sync_student_jobs(
+                [in_range, over_age],
+                lifecycle_jobs=[in_range, over_age],
+                successful_companies=("Example",),
+                successful_source_scopes=(("Example", "default"),),
+                started_at=self.started_at, companies_checked=1, jobs_fetched=2,
+            )
+
+        self.assertEqual(set(self.client.tracked_jobs), {generate_source_key(in_range)})
+        self.assertFalse(self.client.tracked_jobs[generate_source_key(in_range)]["is_ranked_output"])
+        self.assertEqual(len(maintenance), 1)
+        self.assertFalse(maintenance[0]["p_drop_stale"])
+        self.assertEqual(maintenance[0]["p_max_job_age_days"], 60)
+        self.assertEqual(maintenance[0]["p_removed_job_retention_days"], 0)
+        self.assertEqual(maintenance[0]["p_sync_history_retention_days"], 7)
 
     def test_retention_maintenance_runs_once_after_all_source_scopes(self):
         professional = self.job(
@@ -1642,9 +1677,9 @@ class SupabaseJobStoreTests(unittest.TestCase):
             "source_key,company,source_scope,title,location,apply_url,source_url,source_platform,"
             "first_seen_at,last_seen_at,first_seen_basis,source_posted_at,"
             "source_closes_at,removed_at,lifecycle_status,missing_successful_runs,"
-            "date_parse_errors",
+            "date_parse_errors,posting_date_basis:raw_data->>posting_date_basis",
         )
-        self.assertNotIn("raw_data", call["columns"])
+        self.assertNotIn("raw_data", call["columns"].split(","))
         self.assertNotIn("description", call["columns"])
         self.assertFalse(call["count_exact"])
         self.assertIsNone(call["range"])
@@ -1829,13 +1864,31 @@ class SupabaseJobStoreTests(unittest.TestCase):
         self.assertEqual(
             call["columns"],
             "source_key,company,title,location,apply_url,relevance_score,"
-            "positive_signals,first_seen_at,last_seen_at,source_posted_at,age_days,"
-            "status,lifecycle_status,freshness_band,urgency_band",
+            "positive_signals,first_seen_at,last_seen_at,first_seen_basis,source_posted_at,"
+            "source_closes_at,source_platform,age_days,status,lifecycle_status,freshness_band,"
+            "urgency_band,date_parse_errors,posting_date_basis:raw_data->>posting_date_basis",
         )
-        self.assertNotIn("raw_data", call["columns"])
+        self.assertNotIn("raw_data", call["columns"].split(","))
         self.assertNotIn("description", call["columns"])
         self.assertFalse(call["count_exact"])
         self.assertIsNone(call["range"])
+
+    def test_dashboard_recomputes_legacy_fresh_labels_from_stored_dates(self):
+        from src.scraper.company_careers.freshness import load_freshness_config
+
+        self.client.tracked_jobs["old"] = {
+            "source_key": "old", "company": "Example", "status": "active",
+            "first_seen_at": self.clock().isoformat(), "is_ranked_output": True,
+            "freshness_band": "fresh", "source_posted_at": (self.clock() - timedelta(days=30)).isoformat(),
+        }
+        self.client.tracked_jobs["unknown"] = {
+            **self.client.tracked_jobs["old"], "source_key": "unknown", "source_posted_at": None,
+        }
+        config = load_freshness_config()
+        self.store.retention_policy = config.retention
+        rows = self.store.fetch_dashboard_data(freshness_config=config, discovery_window_days=7).active_jobs
+        self.assertEqual([(row["freshness_band"], row["discovery_only"]) for row in rows],
+                         [("stale", True), (None, False)])
 
     def test_dashboard_keyset_rejects_duplicate_keys(self):
         duplicate_page = FakeResponse(

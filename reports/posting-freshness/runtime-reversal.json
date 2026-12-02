@@ -1,0 +1,553 @@
+{
+  "files": {
+    "src/integrations/google_sheets_publisher.py": {
+      "original_sha256": "7b907868534acbe0164dd5253fc1e808fbc43ee8e96f36898dcf72e4eac6f580",
+      "patched_sha256": "ca44b37fb402b0bbabbe9a33bb94d3387a2150c2f6e66f9eaf9cbda89c3edff1",
+      "reverse_edits": [
+        [
+          9,
+          10,
+          "from datetime import date, datetime, timedelta, timezone\n"
+        ],
+        [
+          18,
+          25,
+          ""
+        ],
+        [
+          68,
+          69,
+          "    \"Freshness\",\n"
+        ],
+        [
+          74,
+          75,
+          "# Compatibility aliases for callers that distinguish the two job tabs. Both tabs\n# intentionally use the same user-facing projection; these are not canonical job\n# model schemas.\nNEW_JOBS_HEADERS = DASHBOARD_JOB_HEADERS\n"
+        ],
+        [
+          103,
+          107,
+          "        \"Freshness\": 100,\n"
+        ],
+        [
+          296,
+          297,
+          ""
+        ],
+        [
+          301,
+          305,
+          ""
+        ],
+        [
+          315,
+          316,
+          "        active_jobs_sorted = sorted(jobs, key=_job_sort_key)\n"
+        ],
+        [
+          326,
+          327,
+          "            + [_dashboard_job_row(job) for job in new_jobs],\n"
+        ],
+        [
+          351,
+          374,
+          ""
+        ],
+        [
+          390,
+          404,
+          ""
+        ],
+        [
+          474,
+          474,
+          "        cutoff = now - timedelta(days=self.new_job_window_days)\n"
+        ],
+        [
+          476,
+          480,
+          "            first_seen = _parse_timestamp(job.get(\"first_seen_at\"))\n            if first_seen is not None and first_seen >= cutoff:\n                recent.append(job)\n"
+        ],
+        [
+          824,
+          825,
+          "        _cell(job.get(\"freshness_band\")),\n"
+        ],
+        [
+          828,
+          849,
+          ""
+        ]
+      ]
+    },
+    "src/integrations/supabase_job_store.py": {
+      "original_sha256": "adbac8341235db59829c6b63be6e871504da7db22ab315adbe06462e1b601381",
+      "patched_sha256": "87ed516b63462b940a5c5d1a68b9096d121d7590e7c80affccc356c9dbb38d4f",
+      "reverse_edits": [
+        [
+          24,
+          25,
+          ""
+        ],
+        [
+          44,
+          47,
+          "    \"first_seen_at,last_seen_at,source_posted_at,age_days,status,lifecycle_status,\"\n    \"freshness_band,urgency_band\"\n"
+        ],
+        [
+          51,
+          53,
+          "    \"removed_at,lifecycle_status,missing_successful_runs,date_parse_errors\"\n"
+        ],
+        [
+          306,
+          307,
+          "        # dashboard only reads child-brand attribution from raw_data.\n"
+        ],
+        [
+          650,
+          651,
+          ""
+        ],
+        [
+          660,
+          661,
+          ""
+        ],
+        [
+          671,
+          672,
+          ""
+        ],
+        [
+          701,
+          707,
+          "                    values, as_of=seen_at\n"
+        ],
+        [
+          915,
+          918,
+          "            \"p_drop_stale\": policy.drop_stale,\n"
+        ],
+        [
+          1290,
+          1297,
+          "    def fetch_dashboard_data(self) -> DashboardData:\n        \"\"\"Read active jobs and the latest scan without touching applications.\"\"\"\n"
+        ],
+        [
+          1330,
+          1342,
+          "            jobs_data.extend(\n                row\n                for row in page\n                if self.retention_policy is None\n                or self.retention_policy.current_output_is_eligible(\n                    row, as_of=reference\n"
+        ],
+        [
+          1343,
+          1351,
+          "            )\n"
+        ],
+        [
+          1966,
+          1971,
+          "    return {\"child_brands\": brands} if brands else {}\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/adp.py": {
+      "original_sha256": "bb35df0cefbee810afd755c427626bc20b6c08521b72ab41c5493ef6ab018eab",
+      "patched_sha256": "79be42a7b00a21bd2032e8563b0c0057786e40f83ce3ca4c4ab26cd5320558f0",
+      "reverse_edits": [
+        [
+          590,
+          591,
+          ""
+        ],
+        [
+          618,
+          619,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/ashby.py": {
+      "original_sha256": "75642cdaecd3afb41a9365fb4eaa80cac6604a572cc12634cec0e423cdd98dd2",
+      "patched_sha256": "47e65fce066becc1e113e58e58d88bb89f44e5d8f96d89e968c3bfc55ecc3092",
+      "reverse_edits": [
+        [
+          486,
+          487,
+          ""
+        ],
+        [
+          656,
+          658,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/bamboohr.py": {
+      "original_sha256": "dc917b518a114d88ffe4bb73a3997c0a75d38cf2a7519e1de07d7d4bd2008885",
+      "patched_sha256": "67621931a1ca76afcb13e144de8150bc73f061adff7c205e5c83e1110914cf44",
+      "reverse_edits": [
+        [
+          178,
+          179,
+          "        raw_metadata={\"platform\": \"bamboohr\"},\n"
+        ],
+        [
+          294,
+          295,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/clearcompany.py": {
+      "original_sha256": "d064cd67da49b5c8840ab223fefb36dc2c39ce76dbde3a9c672e6b57a06786c1",
+      "patched_sha256": "87ca8f74b5e73274e31c98cb34ea2817e6d4facf7a4363e3e2eedc4a4f7282fd",
+      "reverse_edits": [
+        [
+          201,
+          205,
+          "        raw_metadata={\"platform\": \"clearcompany\", \"brand_name\": brand},\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/deel.py": {
+      "original_sha256": "2705f24189c9dcc611f300d19071a214be5c20edb350a6c79b400ffba2b2819f",
+      "patched_sha256": "8f6d294e7b5e830aefc6ef36f9a4054385ad9d795b43ec1e42405285b3a24f28",
+      "reverse_edits": [
+        [
+          289,
+          290,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/embedded_data.py": {
+      "original_sha256": "f6c2a3d39396a6b50d0bb03cd5331b76108303c59afea2b16569a68d195f8d3e",
+      "patched_sha256": "88bb2bfd02292c5199654e28e427c8da51e846e724b02c8c7d3d087f652fc95d",
+      "reverse_edits": [
+        [
+          968,
+          970,
+          "                      \"external_job_id\": external_id, \"work_modes\": work_modes},\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/icims.py": {
+      "original_sha256": "917886c9b0895affe77c8ed6be844e9b7114174a6a713d12ba070eee7d40c99b",
+      "patched_sha256": "0b66ecf9fd5a7e497d150ea91e4a6ef2dcc7f02a795e33f49194995e99ac5b26",
+      "reverse_edits": [
+        [
+          903,
+          904,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/lever.py": {
+      "original_sha256": "8eded4610c5debb8b505e860c2b76815dee3694cb5fcb4fa0893fd7ad8315143",
+      "patched_sha256": "1ff5f76362ff41777b295890e1aadc72bd5039465e33db44daa960e872b9fe05",
+      "reverse_edits": [
+        [
+          185,
+          185,
+          "                            \"source_posted_at\": item.get(\"createdAt\"),\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/public_json.py": {
+      "original_sha256": "4b9f2e8915d4ba542708c2acab7b1208beb17e6a976ce5657494d7e3e04237dd",
+      "patched_sha256": "b35dae0cfb92bedc6c2d7164a4eb63eb4f18857644a2942c640e67ce9aad7ac2",
+      "reverse_edits": [
+        [
+          1066,
+          1067,
+          ""
+        ],
+        [
+          1298,
+          1299,
+          ""
+        ],
+        [
+          1608,
+          1609,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/smartrecruiters.py": {
+      "original_sha256": "29151c897ead3eb4444ea31ee3026411d18ef418cad7165c873637cb88afb300",
+      "patched_sha256": "e8fdd65a976cbc5db828d13b0b390cedc93c88dbd0a416b7871231a478a92872",
+      "reverse_edits": [
+        [
+          412,
+          413,
+          ""
+        ],
+        [
+          580,
+          581,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/static_html.py": {
+      "original_sha256": "13825e494e1dbdf44108498fde8a34163c7c8e3b268c941ec3e11059789dc0fd",
+      "patched_sha256": "31857ea5a454807decfeb1efb2774d67ccb619493e9aa524c403199cc5122bb5",
+      "reverse_edits": [
+        [
+          991,
+          992,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/workable.py": {
+      "original_sha256": "fddf341044c9e269ed36923772b433c860dd6db31d1dadb26b0f019c6f897804",
+      "patched_sha256": "55ed808fe8d566ac3b6560e37b19eb9d4b602db3826d8ffd53ecdaa3e390549d",
+      "reverse_edits": [
+        [
+          131,
+          135,
+          "        raw_metadata={\"platform\": \"workable\", \"code\": item.get(\"code\")},\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/freshness.py": {
+      "original_sha256": "a74884dcd1628b587ed45a700f5e7f8edf77ddefc812ded1b077620d43352f24",
+      "patched_sha256": "bd9994844ee5702f5f7850225beac061f184cf14bf50a66e41f57977222d8ab7",
+      "reverse_edits": [
+        [
+          38,
+          40,
+          "        \"publisheddate\", \"publicationdate\", \"sourcepostedat\",\n"
+        ],
+        [
+          188,
+          189,
+          "        return _timestamp_text(value)\n"
+        ],
+        [
+          192,
+          192,
+          "        number = float(value)\n        if number > 10_000_000_000:\n            number /= 1000\n"
+        ],
+        [
+          193,
+          198,
+          ""
+        ],
+        [
+          215,
+          219,
+          "        return (reference.date() - timedelta(days=days)).isoformat()\n"
+        ],
+        [
+          328,
+          329,
+          "        posted_at, posted_failures, posted_status = _extract_source_date(\n            values, direct_fields=(\"source_posted_at\", \"date_posted\"),\n            metadata_keys=POSTED_METADATA_KEYS, as_of=reference, kind=\"source_posted_at\",\n        )\n"
+        ],
+        [
+          341,
+          344,
+          ""
+        ],
+        [
+          354,
+          356,
+          "                \"source_posted_at\": posted_at,\n"
+        ],
+        [
+          369,
+          373,
+          ""
+        ],
+        [
+          375,
+          401,
+          "            if posted_at is not None and entry.get(\"source_posted_at\") is None:\n"
+        ],
+        [
+          402,
+          403,
+          ""
+        ],
+        [
+          413,
+          414,
+          "                transition = \"rediscovered\"\n"
+        ],
+        [
+          415,
+          417,
+          "                    transition = \"reappeared\"\n"
+        ],
+        [
+          447,
+          451,
+          ""
+        ],
+        [
+          530,
+          541,
+          "    first_seen_age_hours = max(0.0, _hours_since(entry[\"first_seen_at\"], reference) or 0.0)\n    source_age = _hours_since(entry.get(\"source_posted_at\"), reference)\n    if source_age is not None and source_age >= 0:\n        age_hours = source_age\n        age_source = \"source_posted_at\"\n    else:\n        age_hours = first_seen_age_hours\n        age_source = \"first_seen_at\"\n    age_days = round(age_hours / 24, 3)\n    freshness_band = classify_freshness(age_hours, config)\n    lifecycle_status = str(entry[\"lifecycle_status\"])\n"
+        ],
+        [
+          547,
+          548,
+          "        first_seen_age_hours=first_seen_age_hours,\n"
+        ],
+        [
+          554,
+          560,
+          "        \"first_seen_at\": entry[\"first_seen_at\"],\n        \"last_seen_at\": entry[\"last_seen_at\"],\n        \"first_seen_basis\": entry[\"first_seen_basis\"],\n        \"source_posted_at\": entry.get(\"source_posted_at\"),\n"
+        ],
+        [
+          565,
+          567,
+          "        \"missing_scan_count\": int(entry[\"missing_scan_count\"]),\n        \"age_days\": age_days,\n        \"first_seen_age_hours\": round(first_seen_age_hours, 3),\n        \"freshness_band\": freshness_band,\n        \"freshness_age_source\": age_source,\n        \"freshness_reasons\": [_age_reason(age_source, age_hours), f\"freshness_band_{freshness_band}\"],\n"
+        ],
+        [
+          571,
+          574,
+          "        \"date_parse_errors\": list(entry.get(\"date_parse_errors\") or []),\n"
+        ],
+        [
+          575,
+          642,
+          ""
+        ],
+        [
+          659,
+          660,
+          "    first_seen_age_hours: float, age_days: float, freshness_band: str,\n"
+        ],
+        [
+          679,
+          683,
+          ""
+        ],
+        [
+          685,
+          687,
+          "    if freshness_band in {\"aging\", \"stale\"} or age_days > config.urgency.low_after_days:\n        return \"low\", [f\"posting_age_{_reason_number(age_days)}_days\"]\n"
+        ],
+        [
+          744,
+          753,
+          ""
+        ],
+        [
+          765,
+          766,
+          ""
+        ],
+        [
+          767,
+          771,
+          ""
+        ],
+        [
+          778,
+          784,
+          "        status = \"approximate\" if _bounded_relative_days(value) is not None else \"parsed\"\n        return parsed, failures, status\n    return None, failures, \"malformed\"\n"
+        ],
+        [
+          863,
+          864,
+          ""
+        ],
+        [
+          971,
+          972,
+          ""
+        ],
+        [
+          975,
+          975,
+          "\n\ndef _age_reason(source: str, age_hours: float) -> str:\n    if source == \"first_seen_at\":\n        return f\"first_seen_{_reason_number(age_hours)}_hours_ago\"\n    return f\"posted_{_reason_number(age_hours / 24)}_days_ago\"\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/student_roles.py": {
+      "original_sha256": "5b9f85cf78eb0884ae5e32b00afda614376375e869b46a0db44f3b65abb8cea1",
+      "patched_sha256": "be89a3a5cee2eb982e074c0345025423c66d802588559c296a211fe9aab8b38e",
+      "reverse_edits": [
+        [
+          27,
+          30,
+          "from src.scraper.company_careers.freshness import stable_job_key\n"
+        ],
+        [
+          495,
+          496,
+          ""
+        ],
+        [
+          571,
+          577,
+          "        recency_signal, recency_points = _recency_signal(job.updated_at, now=now)\n"
+        ],
+        [
+          639,
+          640,
+          ""
+        ],
+        [
+          653,
+          653,
+          "        relevance = score_student_job(\n            job,\n            include_new_grad=include_new_grad,\n            locations=locations,\n            candidate_profile=candidate_profile,\n            now=now,\n            # Freshness is an inspectable feature, not a relevance migration.\n            # Keep the pre-existing relevance/candidate-preference semantics.\n            include_legacy_recency=True,\n        )\n"
+        ],
+        [
+          664,
+          667,
+          ""
+        ],
+        [
+          668,
+          669,
+          "                    freshness, as_of=now\n"
+        ],
+        [
+          671,
+          677,
+          ""
+        ]
+      ]
+    },
+    "src/utils/job_retention.py": {
+      "original_sha256": "b4163190659fef45269aeef4801c4a7b203748352138f468c28341ce1f8675e6",
+      "patched_sha256": "993f6b70d3d72b73c0775311de43b89c7b8771c10777f0b349cb5b14dc20482e",
+      "reverse_edits": [
+        [
+          75,
+          76,
+          "        \"\"\"Keep closure evidence, but do not restage stale/over-age observations.\"\"\"\n        if self.drop_stale and str(values.get(\"freshness_band\") or \"\") == \"stale\":\n            return False\n"
+        ],
+        [
+          79,
+          80,
+          "        self, values: Mapping[str, Any], *, as_of: datetime\n"
+        ],
+        [
+          86,
+          89,
+          "        if values.get(\"is_active\") is False:\n"
+        ],
+        [
+          105,
+          105,
+          "        if self.drop_stale and str(values.get(\"freshness_band\") or \"\") == \"stale\":\n            return \"stale\"\n"
+        ],
+        [
+          127,
+          128,
+          "    if _has_source_date_error(values.get(\"date_parse_errors\")):\n"
+        ]
+      ]
+    }
+  },
+  "purpose": "Reconstruct exact pre-freshness source runtime for historical certificate replay",
+  "revision": "0b92ffbd8684e911faa84eca42ff1a3ab4de7af5"
+}

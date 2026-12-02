@@ -58,9 +58,13 @@ def test_exactly_60_days_is_age_eligible_with_inclusive_boundary() -> None:
     assert POLICY.observation_is_persistable(row, as_of=AS_OF)
 
 
-def test_stale_job_is_ineligible_even_when_source_still_returns_it() -> None:
-    assert not POLICY.observation_is_persistable(
-        values(age_days=2, band="stale"), as_of=AS_OF
+def test_stale_job_remains_tracked_but_requires_recent_discovery_for_output() -> None:
+    stale = values(age_days=30, band="stale")
+    assert POLICY.observation_is_persistable(stale, as_of=AS_OF)
+    assert not POLICY.current_output_is_eligible(stale, as_of=AS_OF)
+    assert POLICY.current_output_is_eligible(stale, as_of=AS_OF, recently_discovered=True)
+    assert not POLICY.current_output_is_eligible(
+        values(age_days=61, band="stale"), as_of=AS_OF, recently_discovered=True,
     )
 
 
@@ -141,6 +145,8 @@ def test_missing_source_with_untrustworthy_first_seen_fails_safe(first_seen_at) 
 def test_removed_closed_is_prunable_only_after_authoritative_closure() -> None:
     active = values(age_days=2, band="fresh")
     assert POLICY.prune_reason(active, as_of=AS_OF) is None
+    assert POLICY.prune_reason(values(age_days=60, band="stale"), as_of=AS_OF) is None
+    assert POLICY.prune_reason(values(age_days=61, band="stale"), as_of=AS_OF) == "over_60_days"
     removed = values(
         age_days=2,
         band="fresh",
@@ -173,8 +179,7 @@ def test_application_protection_and_reason_precedence_are_non_overlapping() -> N
     )
     assert buckets == {
         "removed_closed": 1,
-        "stale": 1,
-        "over_60_days": 1,
+        "over_60_days": 2,
         "protected_by_application": 1,
     }
     assert sum(buckets.values()) == len(rows)
@@ -440,3 +445,9 @@ def test_policy_defaults_match_production_contract() -> None:
         removed_job_retention_days=0,
         sync_history_retention_days=7,
     )
+
+
+def test_expired_deadline_excludes_output_but_preserves_observation():
+    expired = {**values(age_days=10, band="normal"), "urgency_band": "closed"}
+    assert POLICY.observation_is_persistable(expired, as_of=AS_OF)
+    assert not POLICY.current_output_is_eligible(expired, as_of=AS_OF, recently_discovered=True)

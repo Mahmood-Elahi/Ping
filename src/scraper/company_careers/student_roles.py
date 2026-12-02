@@ -25,7 +25,9 @@ from src.scraper.company_careers.candidate_profile import (
     combine_ranking_scores,
     score_candidate_preferences,
 )
-from src.scraper.company_careers.freshness import stable_job_key
+from src.scraper.company_careers.freshness import (
+    extract_posting_date, is_recently_discovered, stable_job_key,
+)
 from src.utils.job_retention import RetentionPolicy
 from src.scraper.company_careers.models import CompanyTarget, JobRecord
 
@@ -491,6 +493,7 @@ def score_student_job(
     now: Optional[datetime] = None,
     candidate_profile: Optional[CandidateProfile] = None,
     include_legacy_recency: bool = True,
+    posting_date: Optional[str] = None,
 ) -> dict[str, Any]:
     """Return deterministic student relevance with domain and season annotations."""
     del include_new_grad
@@ -566,7 +569,12 @@ def score_student_job(
         positive_signals.extend(f"target_season:{season}" for season in target_seasons)
 
     if include_legacy_recency:
-        recency_signal, recency_points = _recency_signal(job.updated_at, now=now)
+        if posting_date is None:
+            reference = now or datetime.now(timezone.utc)
+            if reference.tzinfo is None:
+                reference = reference.replace(tzinfo=timezone.utc)
+            posting_date, _, _ = extract_posting_date(job.to_dict(), as_of=reference)
+        recency_signal, recency_points = _recency_signal(posting_date or "", now=now)
         if recency_signal:
             score += recency_points
             positive_signals.append(recency_signal)
@@ -629,6 +637,7 @@ def rank_student_jobs(
     now: Optional[datetime] = None,
     freshness_by_key: Optional[Mapping[str, Mapping[str, Any]]] = None,
     retention_policy: Optional[RetentionPolicy] = None,
+    discovery_window_days: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     freshness_enabled = freshness_by_key is not None
     ranked: list[dict[str, Any]] = []
@@ -642,16 +651,6 @@ def rank_student_jobs(
         if identity in seen_identities:
             continue
         seen_identities.add(identity)
-        relevance = score_student_job(
-            job,
-            include_new_grad=include_new_grad,
-            locations=locations,
-            candidate_profile=candidate_profile,
-            now=now,
-            # Freshness is an inspectable feature, not a relevance migration.
-            # Keep the pre-existing relevance/candidate-preference semantics.
-            include_legacy_recency=True,
-        )
         freshness = None
         if freshness_enabled:
             source_key = stable_job_key(job)
@@ -663,10 +662,19 @@ def rank_student_jobs(
             if retention_policy is not None:
                 if now is None:
                     raise ValueError("retention filtering requires an explicit reference time")
+                discovered = discovery_window_days is not None and is_recently_discovered(
+                    freshness, as_of=now, days=discovery_window_days,
+                )
                 if not retention_policy.current_output_is_eligible(
-                    freshness, as_of=now
+                    freshness, as_of=now, recently_discovered=discovered,
                 ):
                     continue
+        relevance = score_student_job(
+            job, include_new_grad=include_new_grad, locations=locations,
+            candidate_profile=candidate_profile, now=now,
+            posting_date=freshness.get("source_posted_at") if freshness is not None else None,
+            include_legacy_recency=freshness is None or bool(freshness.get("source_posted_at")),
+        )
         base_ranking_score = int(
             relevance["ranking_score"]
             if candidate_profile is not None
