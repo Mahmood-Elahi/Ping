@@ -487,54 +487,189 @@ cannot establish age. This includes legacy Lever creation dates with missing
 or explicitly unverified provenance. The storage policies never create
 source-completion evidence.
 
-`scripts/prune_supabase_retention.py` and
-`retire_student_job_source_scope` can mutate production data. Inspect their
-plan/read-only modes and exact target before execution. Retirement requires an
-explicit reason and approver; it is not a recovery shortcut.
+Normal synchronization only applies storage eligibility and records
+`operator_managed` for maintenance. `scripts/prune_supabase_retention.py`
+reads a dry-run report using the service credential. Physical cleanup is
+an administrator operation. Scope retirement has its own approval path.
 
-### Posting-age backlog recovery
+### Retention release and backlog recovery
 
-Review [the retention and sync migration](../sql/migrations/20261202_retention_and_sync_accounting.sql)
-as a database change. Assess its security-definer definitions and their
-service-role ACLs against the deployed functions, capture a recovery point,
-and apply it while source sync, retention, and retirement writers are idle.
-The migration replaces function definitions and leaves existing records intact.
-The October optimization verifier checks the historical function body and is
-for the October migration step. Use the current regression fixture in a
-disposable `ping_retention_test` database.
+The normal GitHub workflow is active before release. Pause it and drain
+all external writers before either the migration or the merge. Establish
+the approved backup or point-in-time recovery checkpoint first. In the
+following commands, `ping-production-admin` is a libpq service configured
+for the exact production project, its direct endpoint, and the `postgres`
+login. Confirm the endpoint and database identity out of band. Keep
+credentials in the approved secret store.
 
-After the migration, run the maintenance script without `--execute` against
-the approved target. Supply an explicit UTC `--as-of` and retain the JSON
-report. Review `before.removed_closed`, `before.over_60_days`,
-`before.protected_by_application`, `before.untrusted_old_posting_dates` and
-the reported ownership rows. Confirm the reviewed job sample matches the
-new decision rules:
+After the release owner approves quiescing production:
 
-- A confirmed closure qualifies at the configured closure deadline.
-- A trusted posting date strictly more than 60 days before the reference
-  qualifies for age cleanup. A genuinely missing date permits the same test
-  on original discovery. Exactly 60 days remains eligible for storage.
-- Application-linked jobs are protected. An eligible closure appears in its
-  own bucket even if it also exceeds the age limit.
+```bash
+set -euo pipefail
+repo=Mahmood-Elahi/Ping
+workflow=hourly-job-radar.yml
+gh workflow disable "$workflow" --repo "$repo"
+test "$(gh api "repos/$repo/actions/workflows/$workflow" --jq '.state')" = disabled_manually
+for state in requested waiting pending queued in_progress; do
+  test "$(gh api "repos/$repo/actions/workflows/$workflow/runs?status=$state&per_page=1" \
+    --jq '.total_count')" = 0
+done
+```
 
-The read-only assessment at the #439 reference found 658 confirmed closures
-and 58,917 over-age candidates, including the 13,729 records with corrected
-posting dates. It found no eligible application-linked rows and 120 old raw
-timestamps excluded by date trust. Refresh counts at the approved execution
-window before using these numbers to allocate batches.
+Proceed when the workflow is disabled, the active run list is empty, and
+other callers of the sync, retention and retirement RPCs are idle. The
+adaptive Workday lane stays disabled. The workflow leaves
+`PING_WORKDAY_ADAPTIVE_SCHEDULER` unset, while local operator commands
+explicitly leave it false.
 
-Run small waves after separate deletion approval. For example, a
-`--batch-size 500 --max-batches 4` wave can delete up to 2,000 jobs from
-each category, with separate ownership limits. Add `--execute --confirm
-DELETE_RETENTION_CANDIDATES` only for the approved execution window. Both
-categories get capacity on every batch. Age cleanup covers the policy-wide
-backlog, including the corrected cohort. With one owner per job and no new
-arrivals, 58,917 over-age rows require at least 118 batches at 500 per
-category. A wave that reaches its batch cap reports a resumable incomplete
-result. Repeat the dry-run and compare the remaining count after each wave.
-Review lock waits and unexpected counts before resuming. A job with more
-owners than the configured per-category limit needs a separately reviewed
-batch size.
+From the reviewed PR checkout:
+
+```bash
+set -euo pipefail
+umask 077
+export PGSERVICE=ping-production-admin
+export PING_WORKDAY_ADAPTIVE_SCHEDULER=false
+unset PING_WORKDAY_REVIEWED_PROFILE
+release_dir=$(mktemp -d "${TMPDIR:-/tmp}/ping-retention-release.XXXXXX")
+db() { psql -X -v ON_ERROR_STOP=1 "$@"; }
+db -c "select session_user, current_database(), inet_server_addr(),
+              (select count(*) from public.job_sync_sessions where status='staging') as staging_sessions"
+db -v release_phase=before -f sql/20261202_retention_release_verify.sql \
+  | tee "$release_dir/pre-migration.txt"
+db -Atc "
+  select pg_get_functiondef(p.oid) || ';' || chr(10)
+         || format('comment on function public.finalize_student_job_source_sync(uuid) is %L;',
+                   obj_description(p.oid, 'pg_proc'))
+  from pg_proc p where p.oid='public.finalize_student_job_source_sync(uuid)'::regprocedure
+" > "$release_dir/finalizer.before.sql"
+test -s "$release_dir/finalizer.before.sql"
+sha256sum "$release_dir/finalizer.before.sql" > "$release_dir/finalizer.before.sha256"
+db -c "
+  select oid::regprocedure, proowner::regrole, prosecdef, proconfig, proacl,
+         md5(replace(prosrc, E'\r\n', E'\n')) as body_hash
+  from pg_proc
+  where oid in ('public.finalize_student_job_source_sync(uuid)'::regprocedure,
+    'public.maintain_student_job_retention(boolean,timestamptz,integer,boolean,integer,integer,integer)'::regprocedure)
+" > "$release_dir/functions.before.txt"
+```
+
+Require `session_user = postgres`, `PASS_RETENTION_BEFORE`, zero staging sessions, and the reviewed
+pre-migration owner, security-definer configuration, and ACLs. Keep the
+rollback files with the recovery record outside the source tree. After
+separate migration approval:
+
+```bash
+PGOPTIONS='-c lock_timeout=5s -c statement_timeout=120s' db \
+  -f sql/migrations/20261202_retention_and_sync_accounting.sql
+db -f sql/20261202_retention_release_verify.sql | tee "$release_dir/post-migration.txt"
+```
+
+Require `PASS_GUARDED_RETENTION` and zero staging sessions. The migration is one
+transaction of function definitions and grants. The public RPC signatures and
+result count fields remain compatible. New Python stages sparse rows using
+the same staging defaults with old or new SQL. Old Python can still publish
+with the new SQL, and its legacy execute request receives SQLSTATE `42501`.
+The upgraded scheduled client skips the RPC altogether. The dry-run CLI
+requires the new SQL contract. Post-migration verification checks exact body
+hashes, login ownership, search paths and service-role execution permissions.
+
+Physical cleanup takes an exclusive transaction advisory lock before
+rechecking the approved plan. Finalizers use the shared side and still
+serialize per source with the existing retirement lock. Direct retirement
+and other administrator writers must remain idle during approved cleanup.
+The SQL checks the authenticated login via `session_user`, which keeps
+PostgREST service-role calls behind the guard even if they supply a plan.
+The approved plan is scoped to one transaction and is consumed on use.
+
+From the reviewed checkout with the production service credential present
+for the dry-run subprocess:
+
+```bash
+as_of=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+plan="$release_dir/retention-plan-$as_of.json"
+python scripts/prune_supabase_retention.py --as-of "$as_of" --batch-size 500 > "$plan"
+jq '{policy,batch_size,before}' "$plan"
+sha256sum "$plan"
+```
+
+Review current closure, over-age, protected application, untrusted raw-date
+and history counts before authorizing the specific plan hash. Age eligibility
+requires a trusted timestamp strictly beyond 60 days, or original discovery
+beyond 60 days when posting evidence is genuinely absent. Confirmed closure
+takes precedence. Application-linked rows remain protected. A partial wave
+resumes with a fresh plan and approval. If approved, execute one batch from
+that exact file while writers remain idle:
+
+```bash
+printf '%s  %s\n' "$approved_plan_sha" "$plan" | sha256sum -c -
+db -v reviewed_plan="$(cat "$plan")" \
+  -f sql/20261202_retention_execute_reviewed.sql | tee "$release_dir/cleanup-$as_of.json.txt"
+python scripts/prune_supabase_retention.py --as-of "$as_of" --batch-size 500 \
+  > "$release_dir/retention-after-$as_of.json"
+```
+
+A batch can remove at most 500 canonical jobs and 500 ownership rows per job
+category. The RPC rechecks the policy, reference time, batch size and full
+dry-run report under the lock. A changed report, absent plan, wrong login,
+lock timeout, or SQL error aborts the transaction. Assess the post-batch
+counts before separately approving another batch. Cleanup remains manual
+after deployment. A job with more owners than a batch allows needs a reviewed
+larger limit.
+
+After separate application approval, merge the exact reviewed head using a
+merge commit. Leave the workflow disabled until the production application
+revision is confirmed and the release owner separately authorizes resuming
+the existing schedule. Application deployment can proceed with cleanup
+deferred. Pause and drain writers for the first approved manual cleanup.
+
+```bash
+gh pr ready 25 --repo "$repo"
+gh pr merge 25 --repo "$repo" --merge --match-head-commit "$approved_head"
+gh pr view 25 --repo "$repo" --json state,mergeCommit
+# Run only after the separate approval to resume the normal schedule.
+gh workflow enable "$workflow" --repo "$repo"
+```
+
+If the migration fails before commit, PostgreSQL rolls back its DDL. After
+commit, the safe database rollback restores the captured finalizer while
+keeping the reviewed-plan retention guard installed. Disable the workflow
+and drain all writers again before restoring. Keep writers idle during
+cleanup if the old finalizer is restored, because it has no shared
+retention lock.
+
+```bash
+sha256sum -c "$release_dir/finalizer.before.sha256"
+PGOPTIONS='-c lock_timeout=5s -c statement_timeout=120s' db --single-transaction \
+  -f "$release_dir/finalizer.before.sql"
+db -Atc "
+  select pg_get_functiondef(p.oid) || ';' || chr(10)
+         || format('comment on function public.finalize_student_job_source_sync(uuid) is %L;',
+                   obj_description(p.oid, 'pg_proc'))
+  from pg_proc p where p.oid='public.finalize_student_job_source_sync(uuid)'::regprocedure
+" | cmp "$release_dir/finalizer.before.sql" -
+db -v release_phase=rollback -f sql/20261202_retention_release_verify.sql \
+  | tee "$release_dir/post-rollback.txt"
+```
+
+For application rollback, keep the workflow paused and prepare a reviewed
+revert of the merge. Set `merge_sha` to PR #25's reported merge commit and
+run these commands from a clean checkout:
+
+```bash
+git fetch origin main
+git worktree add -b rollback/pr25 ../ping-pr25-rollback origin/main
+git -C ../ping-pr25-rollback revert -m 1 "$merge_sha"
+git -C ../ping-pr25-rollback push -u origin rollback/pr25
+gh pr create --repo "$repo" --draft --base main --head rollback/pr25 \
+  --title 'Roll back Ping PR 25' \
+  --body 'Restore the previous application release; keep the database retention guard installed.'
+```
+
+Revert application code through that reviewed rollback PR. Keep physical
+retention interlocked even if older Python resumes. A DDL rollback cannot
+recover deleted data. Recover any mistakenly committed deletion from the
+approved backup or point-in-time recovery checkpoint into an isolated restore
+for review.
 
 Compare recurring sync using `diagnostics.source_sync.payload_rows`,
 `payload_bytes`, `over_age_correction_rows` and `heartbeat_writes`, together

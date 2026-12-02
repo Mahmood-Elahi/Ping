@@ -1147,6 +1147,7 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
+    v_reviewed_plan text;
     v_removed_closed bigint := 0;
     v_untrusted bigint := 0;
     v_over_age bigint := 0;
@@ -1182,6 +1183,25 @@ begin
         raise exception 'invalid retention policy or batch size';
     end if;
 
+    if p_execute then
+        v_reviewed_plan := nullif(current_setting('ping.retention_reviewed_plan', true), '');
+        -- PostgREST connects as authenticator, even when it sets service_role.
+        -- This check uses the login identity rather than the definer's role.
+        if session_user <> 'postgres' or v_reviewed_plan is null then
+            raise exception 'retention execution requires a reviewed plan in a direct postgres session'
+                using errcode = '42501';
+        end if;
+        perform pg_advisory_xact_lock(hashtextextended('student_job_retention', 0));
+        if public.maintain_student_job_retention(
+            false, p_as_of, p_max_job_age_days, p_drop_stale,
+            p_removed_job_retention_days, p_sync_history_retention_days, p_batch_size
+        ) is distinct from v_reviewed_plan::jsonb then
+            raise exception 'retention plan changed; review a fresh dry run';
+        end if;
+        perform set_config('ping.retention_reviewed_plan', '', true);
+        drop table pg_temp.job_retention_candidates, pg_temp.sync_retention_candidates;
+    end if;
+
     create temporary table job_retention_candidates (
         id uuid primary key,
         source_key text not null,
@@ -1195,7 +1215,6 @@ begin
     -- p_drop_stale remains in the public signature for older clients.
     -- Cached posting bands may never authorize physical deletion.
     if p_execute then
-        perform pg_advisory_xact_lock(hashtextextended('student_job_retention', 0));
         -- Reserve independent budgets. Lock the canonical rows before deleting
         -- them so a concurrent refresh cannot change the selected age/status.
         -- The application FK also rejects a concurrent application link.
@@ -1407,7 +1426,14 @@ begin
     end if;
 
     return jsonb_build_object(
+        'review_protocol', 'admin-reviewed-plan-v1',
         'dry_run', not p_execute,
+        'policy', jsonb_build_object(
+            'as_of_utc', p_as_of at time zone 'UTC',
+            'max_job_age_days', p_max_job_age_days,
+            'removed_job_retention_days', p_removed_job_retention_days,
+            'sync_history_retention_days', p_sync_history_retention_days
+        ),
         'counts_complete', not p_execute,
         'batch_size', p_batch_size,
         'job_bucket_batch_sizes', jsonb_build_object(

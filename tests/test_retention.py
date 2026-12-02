@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.prune_supabase_retention import EXECUTION_CONFIRMATION, parse_args, run
+from scripts.prune_supabase_retention import parse_args, run
 from src.integrations.supabase_job_store import SupabaseJobStore
 from src.scraper.company_careers.freshness import (
     lifecycle_annotation, load_freshness_config, stable_job_key,
@@ -381,15 +381,14 @@ class _MaintenanceStore:
         return report
 
 
-def _report(*, jobs=0, sessions=0, source_syncs=0, deleted=None):
+def _report(*, jobs=0):
     counts = {
         "total_jobs_deletable": jobs,
-        "old_sync_sessions": sessions,
-        "old_scan_source_syncs": source_syncs,
     }
     return {
+        "review_protocol": "admin-reviewed-plan-v1",
         "before": counts,
-        "deleted": deleted or {
+        "deleted": {
             "tracked_jobs": 0,
             "tracked_job_source_scope_rows": 0,
             "job_sync_sessions": 0,
@@ -407,61 +406,18 @@ def test_cleanup_dry_run_makes_zero_execute_calls(monkeypatch, capsys) -> None:
     args = parse_args(["--as-of", AS_OF.isoformat()])
     assert run(args) == 0
     assert store.validated
-    assert [call["execute"] for call in store.calls] == [False]
+    assert len(store.calls) == 1
+    assert not store.calls[0].get("execute", False)
     assert '"total_jobs_deletable": 4' in capsys.readouterr().out
 
 
-def test_interrupted_cleanup_reports_checkpoint_and_is_safely_resumable(
-    monkeypatch, capsys
-) -> None:
-    first = _MaintenanceStore([
-        _report(jobs=2),
-        _report(deleted={
-            "tracked_jobs": 1,
-            "tracked_job_source_scope_rows": 1,
-            "job_sync_sessions": 0,
-            "job_sync_chunks": 0,
-            "job_sync_stage": 0,
-            "scan_source_syncs": 0,
-        }),
-        RuntimeError("interrupted"),
-    ])
-    monkeypatch.setattr(SupabaseJobStore, "from_env", lambda **_kwargs: first)
-    args = parse_args([
-        "--as-of", AS_OF.isoformat(), "--execute", "--confirm", EXECUTION_CONFIRMATION
-    ])
-    with pytest.raises(RuntimeError, match="interrupted"):
-        run(args)
-    checkpoint = capsys.readouterr().err
-    assert '"batches_completed": 1' in checkpoint
-    assert '"tracked_jobs": 1' in checkpoint
-    assert '"resumable": true' in checkpoint
-
-    resumed = _MaintenanceStore([
-        _report(jobs=1),
-        _report(deleted={
-            "tracked_jobs": 1,
-            "tracked_job_source_scope_rows": 1,
-            "job_sync_sessions": 0,
-            "job_sync_chunks": 0,
-            "job_sync_stage": 0,
-            "scan_source_syncs": 0,
-        }),
-        _report(),
-        _report(),
-    ])
-    monkeypatch.setattr(SupabaseJobStore, "from_env", lambda **_kwargs: resumed)
-    assert run(args) == 0
-    assert [call["execute"] for call in resumed.calls] == [False, True, True, False]
-    assert '"complete": true' in capsys.readouterr().out
-
-
-def test_maintenance_cli_is_dry_run_by_default_and_execution_is_explicit() -> None:
-    assert not parse_args([]).execute
+def test_maintenance_cli_rejects_legacy_execution_and_unguarded_plans(monkeypatch) -> None:
     with pytest.raises(SystemExit):
-        parse_args(["--execute"])
-    args = parse_args(["--execute", "--confirm", EXECUTION_CONFIRMATION])
-    assert args.execute
+        parse_args(["--execute", "--confirm", "DELETE_RETENTION_CANDIDATES"])
+    store = _MaintenanceStore([{"before": {"total_jobs_deletable": 4}}])
+    monkeypatch.setattr(SupabaseJobStore, "from_env", lambda **_kwargs: store)
+    with pytest.raises(RuntimeError, match="guarded retention migration"):
+        run(parse_args([]))
 
 
 def test_policy_defaults_match_production_contract() -> None:

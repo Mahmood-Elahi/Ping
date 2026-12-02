@@ -839,22 +839,7 @@ class SupabaseJobStore:
             )
 
         if self.retention_policy is not None:
-            try:
-                self.last_retention_report = self.maintain_retention(
-                    execute=True,
-                    as_of=seen_at,
-                    batch_size=self.retention_batch_size,
-                )
-            except SupabaseAccessError as exc:
-                # Maintenance is deliberately best-effort. Source-scoped
-                # persistence has already finalized safely, and a cleanup RPC
-                # outage or not-yet-applied migration must not relabel that
-                # authoritative scan as a failed scan.
-                self.last_retention_report = {
-                    "status": "failed",
-                    "error_type": exc.__class__.__name__,
-                    "error": str(exc),
-                }
+            self.last_retention_report = {"status": "operator_managed"}
 
         elapsed = time.perf_counter() - sync_started
         self.last_sync_diagnostics = SyncDiagnostics(
@@ -908,18 +893,22 @@ class SupabaseJobStore:
         as_of: Optional[datetime] = None,
         batch_size: Optional[int] = None,
     ) -> dict[str, Any]:
-        """Plan or execute one bounded retention-maintenance batch."""
+        """Read a retention plan through the application service role."""
+        if execute:
+            raise SupabaseConfigurationError(
+                "Retention deletion requires the reviewed direct-database operator command"
+            )
         if self.retention_policy is None:
             raise SupabaseConfigurationError(
                 "retention maintenance requires an explicit RetentionPolicy"
             )
         reference = _ensure_aware(as_of or self._now_factory())
-        bounded_batch_size = int(batch_size or self.retention_batch_size)
+        bounded_batch_size = int(self.retention_batch_size if batch_size is None else batch_size)
         if bounded_batch_size < 1 or bounded_batch_size > 5000:
             raise ValueError("retention batch_size must be between 1 and 5000")
         policy = self.retention_policy
         params = {
-            "p_execute": bool(execute),
+            "p_execute": False,
             "p_as_of": _iso_timestamp(reference),
             "p_max_job_age_days": policy.max_job_age_days,
             # A stored band is a historical snapshot. The database still
@@ -948,11 +937,7 @@ class SupabaseJobStore:
         except Exception as exc:
             raise _supabase_access_error(
                 exc,
-                operation=(
-                    "retention maintenance execution"
-                    if execute
-                    else "retention maintenance dry-run"
-                ),
+                operation="retention maintenance dry-run",
                 payload_rows=bounded_batch_size,
                 secrets=self._redaction_secrets,
             ) from None

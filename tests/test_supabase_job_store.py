@@ -825,7 +825,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
         self.assertEqual([len(rows) for rows, _ in chunks], [2, 2, 1])
         self.assertEqual([size for _, size in chunks], [_serialized_bytes(rows) for rows, _ in chunks])
 
-    def test_stale_storage_respects_age_boundary_and_maintenance_uses_closure_policy(self):
+    def test_stale_storage_respects_age_boundary_and_manual_plan_uses_closure_policy(self):
         store = SupabaseJobStore(self.client, now_factory=self.clock, retention_policy=RetentionPolicy())
         in_range = self.job(job_id="limit", freshness_band="stale",
                             source_posted_at=(self.clock() - timedelta(days=60)).isoformat())
@@ -848,16 +848,19 @@ class SupabaseJobStoreTests(unittest.TestCase):
                 successful_source_scopes=(("Example", "default"),),
                 started_at=self.started_at, companies_checked=1, jobs_fetched=2,
             )
+            self.assertEqual(maintenance, [])
+            store.maintain_retention()
 
         self.assertEqual(set(self.client.tracked_jobs), {generate_source_key(in_range)})
         self.assertFalse(self.client.tracked_jobs[generate_source_key(in_range)]["is_ranked_output"])
         self.assertEqual(len(maintenance), 1)
+        self.assertFalse(maintenance[0]["p_execute"])
         self.assertFalse(maintenance[0]["p_drop_stale"])
         self.assertEqual(maintenance[0]["p_max_job_age_days"], 60)
         self.assertEqual(maintenance[0]["p_removed_job_retention_days"], 0)
         self.assertEqual(maintenance[0]["p_sync_history_retention_days"], 7)
 
-    def test_retention_maintenance_runs_once_after_all_source_scopes(self):
+    def test_sync_finalizes_multiple_scopes_without_calling_retention(self):
         professional = self.job(
             job_id="pro-retention", source="fixture:professional",
             source_scope="professional",
@@ -888,44 +891,21 @@ class SupabaseJobStoreTests(unittest.TestCase):
                 jobs_fetched=2,
             )
 
-        maintenance.assert_called_once_with(
-            execute=True,
-            as_of=self.clock.current,
-            batch_size=1000,
-        )
+        maintenance.assert_not_called()
+        self.assertEqual(store.last_retention_report["status"], "operator_managed")
         finalize_indices = [
             index for index, (name, _params) in enumerate(self.client.rpc_calls)
             if name == "finalize_student_job_source_sync"
         ]
         self.assertEqual(len(finalize_indices), 2)
 
-    def test_retention_maintenance_failure_does_not_relabel_successful_sync(self):
-        current = self.job(
-            source_posted_at="2026-08-02T12:00:00Z",
-            first_seen_at="2026-08-02T12:00:00Z",
-            freshness_band="fresh",
-        )
+    def test_app_rejects_destructive_retention_before_any_rpc(self):
         store = SupabaseJobStore(
-            self.client,
-            now_factory=self.clock,
-            retention_policy=RetentionPolicy(),
+            self.client, now_factory=self.clock, retention_policy=RetentionPolicy()
         )
-        with patch.object(
-            store,
-            "maintain_retention",
-            side_effect=SupabaseAccessError("retention RPC unavailable"),
-        ):
-            result = store.sync_student_jobs(
-                [current], lifecycle_jobs=[current],
-                successful_companies=("Example",),
-                successful_source_scopes=(("Example", "default"),),
-                started_at=self.started_at, companies_checked=1, jobs_fetched=1,
-            )
-
-        self.assertEqual(result.inserted, 1)
-        self.assertIn(generate_source_key(current), self.client.tracked_jobs)
-        self.assertEqual(store.last_retention_report["status"], "failed")
-        self.assertTrue(self.client.scan_runs[-1]["success"])
+        with self.assertRaisesRegex(SupabaseConfigurationError, "direct-database"):
+            store.maintain_retention(execute=True)
+        self.assertEqual(self.client.rpc_calls, [])
 
     def test_shared_job_old_in_one_scope_and_fresh_in_another_stays_owned(self):
         equivalence = {"kind": "shared_requisition_id", "value": "REQ-RETENTION"}

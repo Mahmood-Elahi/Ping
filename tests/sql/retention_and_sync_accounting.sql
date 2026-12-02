@@ -62,6 +62,33 @@ insert into public.tracked_job_source_scopes (
 select source_key || ':fixture', source_key,company,lower(company) || '::default',source_key
 from public.tracked_jobs;
 
+set session authorization service_role;
+do $$
+declare
+    ref timestamptz := '2026-12-02T04:23:32.298992Z';
+    plan jsonb;
+begin
+    -- The legacy scheduled client still calls p_execute=true.
+    begin
+        perform public.maintain_student_job_retention(true,ref,60,false,0,7,1);
+        raise exception 'legacy service-role cleanup unexpectedly succeeded';
+    exception when insufficient_privilege then
+        null;
+    end;
+    plan := public.maintain_student_job_retention(false,ref,60,false,0,7,1);
+    perform set_config('ping.retention_reviewed_plan', plan::text, true);
+    begin
+        perform public.maintain_student_job_retention(true,ref,60,false,0,7,1);
+        raise exception 'service-role cleanup with a plan unexpectedly succeeded';
+    exception when insufficient_privilege then
+        null;
+    end;
+    perform set_config('ping.retention_reviewed_plan', '', true);
+end;
+$$;
+reset session authorization;
+drop table pg_temp.job_retention_candidates,pg_temp.sync_retention_candidates;
+
 do $$
 declare
     ref timestamptz := '2026-12-02T04:23:32.298992Z';
@@ -78,16 +105,35 @@ begin
     end if;
     drop table pg_temp.job_retention_candidates,pg_temp.sync_retention_candidates;
 
+    begin
+        perform public.maintain_student_job_retention(true,ref,60,true,0,7,1);
+        raise exception 'unreviewed postgres cleanup unexpectedly succeeded';
+    exception when insufficient_privilege then
+        null;
+    end;
+    perform set_config('ping.retention_reviewed_plan', plan::text, true);
+    begin
+        perform public.maintain_student_job_retention(true,ref,60,true,0,7,2);
+        raise exception 'mismatched review unexpectedly succeeded';
+    exception when raise_exception then
+        if sqlerrm <> 'retention plan changed; review a fresh dry run' then
+            raise;
+        end if;
+    end;
     result := public.maintain_student_job_retention(true,ref,60,true,0,7,1);
     if (result#>>'{before,over_60_days}')::int <> 1
        or (result#>>'{before,removed_closed}')::int <> 1
        or (result#>>'{deleted,tracked_jobs}')::int <> 2
        or (result#>>'{deleted,tracked_job_source_scope_rows}')::int <> 2
+       or current_setting('ping.retention_reviewed_plan', true) <> ''
        or exists (select from public.tracked_jobs where source_key in ('a-corrected','closed-1')) then
         raise exception 'retention budgets failed to make independent progress: %', result;
     end if;
     drop table pg_temp.job_retention_candidates,pg_temp.sync_retention_candidates;
 
+    plan := public.maintain_student_job_retention(false,ref,60,true,0,7,3);
+    drop table pg_temp.job_retention_candidates,pg_temp.sync_retention_candidates;
+    perform set_config('ping.retention_reviewed_plan', plan::text, true);
     result := public.maintain_student_job_retention(true,ref,60,true,0,7,3);
     if (result#>>'{deleted,tracked_jobs}')::int <> 4
        or exists (
@@ -139,7 +185,9 @@ declare
     );
     result jsonb;
 begin
-    result := pg_temp.sync_fixture(first_seen,true,jsonb_build_array(job));
+    result := pg_temp.sync_fixture(first_seen,true,jsonb_build_array(job || jsonb_build_object(
+        'raw_data','{}'::jsonb,'date_parse_errors','[]'::jsonb,'location',null
+    )));
     if (result->>'inserted')::int <> 1 or (result->>'updated')::int <> 0 then
         raise exception 'sparse payload failed insertion: %', result;
     end if;
