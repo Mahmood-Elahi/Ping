@@ -1,0 +1,110 @@
+{
+  "files": {
+    "scripts/public_ci_report.py": {
+      "original_sha256": "53e1d5ac11b71ec15880d56654ac59ae37d40a10d8375f1bb8003faa6e65e0f9",
+      "patched_sha256": "bc8b87b7d38a95f045e3ad1164534aa9ff9ac145fd8819400caa0e29d1f1e37b",
+      "reverse_edits": [
+        [
+          132,
+          148,
+          ""
+        ],
+        [
+          269,
+          270,
+          "            if event[\"reason\"] not in (\"cooldown_active\", \"workday_recovery_deferred\"):\n"
+        ],
+        [
+          424,
+          427,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/mutable_collection.py": {
+      "original_sha256": "2c08460f5ff235b67b01bf949321afa74717eb3b2b3238785ac1ded6ebf382b1",
+      "patched_sha256": "8bd83d0d7b057a569db8f7b0fc9dbe384f25221019ac7a6fd83ab2cc7be8137f",
+      "reverse_edits": [
+        [
+          12,
+          14,
+          ""
+        ],
+        [
+          39,
+          42,
+          "    # Use the live traversal metadata object here so provider-specific\n    # diagnostic aliases observe the restart fields too. AdapterResult keeps a\n    # defensive copy for the exported boundary.\n    first_metadata = source_scan_metadata(session)\n"
+        ],
+        [
+          52,
+          53,
+          ""
+        ],
+        [
+          55,
+          58,
+          "    finally:\n        # Preserve the reason for restarting even if the replacement raises.\n        metadata = source_scan_metadata(session)\n"
+        ],
+        [
+          62,
+          72,
+          "    second_result = _as_result(second_output, session)\n"
+        ],
+        [
+          101,
+          103,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/scanner.py": {
+      "original_sha256": "3e807bf38d87246f7bc2cd6b5376239e1b46fe5b89de707fff055d190890135e",
+      "patched_sha256": "8ecbd5acfaf4245e083bcfd443c49e8e44c30eb278791926600d6c05d68de93a",
+      "reverse_edits": [
+        [
+          85,
+          87,
+          ""
+        ],
+        [
+          257,
+          258,
+          ""
+        ],
+        [
+          283,
+          284,
+          ""
+        ],
+        [
+          349,
+          359,
+          "        workday_targets, deferred = self._stage_workday_recovery()\n"
+        ],
+        [
+          373,
+          380,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_telemetry.py": {
+      "original_sha256": "25d6a8715ddb91340838fc547aca337bd9efd5017026e7bfef31f54e3ffd08b8",
+      "patched_sha256": "7febe9202d368b0524331c42a5cac8e622fb5194eb98a5c7e1e5cdb12f90517b",
+      "reverse_edits": [
+        [
+          51,
+          54,
+          "        if result.status == CoverageStatus.COOLDOWN_SKIPPED and result.stop_reason in (\n            \"cooldown_active\", \"workday_recovery_deferred\",\n"
+        ],
+        [
+          61,
+          63,
+          ""
+        ]
+      ]
+    }
+  },
+  "purpose": "Reconstruct exact pre-admission runtime for historical source certificate replay",
+  "revision": "0b92ffbd8684e911faa84eca42ff1a3ab4de7af5"
+}

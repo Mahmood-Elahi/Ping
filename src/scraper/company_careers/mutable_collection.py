@@ -10,6 +10,8 @@ from src.scraper.company_careers.models import (
     AdapterResult,
     JobRecord,
     SourceScanMetadata,
+    adapter_exception_metadata,
+    clear_source_scan_metadata,
     publish_source_scan_metadata,
     source_scan_metadata,
 )
@@ -35,10 +37,9 @@ def fetch_with_mutation_restart(
     first_output = fetch_once()
     first_result = _as_result(first_output, session)
     first_jobs = first_result.jobs
-    # Use the live traversal metadata object here so provider-specific
-    # diagnostic aliases observe the restart fields too. AdapterResult keeps a
-    # defensive copy for the exported boundary.
-    first_metadata = source_scan_metadata(session)
+    # Explicit adapter results own their traversal evidence. A stale or
+    # absent session sidecar cannot override that result.
+    first_metadata = first_result.scan
     if not first_metadata.get("collection_changed_during_scan"):
         return first_result
 
@@ -49,16 +50,26 @@ def fetch_with_mutation_restart(
     first_requests = int(first_metadata.get("pages_requested") or 0)
     first_pages = int(first_metadata.get("pages_completed") or 0)
     first_mutation = collection_mutation_evidence(first_metadata)
+    clear_source_scan_metadata(session)
     try:
         second_output = (fetch_replacement or fetch_once)()
-    finally:
-        # Preserve the reason for restarting even if the replacement raises.
-        metadata = source_scan_metadata(session)
+        second_result = _as_result(second_output, session)
+    except Exception as exc:
+        metadata = adapter_exception_metadata(exc) or source_scan_metadata(session)
         metadata.update(
             collection_restart_count=MAX_COLLECTION_RESTARTS,
             first_traversal_mutation=first_mutation,
         )
-    second_result = _as_result(second_output, session)
+        publish_source_scan_metadata(session, metadata)
+        raise
+    metadata = (
+        second_result.scan if isinstance(second_output, AdapterResult)
+        else source_scan_metadata(session)
+    )
+    metadata.update(
+        collection_restart_count=MAX_COLLECTION_RESTARTS,
+        first_traversal_mutation=first_mutation,
+    )
     second_jobs = second_result.jobs
     second_ids = (
         {item.item_id for item in second_result.inventory_items}
@@ -88,6 +99,8 @@ def fetch_with_mutation_restart(
         inventory_items=second_result.inventory_items,
         item_failures=second_result.item_failures,
         capabilities_used=second_result.capabilities_used,
+        crawl_mode=second_result.crawl_mode,
+        result_authority=second_result.result_authority,
     )
 
 

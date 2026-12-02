@@ -33,6 +33,10 @@ from src.scraper.company_careers.candidate_profile import (
     load_candidate_profile,
 )
 from src.scraper.company_careers.scanner import CompanyCareersScanner
+from src.scraper.company_careers.workday_admission import (
+    DASHBOARD_WORKDAY_DEADLINE_SECONDS, WorkdayAdmissionProfile,
+)
+from src.scraper.company_careers.workday_lane import WorkdayLane
 from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry, authoritative_coverage
 from src.scraper.company_careers.workday_throttle import WorkdayThrottle
 from src.scraper.company_careers.source_cooldown import cooldown_active, reconcile_source_health, source_health_key
@@ -187,6 +191,7 @@ def build_pipeline(
     source_health: dict[str, dict[str, Any]] | None = None,
     result_observer: Any = None,
     workday_telemetry: WorkdayTelemetry | None = None,
+    workday_lane: WorkdayLane | None = None,
 ) -> JobSearchPipeline:
     scanner = CompanyCareersScanner(
         session_factory=WorkdayThrottle().session,
@@ -195,6 +200,7 @@ def build_pipeline(
         as_of=as_of,
         result_observer=result_observer,
         workday_telemetry=workday_telemetry,
+        workday_lane=workday_lane,
     )
     return JobSearchPipeline(
         keywords=student_search_query(args.include_new_grad),
@@ -241,6 +247,15 @@ def run_update(args: argparse.Namespace) -> int:
     run_started = time.monotonic()
     reporter = PublicCIReporter.from_environment()
     with reporter.stage("configuration"):
+        workday_lane = None
+        if not (args.audit or args.dry_run) and os.environ.get("PING_WORKDAY_ADAPTIVE_SCHEDULER") == "true":
+            path = os.environ.get("PING_WORKDAY_REVIEWED_PROFILE")
+            if not path:
+                raise ValueError("The adaptive Workday lane requires a reviewed telemetry profile")
+            workday_lane = WorkdayLane(
+                WorkdayAdmissionProfile.load_reviewed(Path(path)),
+                dashboard_deadline=run_started + DASHBOARD_WORKDAY_DEADLINE_SECONDS,
+            )
         candidate_profile = (
             load_candidate_profile(args.candidate_profile)
             if args.candidate_profile else None
@@ -328,6 +343,7 @@ def run_update(args: argparse.Namespace) -> int:
         source_health,
         result_observer=reporter.company_result,
         workday_telemetry=WorkdayTelemetry(reporter.emit) if reporter.enabled else None,
+        workday_lane=workday_lane,
     )
 
     discovery_window_days = publisher.new_job_window_days if publisher is not None else None
