@@ -236,8 +236,10 @@ for partitioning and mutation checks. An explicit `unknown_board_posts` applies
 to sources with insufficient measurements. Set reviewed `lane_posts` and
 `probe_posts` ceilings at or below 1,000 and 200. The largest permitted values
 are engineering bounds and require a separate assessment against the observed
-provider traffic envelope. The scheduler validates the file locally. Run IDs
-record operator review.
+provider traffic envelope. The scheduler requires an exact profile SHA-256 approved in the repository
+after reviewers verify the run trigger and traffic caps. The allowlist is
+empty until that review. A file and an enabled environment flag alone cannot
+authorize the lane.
 
 The adaptive scheduler gives recently authoritative Workday sources priority
 and reserves room for one affordable recovery board from the rotating roster.
@@ -251,9 +253,10 @@ The isolated Workday process has a 1,200-second deadline and cannot run past
 40 minutes of dashboard elapsed time. It can spend at most 120 seconds waiting
 through the existing shared provider pauses. The isolated process limits
 in-flight requests even if transport stalls. A source that stops on a budget
-grants no absence authority. Runs #436 and #437 support an initial comparison
-within the observed 33-POST envelope. Higher reviewed caps require evidence
-that the provider can sustain them.
+grants no absence authority. Runs #436 and #437 were manually dispatched.
+They describe traffic up to 33 POSTs and cannot supply the required scheduled
+receipts. Higher reviewed caps require evidence that the provider can sustain
+them.
 
 Clear or set `PING_WORKDAY_ADAPTIVE_SCHEDULER=false` to restore the default
 path. Review the exact scope gains and losses in each run and compare physical

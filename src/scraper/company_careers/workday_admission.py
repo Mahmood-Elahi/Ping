@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -26,6 +27,10 @@ MAX_LANE_SECONDS = 1200
 DASHBOARD_WORKDAY_DEADLINE_SECONDS = 40 * 60
 MAX_PAUSE_SECONDS = 2 * WINDOW
 SCAN_INTERVAL_SECONDS = 6 * 60 * 60
+
+# Approval binds the whole profile, including the scheduled evidence and traffic
+# ceilings. Add a digest only in the rollout change that reviews those receipts.
+APPROVED_PROFILE_SHA256: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -52,8 +57,11 @@ class WorkdayAdmissionProfile:
 
     @classmethod
     def load_reviewed(cls, path: Path):
-        """Read operator-reviewed measurements. This path performs no remote reads."""
-        data = json.loads(path.read_text(encoding="utf-8"))
+        """Read an exact, release-approved profile locally."""
+        raw = path.read_bytes()
+        if sha256(raw).hexdigest() not in APPROVED_PROFILE_SHA256:
+            raise ValueError("The Workday admission profile has no release approval")
+        data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("Invalid reviewed Workday admission profile")
         runs = data.pop("reviewed_scheduled_run_ids", [])

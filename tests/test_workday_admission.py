@@ -1,6 +1,7 @@
 """Deterministic Workday admission, real adapter integration, and deadline tests."""
 
 from datetime import timedelta
+from hashlib import sha256
 import json
 import time
 from urllib.parse import urlsplit
@@ -9,7 +10,7 @@ import pytest
 import requests
 
 from scripts import update_student_dashboard
-from src.scraper.company_careers import workday_lane
+from src.scraper.company_careers import workday_admission, workday_lane
 from src.scraper.company_careers.source_cooldown import reconcile_source_health, source_health_key
 from src.scraper.company_careers.workday_admission import (
     WorkdayAdmission, WorkdayAdmissionProfile, WorkdayLaneStopped, order_workday_candidates,
@@ -43,7 +44,7 @@ def url(board):
     return f"https://{board.host}/wday/cxs/{board.target.tenant}/External/jobs"
 
 
-def test_review_gate_is_opt_in_and_requires_two_distinct_runs(monkeypatch, tmp_path):
+def test_review_gate_requires_explicit_flag_and_exact_profile_approval(monkeypatch, tmp_path):
     dashboard = update_student_dashboard
     args = dashboard.parse_args(["--skip-sheets"])
     assert dashboard.build_pipeline(args, [], None).company_careers_scanner.workday_lane is None
@@ -51,21 +52,62 @@ def test_review_gate_is_opt_in_and_requires_two_distinct_runs(monkeypatch, tmp_p
     monkeypatch.delenv("PING_WORKDAY_REVIEWED_PROFILE", raising=False)
     with pytest.raises(ValueError, match="reviewed telemetry"):
         dashboard.run_update(args)
+
     path = tmp_path / "review.json"
     config = dict(
-        p90_post_seconds=1.1, expected_posts={}, unknown_board_posts=3, lane_posts=700,
-        probe_posts=120, reviewed_scheduled_run_ids=[5, 5],
+        p90_post_seconds=1.1, expected_posts={}, unknown_board_posts=3,
+        lane_posts=33, probe_posts=12, reviewed_scheduled_run_ids=[46589746138, 46721844359],
     )
     path.write_text(json.dumps(config))
-    with pytest.raises(ValueError, match="two reviewed"):
-        WorkdayAdmissionProfile.load_reviewed(path)
+    monkeypatch.setenv("PING_WORKDAY_REVIEWED_PROFILE", str(path))
+    with pytest.raises(ValueError, match="no release approval"):
+        dashboard.run_update(args)
     config["reviewed_scheduled_run_ids"] = [5, 6]
     path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="no release approval"):
+        WorkdayAdmissionProfile.load_reviewed(path)
+
+    def approve_fixture():
+        monkeypatch.setattr(
+            workday_admission, "APPROVED_PROFILE_SHA256",
+            frozenset({sha256(path.read_bytes()).hexdigest()}),
+        )
+
+    approve_fixture()
     assert WorkdayAdmissionProfile.load_reviewed(path).p90_post_seconds == 1.1
+    path.write_text(json.dumps({**config, "probe_posts": 13}))
+    with pytest.raises(ValueError, match="no release approval"):
+        WorkdayAdmissionProfile.load_reviewed(path)
+
+    path.write_text(json.dumps({**config, "reviewed_scheduled_run_ids": [5, 5]}))
+    approve_fixture()
+    with pytest.raises(ValueError, match="two reviewed"):
+        WorkdayAdmissionProfile.load_reviewed(path)
+
     for forbidden in ({"probe_posts": 201}, {"lane_posts": 1001}, {"p90_post_seconds": float("nan")}):
         path.write_text(json.dumps({**config, **forbidden}))
+        approve_fixture()
         with pytest.raises(ValueError, match="Invalid reviewed"):
             WorkdayAdmissionProfile.load_reviewed(path)
+
+
+@pytest.mark.parametrize("flag", [None, "false"])
+def test_disabled_dashboard_does_not_load_profile(monkeypatch, flag):
+    class ReachedLegacyInitialization(Exception):
+        pass
+
+    def initialize_store(**_kwargs):
+        raise ReachedLegacyInitialization
+
+    if flag is None:
+        monkeypatch.delenv("PING_WORKDAY_ADAPTIVE_SCHEDULER", raising=False)
+    else:
+        monkeypatch.setenv("PING_WORKDAY_ADAPTIVE_SCHEDULER", flag)
+    monkeypatch.setenv("PING_WORKDAY_REVIEWED_PROFILE", "/unused-profile.json")
+    monkeypatch.setattr(update_student_dashboard, "load_target_companies", lambda **_kwargs: [])
+    monkeypatch.setattr(update_student_dashboard.SupabaseJobStore, "from_env", initialize_store)
+    with pytest.raises(ReachedLegacyInitialization):
+        update_student_dashboard.run_update(update_student_dashboard.parse_args(["--skip-sheets"]))
 
 
 def test_over_16_fit_and_rotation_covers_whole_stable_eligible_roster():
