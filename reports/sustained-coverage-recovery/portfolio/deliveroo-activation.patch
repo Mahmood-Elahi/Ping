@@ -1,0 +1,22 @@
+--- a/config/target_companies.yaml
++++ b/config/target_companies.yaml
+@@ -2320,7 +2320,7 @@
+     - careers.deliveroo.co.uk
+     original_workbook_rank: 220
+     page_size: 20
+-    max_pages: 9
++    max_pages: 16
+     max_jobs: 20000
+     max_response_bytes: 3000000
+     evidence_source: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles
+--- a/config/company_careers_reliability_repairs_v1.yaml
++++ b/config/company_careers_reliability_repairs_v1.yaml
+@@ -91,7 +91,7 @@
+       - careers.deliveroo.co.uk
+     original_workbook_rank: 220
+     page_size: 20
+-    max_pages: 9
++    max_pages: 16
+     max_jobs: 20000
+     max_response_bytes: 3000000
+     evidence_source: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles

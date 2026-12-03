@@ -7,6 +7,8 @@ from typing import List
 
 import requests
 
+from src.scraper.company_careers.bounded_get_retry import BoundedGetRetry
+
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -43,6 +45,7 @@ DEFAULT_SEARCH_TERMS = [
 @explicit_adapter_result
 def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 20) -> List[JobRecord]:
     base_url = "https://www.amazon.jobs/en/search.json"
+    transport = BoundedGetRetry(session)
     search_terms = target.search_terms or DEFAULT_SEARCH_TERMS
     jobs: List[JobRecord] = []
     seen: set[str] = set()
@@ -122,7 +125,7 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
             offset = page * 100
             metadata["pages_requested"] += 1
             term_state["pages_requested"] = int(term_state["pages_requested"]) + 1
-            response = session.get(
+            response = transport.get(
                 base_url,
                 params={
                     "base_query": term,

@@ -13,9 +13,11 @@ from typing import Any, List
 from urllib.parse import parse_qs, urlparse, urlunparse
 
 import requests
+from lxml import etree, html
 
 from src.scraper.company_careers.listing_completion import (
     MAX_RAW_JOBS_PER_SOURCE,
+    json_pagination_evidence,
     record_terminal_evidence,
 )
 from src.scraper.company_careers.models import (
@@ -32,6 +34,9 @@ CAREERS_URL = "https://www.shopify.com/careers"
 CAREERS_HOST = "www.shopify.com"
 ROUTE_KEY = "($locale)/careers"
 COLLECTION_KEY = "jobPostingsWithJobs"
+ROLE_COLLECTION_KEY = "roles"
+ROLE_VARIANT = "react_router_careers_roles_v1"
+ROLE_HREF = re.compile(r"/careers/[a-z0-9]+(?:-[a-z0-9]+)*_([a-f0-9-]{36})")
 UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
     re.I,
@@ -66,6 +71,9 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
     final_url = str(getattr(response, "url", "") or CAREERS_URL)
     if _canonical_careers_url(final_url) != CAREERS_URL:
         raise AdapterError("Shopify careers response left the exact canonical route")
+
+    if target.endpoint_variant == ROLE_VARIANT:
+        return _fetch_counted_roles(session, target, response.text)
 
     route, entries = _extract_atomic_collection(response.text)
     if len(entries) > MAX_RAW_JOBS_PER_SOURCE:
@@ -151,7 +159,89 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
     return jobs
 
 
-def _extract_atomic_collection(document: str) -> tuple[Mapping[str, Any], list[Any]]:
+def _fetch_counted_roles(session: requests.Session, target: CompanyTarget, document: str) -> List[JobRecord]:
+    route, roles = _extract_atomic_collection(document, ROLE_COLLECTION_KEY)
+    _validate_route_identity(route)
+    if route.get("isCareersUplift") is not True or not 0 < len(roles) <= MAX_RAW_JOBS_PER_SOURCE:
+        raise AdapterError("Shopify counted roles did not match the reviewed nonempty careers layout")
+    evidence = json_pagination_evidence(route)
+    if (
+        evidence.status() in {"malformed", "conflicting", "continuation"}
+        or evidence.reported_total not in (None, len(roles))
+    ):
+        raise AdapterError("Shopify counted roles exposed contradictory or continuing pagination")
+
+    jobs: list[JobRecord] = []
+    paths: list[str] = []
+    ids: set[str] = set()
+    for role in roles:
+        if not isinstance(role, Mapping):
+            raise AdapterError("Shopify careers roles contained a malformed entry")
+        stable_id = _uuid(role.get("id"), "role ID")
+        path = _clean(role.get("href"))
+        matched = ROLE_HREF.fullmatch(path)
+        title = _clean(role.get("title"))
+        location = _clean(role.get("location"))
+        if not matched or matched[1] != stable_id or stable_id in ids or not title or not location:
+            raise AdapterError("Shopify careers roles lacked unique attributable job identity or fields")
+        ids.add(stable_id)
+        paths.append(path)
+        department = _clean(role.get("discipline"))
+        jobs.append(JobRecord(
+            job_id=stable_id, title=title, company=target.name, location=location,
+            url=f"https://{CAREERS_HOST}{path}", updated_at="", source="custom:shopify",
+            departments=[department] if department else [], offices=[location],
+            raw_metadata={"platform": "shopify", "endpoint_variant": ROLE_VARIANT, "posting_id": stable_id},
+        ))
+    _validate_rendered_role_count(document, paths)
+    metadata = SourceScanMetadata(
+        endpoint_variant=ROLE_VARIANT, request_method="GET", total_available=len(jobs),
+        pages_requested=1, pages_completed=1, jobs_normalized=len(jobs),
+        maximum_results=MAX_RAW_JOBS_PER_SOURCE, rejected_record_count=0, authoritative_total_present=True,
+        source_identity_status="validated",
+        source_identity_diagnostic="Exact Shopify careers route, rendered role total and stable job paths matched",
+        scan_complete=True, scan_completeness_reason="reported_total_reached",
+        stop_reason="reported_total_reached", complete_collection_response=True,
+    )
+    record_terminal_evidence(
+        metadata, "authoritative_total", len(jobs), has_more=False,
+        terminal_page_observed=True, complete_collection_response=True,
+    )
+    publish_source_scan_metadata(session, metadata)
+    return jobs
+
+
+def _validate_rendered_role_count(document: str, paths: list[str]) -> None:
+    try:
+        root = html.fromstring(document)
+    except (ValueError, etree.ParserError) as exc:
+        raise AdapterError("Shopify counted roles document could not be parsed") from exc
+    canonical = root.xpath('//link[@rel="canonical"]/@href')
+    scope = root.xpath('//section[@id="find-your-quest"]')
+    if canonical != [CAREERS_URL] or len(scope) != 1 or root.xpath(
+        '//*[contains(concat(" ", normalize-space(@rel), " "), " next ")]'
+    ):
+        raise AdapterError("Shopify counted roles lacked one canonical listing without server continuation")
+    listing = scope[0]
+    totals = listing.xpath('.//p[@role="status" and @aria-atomic="true"]')
+    expected_label = f"{len(paths)} {'role' if len(paths) == 1 else 'roles'}"
+    if len(totals) != 1 or ' '.join(totals[0].text_content().split()) != expected_label:
+        raise AdapterError("Shopify rendered total did not match the embedded role inventory")
+    controls = listing.xpath('.//button[normalize-space(.)="Load more"]')
+    visible = [href for href in listing.xpath('.//a/@href') if ROLE_HREF.fullmatch(href)]
+    if not visible or visible != paths[:len(visible)]:
+        raise AdapterError("Shopify rendered jobs did not match the embedded role inventory")
+    if len(visible) < len(paths):
+        if len(controls) != 1 or controls[0].get("type") != "button" or not controls[0].get("aria-controls"):
+            raise AdapterError("Shopify counted roles lacked the reviewed client-side reveal button")
+        results = listing.xpath('.//*[@id=$control]', control=controls[0].get("aria-controls"))
+        if len(results) != 1 or results[0].xpath('.//a/@href') != visible:
+            raise AdapterError("Shopify client-side reveal did not control the validated role list")
+    elif controls:
+        raise AdapterError("Shopify exposed a reveal button after all roles were rendered")
+
+
+def _extract_atomic_collection(document: str, collection_key: str = COLLECTION_KEY) -> tuple[Mapping[str, Any], list[Any]]:
     candidates: list[tuple[Mapping[str, Any], list[Any]]] = []
     for match in STREAM_RE.finditer(document):
         try:
@@ -164,8 +254,8 @@ def _extract_atomic_collection(document: str) -> tuple[Mapping[str, Any], list[A
         root = _decode_devalue(encoded_values)
         loader_data = root.get("loaderData") if isinstance(root, Mapping) else None
         route = loader_data.get(ROUTE_KEY) if isinstance(loader_data, Mapping) else None
-        if isinstance(route, Mapping) and COLLECTION_KEY in route:
-            collection = route.get(COLLECTION_KEY)
+        if isinstance(route, Mapping) and collection_key in route:
+            collection = route.get(collection_key)
             if not isinstance(collection, list):
                 raise AdapterError("Shopify atomic careers collection was not a list")
             candidates.append((route, collection))

@@ -1,0 +1,18 @@
+--- a/config/target_companies.yaml
++++ b/config/target_companies.yaml
+@@ -2009,10 +2009,13 @@
+     - boards.greenhouse.io
+     original_workbook_rank: 14
+     max_pages: 1
+-    max_jobs: 20
+-    max_response_bytes: 3000000
++    max_jobs: 10000
++    max_response_bytes: 5000000
++    apply_url_template: https://boards.greenhouse.io/spacex/jobs/{id}?gh_jid={id}
+     slug: spacex
+     search_url: https://boards.greenhouse.io/spacex
++    source_scope: default
++    endpoint_variant: boards_api_v1_strict
+   - name: Broadcom
+     platform: workday
+     careers_url: https://www.broadcom.com/company/careers

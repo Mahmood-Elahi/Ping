@@ -9,6 +9,12 @@ from urllib.parse import parse_qs, parse_qsl, urlparse, urlunparse
 
 import requests
 
+from src.scraper.company_careers.bounded_get_retry import BoundedGetRetry
+from src.scraper.company_careers.mutable_collection import (
+    fetch_with_mutation_restart,
+    finish_changed,
+)
+
 from src.scraper.company_careers.incremental import (
     IncrementalCapability,
     IncrementalPolicy,
@@ -67,10 +73,27 @@ def fetch_jobs(
     session: requests.Session, target: CompanyTarget, timeout: int = 20
 ) -> AdapterResult:
     """Fetch a compact board index and enrich at most 20 postings."""
+    transport = BoundedGetRetry(session)
+    return fetch_with_mutation_restart(
+        session,
+        lambda: _fetch_traversal(session, target, timeout, transport, detect_stale_listing=True),
+        fetch_replacement=lambda: _fetch_traversal(
+            session, target, timeout, transport, detect_stale_listing=False
+        ),
+    )
+
+
+class _GreenhouseHTTPError(AdapterError):
+    def __init__(self, status: int, slug: str) -> None:
+        super().__init__(f"Greenhouse HTTP {status} for {slug}")
+        self.status = status
+
+
+def _fetch_traversal(session, target, timeout, transport, *, detect_stale_listing):
     metadata = SourceScanMetadata(stop_reason="not_started")
     publish_source_scan_metadata(session, metadata)
     try:
-        return _fetch_jobs(session, target, timeout, metadata)
+        return _fetch_jobs(session, target, timeout, metadata, transport, detect_stale_listing)
     except requests.RequestException:
         metadata["stop_reason"] = "request_failure"
         metadata["scan_completeness_reason"] = "adapter_failure"
@@ -87,6 +110,8 @@ def _fetch_jobs(
     target: CompanyTarget,
     timeout: int,
     metadata: SourceScanMetadata,
+    transport: BoundedGetRetry,
+    detect_stale_listing: bool,
 ) -> AdapterResult:
     if not target.slug:
         raise AdapterError("Greenhouse target is missing slug")
@@ -119,7 +144,7 @@ def _fetch_jobs(
     base_url = f"https://boards-api.greenhouse.io/v1/boards/{target.slug}"
     metadata["pages_requested"] = 1
     data, listing_bytes, listing_streamed = _get_json(
-        session,
+        transport,
         f"{base_url}/jobs",
         timeout,
         int(target.max_response_bytes),
@@ -224,7 +249,7 @@ def _fetch_jobs(
             requests_fetched += 1
             try:
                 detail, response_bytes, _ = _get_json(
-                    session,
+                    transport,
                     f"{base_url}/jobs/{summary.job_id}",
                     timeout,
                     detail_limit,
@@ -245,6 +270,18 @@ def _fetch_jobs(
                 jobs.append(summary)
                 continue
             except AdapterError as exc:
+                if (
+                    detect_stale_listing
+                    and isinstance(exc, _GreenhouseHTTPError)
+                    and exc.status in {404, 410}
+                    and not safety_limit_reached
+                    and not item_failures
+                ):
+                    # A detail that disappeared after the compact index can
+                    # indicate publication churn. Discard this traversal and
+                    # let an independent board fetch prove the whole listing.
+                    finish_changed(metadata, terminal_evidence="listed_detail_unavailable")
+                    return AdapterResult(jobs=jobs, scan=metadata)
                 item_failures.append(
                     ItemFailure(
                         item_id=summary.job_id,
@@ -420,7 +457,7 @@ def _get_json(
         close = getattr(response, "close", None)
         if callable(close):
             close()
-        raise AdapterError(f"Greenhouse HTTP {response.status_code} for {slug}")
+        raise _GreenhouseHTTPError(response.status_code, slug)
 
     iter_content = getattr(response, "iter_content", None)
     if callable(iter_content):

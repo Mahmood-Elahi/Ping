@@ -1,0 +1,405 @@
+{
+  "SpaceX byte-bound rerun": {
+    "source_keys": [
+      "greenhouse:spacex:5960f3cfa0a95c8c",
+      "greenhouse:spacex:e204184a4fc7e594"
+    ],
+    "physical_cap": 21,
+    "requests_started": 1,
+    "http_statuses": [
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "5c861d207125ec3c7d958c8315a4df15a5d8c4a616b6fa6b87f96cda4a818dbf",
+    "canary_outcome": "FAIL_IDENTITY",
+    "jobs_collected": 0,
+    "total_available": null,
+    "unique_stable_ids": null,
+    "unique_canonical_urls": null,
+    "inventory_items_collected": 0,
+    "rejected_record_count": 1,
+    "duplicate_requisitions_skipped": 0,
+    "rejected_record_reason": "greenhouse_job_url_identity_mismatch",
+    "source_identity_status": "failed",
+    "terminal_evidence_type": null,
+    "terminal_evidence_valid": false,
+    "authoritative_for_absence": false,
+    "status": "failed",
+    "error": "AdapterError: Greenhouse job URL does not match its exact board and stable ID",
+    "apply_contract_observation": {
+      "hostname": "boards.greenhouse.io",
+      "path": "/spacex/jobs/{id}",
+      "query": "gh_jid={id}"
+    }
+  },
+  "Carbon Upcycling terminal repair": {
+    "source_keys": [
+      "deel:carbon upcycling:d3ea8a0e1928e38c"
+    ],
+    "physical_cap": 12,
+    "requests_started": 3,
+    "http_statuses": [
+      200,
+      200,
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "eccb98c74da99ada60c9ef9832b313940eec947b1eee35932dcb4be8eba493bf",
+    "canary_outcome": "PASS_COMPLETE",
+    "jobs_collected": 2,
+    "total_available": 2,
+    "unique_stable_ids": 2,
+    "unique_canonical_urls": 2,
+    "inventory_items_collected": 2,
+    "rejected_record_count": 0,
+    "duplicate_requisitions_skipped": 0,
+    "rejected_record_reason": null,
+    "source_identity_status": "validated",
+    "terminal_evidence_type": "complete_collection_response",
+    "terminal_evidence_valid": true,
+    "authoritative_for_absence": true,
+    "status": "ok",
+    "error": null
+  },
+  "Chemelex initial": {
+    "source_keys": [
+      "dayforce:chemelex:150041ac508f4026",
+      "dayforce:chemelex:a0ad85bd059492a5"
+    ],
+    "physical_cap": 24,
+    "requests_started": 4,
+    "http_statuses": [
+      200,
+      200,
+      200,
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "af64f38a277f5b7e5cfcce7a106e8f19b24082326a5a07bdc2541101c6b0e08f",
+    "canary_outcome": "FAIL_TRANSIENT",
+    "jobs_collected": 24,
+    "total_available": null,
+    "unique_stable_ids": null,
+    "unique_canonical_urls": null,
+    "inventory_items_collected": 24,
+    "rejected_record_count": 0,
+    "duplicate_requisitions_skipped": 1,
+    "rejected_record_reason": null,
+    "source_identity_status": "validated",
+    "terminal_evidence_type": null,
+    "terminal_evidence_valid": false,
+    "authoritative_for_absence": false,
+    "status": "failed",
+    "error": "AdapterError: Destination outside reviewed request scope"
+  },
+  "Chemelex complete traversal attempt": {
+    "source_keys": [
+      "dayforce:chemelex:150041ac508f4026",
+      "dayforce:chemelex:a0ad85bd059492a5"
+    ],
+    "physical_cap": 20,
+    "requests_started": 6,
+    "http_statuses": [
+      200,
+      200,
+      200,
+      200,
+      200,
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "0f1d1d8d703874c722d6e25f42e60395cd2ee9d2e997510801e44f9b9f74d15d",
+    "canary_outcome": "FAIL_CONTRACT",
+    "jobs_collected": 64,
+    "total_available": 67,
+    "unique_stable_ids": 64,
+    "unique_canonical_urls": 64,
+    "inventory_items_collected": 65,
+    "rejected_record_count": 1,
+    "duplicate_requisitions_skipped": 2,
+    "rejected_record_reason": "missing_structured_location",
+    "source_identity_status": "validated",
+    "terminal_evidence_type": "authoritative_total",
+    "terminal_evidence_valid": false,
+    "authoritative_for_absence": false,
+    "status": "failed",
+    "error": null,
+    "combined_requests": 11
+  },
+  "Shopify diagnostic": {
+    "source_keys": [
+      "shopify:shopify:478658af4350cb79"
+    ],
+    "physical_cap": 1,
+    "requests_started": 1,
+    "http_statuses": [
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "3d352888fa6d2f0a624eab38267bf4f8cc9573791fab02fb5e321c3d175694fd",
+    "status": 200,
+    "body_bytes": 642379,
+    "offline_replay": {
+      "jobs_collected": 113,
+      "terminal_total": 113
+    }
+  },
+  "Shopify revised candidate": {
+    "source_keys": [
+      "shopify:shopify:478658af4350cb79",
+      "shopify:shopify:689e440d648df788"
+    ],
+    "physical_cap": 1,
+    "requests_started": 1,
+    "http_statuses": [
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "15d357b4009368588af4fcd5b16245e477896872ffa244ff30d64492610ffae4",
+    "canary_outcome": "PASS_COMPLETE",
+    "jobs_collected": 113,
+    "total_available": 113,
+    "unique_stable_ids": 113,
+    "unique_canonical_urls": 113,
+    "inventory_items_collected": 113,
+    "rejected_record_count": 0,
+    "duplicate_requisitions_skipped": 0,
+    "rejected_record_reason": null,
+    "source_identity_status": "validated",
+    "terminal_evidence_type": "authoritative_total",
+    "terminal_evidence_valid": true,
+    "authoritative_for_absence": true,
+    "status": "ok",
+    "error": null,
+    "candidate_sha256": "c6dfef9fe02cb0448a15b92aca52d1d3dbef6c56a325adf8cfa58e54a5e4ab3d",
+    "candidate_source_key": "shopify:shopify:689e440d648df788"
+  },
+  "SpaceX revised candidate": {
+    "source_keys": [
+      "greenhouse:spacex:5960f3cfa0a95c8c",
+      "greenhouse:spacex:e204184a4fc7e594"
+    ],
+    "physical_cap": 21,
+    "requests_started": 21,
+    "http_statuses": [
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "73681bb7224e68e2655174592386af76cb7bdc60e62879999737a6af1cb38647",
+    "canary_outcome": "PASS_COMPLETE",
+    "jobs_collected": 3277,
+    "total_available": 3277,
+    "unique_stable_ids": 3277,
+    "unique_canonical_urls": 3277,
+    "inventory_items_collected": 3277,
+    "rejected_record_count": 0,
+    "duplicate_requisitions_skipped": 0,
+    "rejected_record_reason": null,
+    "source_identity_status": "validated",
+    "terminal_evidence_type": "complete_collection_response",
+    "terminal_evidence_valid": true,
+    "authoritative_for_absence": true,
+    "status": "ok",
+    "error": null,
+    "candidate_sha256": "49f25acd36dafabc2f3a756e7f53eb2fc1a45d41c2ca88ef50f18eed99e23213",
+    "candidate_source_key": "greenhouse:spacex:5960f3cfa0a95c8c"
+  },
+  "Chemelex exact rejected posting detail": {
+    "http_status": 200,
+    "requests_started": 1,
+    "receipt_sha256": "eed23ad5ea268fa884388d0c3d8fc54155c89fbc6ff9ab81ca1492d6cdc7e45b",
+    "identity_candidates": 2,
+    "structured_location_identified": false,
+    "virtual_location": false
+  },
+  "SECURE Energy Services": {
+    "initial": {
+      "source_key": "icims:secure energy services:2847781a0acb7178",
+      "requests_started": 2,
+      "http_statuses": [
+        200,
+        200
+      ],
+      "provider_hold": null,
+      "receipt_sha256": "3ccc719bc9198783825ae07ee9fb254dc2b44d9e56cb51df8be713674296f3d7",
+      "combined_requests": 2,
+      "canary_outcome": "FAIL_CONTRACT",
+      "jobs_collected": 41,
+      "total_available": null,
+      "source_identity_status": "unproven",
+      "terminal_evidence_type": null,
+      "terminal_evidence_valid": false,
+      "authoritative_for_absence": false,
+      "stop_reason": "empty_page_without_terminal_contract"
+    },
+    "terminal_header_recheck": {
+      "source_key": "icims:secure energy services:2847781a0acb7178",
+      "requests_started": 1,
+      "http_statuses": [
+        200
+      ],
+      "provider_hold": null,
+      "receipt_sha256": "033f715a48960736974ab7f884cf8aa983ebe6cc3028c5d6aa8ee9e5e4185a2b",
+      "combined_requests": 3,
+      "canary_outcome": "PASS_COMPLETE",
+      "jobs_collected": 41,
+      "total_available": 41,
+      "source_identity_status": "validated",
+      "terminal_evidence_type": "terminal_page",
+      "terminal_evidence_valid": true,
+      "authoritative_for_absence": true,
+      "stop_reason": "explicit_next_page_exhausted"
+    }
+  },
+  "Hexagon Autonomy & Positioning / NovAtel": {
+    "initial": {
+      "source_key": "icims:hexagon autonomy & positioning / novatel:d9c4d79bbb1cfce8",
+      "requests_started": 2,
+      "http_statuses": [
+        200,
+        200
+      ],
+      "provider_hold": null,
+      "receipt_sha256": "50c05150c9718282fdf1759d761ff146dc09560000d9cb2ac0474e6c3d17d781",
+      "combined_requests": 2,
+      "canary_outcome": "FAIL_CONTRACT",
+      "jobs_collected": 8,
+      "total_available": null,
+      "source_identity_status": "unproven",
+      "terminal_evidence_type": null,
+      "terminal_evidence_valid": false,
+      "authoritative_for_absence": false,
+      "stop_reason": "unconfirmed_short_page_probe"
+    },
+    "terminal_header_recheck": {
+      "source_key": "icims:hexagon autonomy & positioning / novatel:d9c4d79bbb1cfce8",
+      "requests_started": 1,
+      "http_statuses": [
+        200
+      ],
+      "provider_hold": null,
+      "receipt_sha256": "20c8fcac682fcb8493d18852d35bd61de59c7364d8f80518879a60fc2405ef37",
+      "combined_requests": 3,
+      "canary_outcome": "PASS_COMPLETE",
+      "jobs_collected": 8,
+      "total_available": 8,
+      "source_identity_status": "validated",
+      "terminal_evidence_type": "terminal_page",
+      "terminal_evidence_valid": true,
+      "authoritative_for_absence": true,
+      "stop_reason": "explicit_next_page_exhausted"
+    }
+  },
+  "Workday historical low-cost check": {
+    "health_checked_at_utc": "2026-12-03T03:45:26.931797+00:00",
+    "batch_physical_cap": 6,
+    "physical_posts": 1,
+    "results": {
+      "ENMAX": {
+        "source_key": "workday:enmax:9d4b72b163f4c099",
+        "physical_cap": 2,
+        "requests_started": 1,
+        "canary_outcome": "FAIL_TRANSIENT",
+        "http_status": 429,
+        "retry_after_present": false,
+        "receipt_sha256": "51300ac81247eac8cef8b6b06ee349da6f071d412df04012dbf600b1d78c8846"
+      },
+      "Solera Holdings": {
+        "requests_started": 0,
+        "canary_outcome": "DEFERRED_PROVIDER_HOLD"
+      },
+      "Hydro Ottawa": {
+        "requests_started": 0,
+        "canary_outcome": "DEFERRED_PROVIDER_HOLD"
+      }
+    }
+  },
+  "Atlassian": {
+    "source_keys": [
+      "atlassian:atlassian:101e1159aee81550"
+    ],
+    "requests_started": 1,
+    "physical_cap": 1,
+    "http_statuses": [
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "42c13d416c15a7f8e0678ffb6193c9088af3d0de954f7ec51c53e6334a78aebe",
+    "canary_outcome": "FAIL_IDENTITY",
+    "jobs_collected": 0,
+    "total_available": 222,
+    "stop_reason": "identity_failure",
+    "error": "AdapterError: Atlassian Careers job URL did not match the observed iCIMS host and stable-ID path contract",
+    "status": "failed",
+    "replayed_rows": 222,
+    "paired_host_examples": {
+      "globalcareers-atlassian.icims.com": 60,
+      "globalmobility-careers-atlassian.icims.com": 1
+    }
+  },
+  "Chef Robotics": {
+    "source_keys": [
+      "lever:chef robotics:4caf1261805e7c3e"
+    ],
+    "requests_started": 1,
+    "physical_cap": 1,
+    "http_statuses": [
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "1f1dfa21d8f24c2b30008392062aba2cbe444d6f1fe0afeb2dc8cb98b230e49a",
+    "status": 200,
+    "body_bytes": 5885,
+    "inventory_shape": "Client-rendered board shell without stable IDs or terminal evidence in this response"
+  },
+  "ATCO": {
+    "source_keys": [
+      "phenom:atco:55c27a82ec94ef90"
+    ],
+    "requests_started": 8,
+    "physical_cap": 8,
+    "http_statuses": [
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200,
+      200
+    ],
+    "provider_hold": null,
+    "receipt_sha256": "72a52178dbf137d00ee830fc8c9925e9090adcc83fcc0dc22c4130b6d6c29905",
+    "canary_outcome": "FAIL_CONTRACT",
+    "jobs_collected": 79,
+    "total_available": 90,
+    "stop_reason": "canary_budget_reached",
+    "error": "CanaryBudgetReached: live canary reached its independent request budget (8)",
+    "status": "failed",
+    "rejected_posting": {
+      "requisition_id": "P-100020",
+      "job_sequence": "AGZAGAGLOBALP100020",
+      "apply_url_present": false
+    }
+  }
+}

@@ -1,0 +1,173 @@
+[
+  {
+    "run": 436,
+    "run_id": 46589746138,
+    "trigger": "workflow_dispatch",
+    "physical_posts": 21,
+    "workday_complete": 10,
+    "p90_post_seconds": 0.586,
+    "rejects": [
+      {
+        "company": "Marvell Technology",
+        "successful_posts_before_429": 0,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-01T06:25:33.369267+00:00"
+      },
+      {
+        "company": "CAE Inc.",
+        "successful_posts_before_429": 0,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-01T06:25:34.623651+00:00"
+      }
+    ],
+    "complete_post_counts": {
+      "workday:keyera:ccdcc96d7375651b": 1,
+      "workday:whitecap resources:e822b1569834be69": 1,
+      "workday:vermilion energy:af544b50df622646": 1,
+      "workday:strathcona resources:548b840275f6c765": 1,
+      "workday:multimatic:666183d357e6a23d": 6,
+      "workday:nav canada:d6da7be5b8b7c8c4": 2,
+      "workday:hoopp:b8a749c3d5dcd66d": 1,
+      "workday:bci:bb8dd0d01bfb4783": 1,
+      "workday:aimco:6b70396eb22eecb2": 1,
+      "workday:exfo:71cb461f5368f492": 4
+    }
+  },
+  {
+    "run": 437,
+    "run_id": 46721844359,
+    "trigger": "workflow_dispatch",
+    "physical_posts": 33,
+    "workday_complete": 10,
+    "p90_post_seconds": 0.68,
+    "rejects": [
+      {
+        "company": "Silicon Labs",
+        "successful_posts_before_429": 4,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-01T19:10:31.283533+00:00"
+      },
+      {
+        "company": "RBC",
+        "successful_posts_before_429": 8,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-01T19:10:40.488909+00:00"
+      }
+    ],
+    "complete_post_counts": {
+      "workday:keyera:ccdcc96d7375651b": 1,
+      "workday:whitecap resources:e822b1569834be69": 1,
+      "workday:vermilion energy:af544b50df622646": 1,
+      "workday:strathcona resources:548b840275f6c765": 1,
+      "workday:multimatic:666183d357e6a23d": 6,
+      "workday:nav canada:d6da7be5b8b7c8c4": 2,
+      "workday:hoopp:b8a749c3d5dcd66d": 1,
+      "workday:bci:bb8dd0d01bfb4783": 1,
+      "workday:aimco:6b70396eb22eecb2": 1,
+      "workday:exfo:71cb461f5368f492": 4
+    }
+  },
+  {
+    "run": 438,
+    "run_id": 46798905163,
+    "trigger": "schedule",
+    "physical_posts": 34,
+    "workday_complete": 10,
+    "p90_post_seconds": 1.005,
+    "rejects": [
+      {
+        "company": "TD Bank",
+        "successful_posts_before_429": 3,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-02T03:01:44.619512+00:00"
+      },
+      {
+        "company": "Thomson Reuters",
+        "successful_posts_before_429": 10,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-02T03:01:55.828735+00:00"
+      }
+    ],
+    "complete_post_counts": {
+      "workday:keyera:ccdcc96d7375651b": 1,
+      "workday:whitecap resources:e822b1569834be69": 1,
+      "workday:vermilion energy:af544b50df622646": 1,
+      "workday:strathcona resources:548b840275f6c765": 1,
+      "workday:multimatic:666183d357e6a23d": 6,
+      "workday:nav canada:d6da7be5b8b7c8c4": 2,
+      "workday:hoopp:b8a749c3d5dcd66d": 1,
+      "workday:bci:bb8dd0d01bfb4783": 1,
+      "workday:aimco:6b70396eb22eecb2": 1,
+      "workday:exfo:71cb461f5368f492": 4
+    }
+  },
+  {
+    "run": 439,
+    "run_id": 46808675534,
+    "trigger": "workflow_dispatch",
+    "physical_posts": 29,
+    "workday_complete": 10,
+    "p90_post_seconds": 0.765,
+    "rejects": [
+      {
+        "company": "Ciena",
+        "successful_posts_before_429": 8,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-02T04:26:49.686990+00:00"
+      },
+      {
+        "company": "ApplyBoard",
+        "successful_posts_before_429": 0,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-02T04:26:51.224629+00:00"
+      }
+    ],
+    "complete_post_counts": {
+      "workday:keyera:ccdcc96d7375651b": 1,
+      "workday:whitecap resources:e822b1569834be69": 1,
+      "workday:vermilion energy:af544b50df622646": 1,
+      "workday:strathcona resources:548b840275f6c765": 1,
+      "workday:multimatic:666183d357e6a23d": 6,
+      "workday:nav canada:d6da7be5b8b7c8c4": 2,
+      "workday:hoopp:b8a749c3d5dcd66d": 1,
+      "workday:bci:bb8dd0d01bfb4783": 1,
+      "workday:aimco:6b70396eb22eecb2": 1,
+      "workday:exfo:71cb461f5368f492": 4
+    }
+  },
+  {
+    "run": 440,
+    "run_id": 46945462076,
+    "trigger": "workflow_dispatch",
+    "physical_posts": 26,
+    "workday_complete": 11,
+    "p90_post_seconds": 0.527,
+    "rejects": [
+      {
+        "company": "Canadian Tire",
+        "successful_posts_before_429": 0,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-02T19:00:32.159298+00:00"
+      },
+      {
+        "company": "Bruce Power",
+        "successful_posts_before_429": 0,
+        "retry_after": "missing",
+        "cooldown_until": "2026-12-02T19:00:33.191121+00:00"
+      }
+    ],
+    "complete_post_counts": {
+      "workday:keyera:ccdcc96d7375651b": 1,
+      "workday:whitecap resources:e822b1569834be69": 1,
+      "workday:vermilion energy:af544b50df622646": 1,
+      "workday:strathcona resources:548b840275f6c765": 1,
+      "workday:multimatic:666183d357e6a23d": 6,
+      "workday:nav canada:d6da7be5b8b7c8c4": 2,
+      "workday:hoopp:b8a749c3d5dcd66d": 1,
+      "workday:bci:bb8dd0d01bfb4783": 1,
+      "workday:aimco:6b70396eb22eecb2": 1,
+      "workday:exfo:71cb461f5368f492": 4,
+      "workday:arctic wolf:cfc8a5339df03109": 5
+    }
+  }
+]

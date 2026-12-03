@@ -1,0 +1,275 @@
+{
+  "base_revision": "67b893225a8cb76907071fa66db5e6f7e3cc01d8",
+  "files": {
+    "src/scraper/company_careers/adapters/adp.py": {
+      "original_sha256": "bf5b2694405285a02ce652744985cd1b3b36e7d9fbb8d206291bcd911b1e5ec9",
+      "patched_sha256": "2c9239202902594db71a665b21637acf1142199574d9b8adcd1da1b2da7426e1",
+      "reverse_edits": [
+        [
+          9,
+          10,
+          "from urllib.parse import parse_qs, urlencode, urlparse, urlunparse\n"
+        ],
+        [
+          644,
+          648,
+          "    response = session.get(url, timeout=timeout, **kwargs)\n    # Legacy Workforce Now tenants can be redirected by ADP's edge to a\n    # branded maintenance page that deliberately returns HTTP 200.  This is\n    # neither a career-center configuration variant nor malformed tenant JSON;\n    # identify only the exact observed ADP-owned maintenance contract so the\n    # scanner can report a transient upstream failure without accepting HTML.\n"
+        ],
+        [
+          650,
+          653,
+          ""
+        ],
+        [
+          655,
+          661,
+          "        and (resolved.hostname or \"\").casefold() == \"sorry.adp.com\"\n        and re.fullmatch(r\"/maintenance/[A-Za-z0-9]+/?\", resolved.path)\n"
+        ],
+        [
+          663,
+          665,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/atlassian.py": {
+      "original_sha256": "9a05c4ff3c973e67df82208973b887225f1fe03d800a2426946cc0199b4d6260",
+      "patched_sha256": "033fbe3fabd59334cda5cab8642b6fd23c86fa65c50265f379dce8d295fa88d1",
+      "reverse_edits": [
+        [
+          36,
+          40,
+          ""
+        ],
+        [
+          107,
+          108,
+          "            url = _validated_job_url(job_id, apply_url or portal_url)\n"
+        ],
+        [
+          176,
+          177,
+          "def _validated_job_url(job_id: str, value: Any) -> str:\n"
+        ],
+        [
+          181,
+          186,
+          "    if host in REGIONAL_APPLY_HOSTS:\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/deel.py": {
+      "original_sha256": "8f6d294e7b5e830aefc6ef36f9a4054385ad9d795b43ec1e42405285b3a24f28",
+      "patched_sha256": "9f821b27bf8ae14f7f89f8b25263dc0241c452264925213f753b838b779a7187",
+      "reverse_edits": [
+        [
+          12,
+          17,
+          ""
+        ],
+        [
+          106,
+          114,
+          ""
+        ],
+        [
+          121,
+          125,
+          ""
+        ],
+        [
+          195,
+          199,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/eightfold.py": {
+      "original_sha256": "4f7f0927d859dabb6436d13a85592981213f541ac8a4b32c75459b721a1bbe1e",
+      "patched_sha256": "713e16dfa05c20d17bcc9e7618cd07391c745c6d8adcba0ca706ebbf28fb4295",
+      "reverse_edits": [
+        [
+          32,
+          33,
+          ""
+        ],
+        [
+          172,
+          176,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/icims.py": {
+      "original_sha256": "0b66ecf9fd5a7e497d150ea91e4a6ef2dcc7f02a795e33f49194995e99ac5b26",
+      "patched_sha256": "da3ab324b5b918949978bd3aa8f13f015b340092126c636e84a6a10c526d9ac8",
+      "reverse_edits": [
+        [
+          39,
+          40,
+          ""
+        ],
+        [
+          256,
+          260,
+          ""
+        ],
+        [
+          658,
+          667,
+          ""
+        ],
+        [
+          762,
+          771,
+          ""
+        ],
+        [
+          1040,
+          1042,
+          "    text = \" \".join(root.text_content().split()).casefold()\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/sap_successfactors.py": {
+      "original_sha256": "de96eb161a8f9037e139fb0159968a48ec4e76e42186610463fddee81acb194d",
+      "patched_sha256": "4d40fc16104f2343638f0e295a61050c082e880558bd13c22207e5cb21b01745",
+      "reverse_edits": [
+        [
+          44,
+          45,
+          ""
+        ],
+        [
+          478,
+          484,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/shopify.py": {
+      "original_sha256": "ef897947d79f2f0dd06936042918e568f7a8cb6dad5b9d755ffa4533d0a18f64",
+      "patched_sha256": "86f7ffcb0da53fae39eb76ea2138558956cb081c29aad48089d206a3458b631c",
+      "reverse_edits": [
+        [
+          15,
+          16,
+          ""
+        ],
+        [
+          19,
+          20,
+          ""
+        ],
+        [
+          36,
+          39,
+          ""
+        ],
+        [
+          73,
+          76,
+          ""
+        ],
+        [
+          161,
+          244,
+          "def _extract_atomic_collection(document: str) -> tuple[Mapping[str, Any], list[Any]]:\n"
+        ],
+        [
+          256,
+          258,
+          "        if isinstance(route, Mapping) and COLLECTION_KEY in route:\n            collection = route.get(COLLECTION_KEY)\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/workday.py": {
+      "original_sha256": "c694ffc6e9488fa2b477085725fe15fb47c94dc131d692d1b5024fc7655107cd",
+      "patched_sha256": "4fd0e56d629f1e62c70091797243357b5f6e3467c4774717408f9ea0dc2078ad",
+      "reverse_edits": [
+        [
+          1375,
+          1376,
+          ""
+        ],
+        [
+          1383,
+          1384,
+          "    if context.partition_count + len(values) > int(\n"
+        ],
+        [
+          1390,
+          1392,
+          "    for value in values:\n"
+        ],
+        [
+          1425,
+          1428,
+          "            next_facet, next_values = _fitting_dimension(options, context)\n"
+        ],
+        [
+          1435,
+          1436,
+          ""
+        ],
+        [
+          1592,
+          1595,
+          "def _fitting_dimension(options, context):\n    \"\"\"Prefer a provider-advertised split that fits the remaining state budget.\"\"\"\n    remaining = int(context.target.workday_max_partitions) - context.partition_count\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/mutable_collection.py": {
+      "original_sha256": "8bd83d0d7b057a569db8f7b0fc9dbe384f25221019ac7a6fd83ab2cc7be8137f",
+      "patched_sha256": "b5cc924d0e80ab710eebff1e721aa432a248e235628a03434a48ab1619329310",
+      "reverse_edits": [
+        [
+          200,
+          211,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_admission.py": {
+      "original_sha256": "e0c79e52d35f4d246c2ae104cf114bbf035152b6d6966e0093a757739a02bada",
+      "patched_sha256": "310e818dfeab2edc77aabf7282f957667fe612a9da28c7ee303c7aa5165dda5d",
+      "reverse_edits": [
+        [
+          2,
+          3,
+          "from dataclasses import dataclass\n"
+        ],
+        [
+          42,
+          43,
+          ""
+        ],
+        [
+          51,
+          59,
+          "            or not isinstance(self.expected_posts, dict)\n            or any(not isinstance(key, str) or not key.startswith(\"workday:\")\n                   or type(posts) is not int or not 1 <= posts <= MAX_LANE_POSTS\n                   for key, posts in self.expected_posts.items())\n"
+        ],
+        [
+          61,
+          71,
+          ""
+        ],
+        [
+          127,
+          128,
+          "        expected = profile.expected_posts.get(key, profile.unknown_board_posts)\n"
+        ],
+        [
+          141,
+          142,
+          "            candidate.source_key not in profile.expected_posts, candidate.expected_posts,\n"
+        ],
+        [
+          241,
+          242,
+          "                candidate.source_key not in self.profile.expected_posts,\n"
+        ]
+      ]
+    }
+  }
+}

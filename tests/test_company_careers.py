@@ -873,6 +873,30 @@ class CompanyCareersTests(unittest.TestCase):
         self.assertEqual(jobs[0].source, "custom:amazon")
         self.assertEqual(jobs[0].departments, ["AWS"])
 
+    @patch("src.scraper.company_careers.bounded_get_retry.time.sleep")
+    def test_amazon_retries_one_transient_term_request_and_reconciles_every_term(self, pause):
+        def item(number):
+            return {
+                "id": f"amz-{number}",
+                "title": "Software Engineer",
+                "job_path": f"/en/jobs/amz-{number}/software-engineer",
+            }
+
+        session = FakeSession(get_responses=[
+            FakeResponse({"hits": 1, "jobs": [item(1)]}),
+            FakeResponse({}, status_code=503),
+            FakeResponse({"hits": 1, "jobs": [item(2)]}),
+        ])
+        target = CompanyTarget(
+            name="Amazon", platform="amazon", search_terms=["First", "Second"], max_pages=1,
+        )
+        result = CompanyCareersScanner(targets=[target], session=session).scan().results[0]
+
+        self.assertTrue(result.authoritative_for_absence)
+        self.assertEqual(result.inventory_items_collected, 2)
+        self.assertEqual(session.get_calls[1], session.get_calls[2])
+        pause.assert_called_once_with(2)
+
     def test_amazon_continuation_evidence_blocks_short_page_completion(self):
         session = FakeSession(
             get_responses=[

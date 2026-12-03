@@ -1,0 +1,98 @@
+{
+  "base_revision": "b30e9f9a304419f0fd847ca2ae03a2608de59fd6",
+  "files": {
+    ".github/workflows/hourly-job-radar.yml": {
+      "original_sha256": "3e4aea9abcbffa2f6b2a59b610a270845ec8a720857e522c1bd0ee59f1dc5f63",
+      "patched_sha256": "7c48d2cb53ce9470c166ee71029102466999956f31055d60c0dc61cdba9836de",
+      "reverse_edits": [
+        [
+          102,
+          104,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_admission.py": {
+      "original_sha256": "a6a50a4c2dec992fc5a8e91d0aa591d9ca548dc895cb6bac96a46d0ecaf178cb",
+      "patched_sha256": "e0c79e52d35f4d246c2ae104cf114bbf035152b6d6966e0093a757739a02bada",
+      "reverse_edits": [
+        [
+          82,
+          83,
+          ""
+        ],
+        [
+          109,
+          110,
+          "    for index, target in ordered:\n"
+        ],
+        [
+          114,
+          115,
+          "            unverified.append(WorkdayCandidate(index, target, key, host, \"unverified\", expected))\n"
+        ],
+        [
+          118,
+          119,
+          "            warm.append((success, WorkdayCandidate(index, target, key, host, \"warm\", expected)))\n"
+        ],
+        [
+          120,
+          121,
+          "            recovery.append(WorkdayCandidate(index, target, key, host, \"recovery\", expected))\n"
+        ],
+        [
+          165,
+          166,
+          ""
+        ],
+        [
+          208,
+          231,
+          "        for index, candidate in enumerate(rest):\n            if (\n                candidate.tier == \"recovery\" and candidate.expected_posts <= ceiling\n                and not cooldown_active(source_health.get(candidate.source_key), as_of=as_of)\n                and self.known_host_deadline(candidate.host) is None\n            ):\n                self.warm_post_limit -= candidate.expected_posts\n                self.warm_time_reserve = candidate.expected_posts * max(\n                    SPACING, self.profile.p90_post_seconds,\n                )\n                rest.insert(0, rest.pop(index))\n                break\n"
+        ],
+        [
+          232,
+          237,
+          ""
+        ],
+        [
+          312,
+          313,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_lane.py": {
+      "original_sha256": "006b1862d7a3031616be167d32242adc4c147a9242eb4f618182ad9aa3dcab97",
+      "patched_sha256": "77fc60036fddfc85d94e45e91f4be04b57ebfd6ca3b2a771b3cdbc602e792fd5",
+      "reverse_edits": [
+        [
+          2,
+          3,
+          ""
+        ],
+        [
+          55,
+          57,
+          ""
+        ],
+        [
+          58,
+          61,
+          "        for candidate in candidates:\n"
+        ],
+        [
+          68,
+          79,
+          ""
+        ],
+        [
+          90,
+          94,
+          ""
+        ]
+      ]
+    }
+  }
+}

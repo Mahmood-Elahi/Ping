@@ -35,6 +35,10 @@ REGIONAL_APPLY_HOSTS = {
     "campus-globalcareers-atlassian.icims.com",
     "campus-americas.icims.com",
 }
+PAIRED_APPLY_HOSTS = {
+    "globalcareers-atlassian.icims.com",
+    "globalmobility-careers-atlassian.icims.com",
+}
 
 
 @explicit_adapter_result
@@ -101,7 +105,7 @@ def fetch_jobs(
         apply_url = item.get("applyUrl")
         portal_url = portal_post.get("portalUrl")
         try:
-            url = _validated_job_url(job_id, apply_url or portal_url)
+            url = _validated_job_url(job_id, apply_url or portal_url, portal_url=portal_url)
         except (AdapterError, ValueError) as exc:
             metadata.update(
                 source_identity_status="failed",
@@ -170,12 +174,16 @@ def fetch_jobs(
     )
 
 
-def _validated_job_url(job_id: str, value: Any) -> str:
+def _validated_job_url(job_id: str, value: Any, *, portal_url: Any = None) -> str:
     url = str(value or "").strip()
     parsed = urlparse(url)
     host = (parsed.hostname or "").casefold().rstrip(".")
     path_parts = [part for part in parsed.path.split("/") if part]
-    if host in REGIONAL_APPLY_HOSTS:
+    if host in PAIRED_APPLY_HOSTS and (
+        parsed.query != "mode=apply" or portal_url != parsed._replace(query="").geturl()
+    ):
+        raise AdapterError("Atlassian Careers apply URL disagreed with its paired posting URL")
+    if host in REGIONAL_APPLY_HOSTS or host in PAIRED_APPLY_HOSTS:
         # Regional portal links are published by the first-party atomic feed.
         # Bind the exact posting and slug before accepting the regional host.
         slug = unquote(path_parts[2]) if len(path_parts) == 4 else ""

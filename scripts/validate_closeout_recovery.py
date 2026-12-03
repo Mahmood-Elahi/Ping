@@ -16,6 +16,12 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+SUSTAINED_COVERAGE_REVISION = ROOT / "reports/sustained-coverage-recovery/adapter-runtime-reversal.json"
+SUSTAINED_COVERAGE_REVISION_SHA256 = "903ee90b8902cc4106c3c24d11706e63c24d9d6edbba1f02282dfdf472302899"
+RECOVERY_PORTFOLIO_REVISION = ROOT / "reports/sustained-coverage-recovery/portfolio/runtime-reversal.json"
+RECOVERY_PORTFOLIO_SHA256 = "acc5217f1ffb391bec9696d1d8ba162e435c9870f5567bffcd9027527ff54072"
+WORKDAY_PILOT_REVISION = ROOT / "reports/sustained-coverage-recovery/workday-runtime-reversal.json"
+WORKDAY_PILOT_REVISION_SHA256 = "cf71fc87b4b0ec00adfa113fa16d62c3f30f68c7b55d58cdc24d48bbbd7e6613"
 ADAPTIVE_REVISION = ROOT / "reports/workday-adaptive-admission/runtime-reversal.json"
 ADAPTIVE_REVISION_SHA256 = "bf57a3283f7af960aa9bc630dd6127359e04a199a6e519ba40559e6e23ca621c"
 TELEMETRY_REVISION = ROOT / "reports/workday-telemetry/runtime-reversal.json"
@@ -41,7 +47,7 @@ def certificate():
     return json.loads(raw)
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=9)
 def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_SHA256):
     evidence = path.read_bytes()
     if digest(evidence) != expected_sha256:
@@ -51,8 +57,12 @@ def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_
 
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
-    raw = activation.before_activation(path, raw)
+    portfolio = recovery_revision(RECOVERY_PORTFOLIO_REVISION, RECOVERY_PORTFOLIO_SHA256)
+    raw = restore_runtime_revision(path, raw, portfolio)
+    pilot = recovery_revision(WORKDAY_PILOT_REVISION, WORKDAY_PILOT_REVISION_SHA256)
+    raw = activation.before_activation(path, restore_runtime_revision(path, raw, pilot))
     revisions = (
+        recovery_revision(SUSTAINED_COVERAGE_REVISION, SUSTAINED_COVERAGE_REVISION_SHA256),
         recovery_revision(ADAPTIVE_REVISION, ADAPTIVE_REVISION_SHA256),
         recovery_revision(TELEMETRY_REVISION, TELEMETRY_REVISION_SHA256),
         recovery_revision(BATCH_REVISION, BATCH_REVISION_SHA256),
@@ -61,16 +71,21 @@ def before_recovery_revision(path, raw):
         recovery_revision(),
     )
     for revision in revisions:
-        change = revision.get(path)
-        if change is None or digest(raw) != change["patched_sha256"]:
-            continue
-        lines = raw.decode().splitlines(keepends=True)
-        for start, end, previous in reversed(change["reverse_edits"]):
-            lines[start:end] = previous.splitlines(keepends=True)
-        raw = "".join(lines).encode()
-        if digest(raw) != change["original_sha256"]:
-            raise ValueError("Offline recovery reversal failed: " + path)
+        raw = restore_runtime_revision(path, raw, revision)
     return raw
+
+
+def restore_runtime_revision(path, raw, revision):
+    change = revision.get(path)
+    if change is None or digest(raw) != change["patched_sha256"]:
+        return raw
+    lines = raw.decode().splitlines(keepends=True)
+    for start, end, previous in reversed(change["reverse_edits"]):
+        lines[start:end] = previous.splitlines(keepends=True)
+    restored = "".join(lines).encode()
+    if digest(restored) != change["original_sha256"]:
+        raise ValueError("Offline recovery reversal failed: " + path)
+    return restored
 
 
 def predecessor_bytes(path, raw):

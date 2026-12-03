@@ -145,14 +145,16 @@ def test_production_greenhouse_inventory_and_bounds_are_deterministic():
         3_000_000,
         5_000_000,
     }
-    assert sum(configured.endpoint_variant is None for configured in targets) == 92
+    assert sum(configured.endpoint_variant is None for configured in targets) == 90
     assert sum(
         configured.endpoint_variant == "boards_api_v1" for configured in targets
     ) == 3
-    assert sum(
-        configured.endpoint_variant == greenhouse.STRICT_BOARD_VARIANT
-        for configured in targets
-    ) == 7
+    strict_targets = {
+        configured.name for configured in targets
+        if configured.endpoint_variant == greenhouse.STRICT_BOARD_VARIANT
+    }
+    assert len(strict_targets) == 9
+    assert {"SpaceX", "Twilio"} <= strict_targets
     assert [configured.name for configured in targets if configured.department_allowlist] == [
         "CoreWeave"
     ]
@@ -384,3 +386,41 @@ def test_phase6_runbook_records_verdict_request_model_and_no_fake_canary():
     assert "safe request savings remained zero" in runbook
     assert "production diff remained empty" in runbook
 
+
+
+def test_detail_503_retries_once_without_an_inventory_gap(monkeypatch):
+    from src.scraper.company_careers import bounded_get_retry
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+
+    delays = []
+    monkeypatch.setattr(bounded_get_retry.time, "sleep", delays.append)
+    failed_detail = Response({}, status=503)
+    session = Session([Response({"jobs": [listing()]}), failed_detail, Response(detail())])
+    report = CompanyCareersScanner(targets=[target()], session=session).scan()
+
+    assert delays == [2]
+    assert failed_detail.closed
+    assert session.calls[1] == session.calls[2]
+    assert report.results[0].authoritative_for_absence
+    assert report.results[0].inventory_items_collected == 1
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_listed_detail_404_requires_independent_replacement_inventory(removed):
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+
+    replacement = [listing("2")] if removed else [listing("1"), listing("2")]
+    session = Session([
+        Response({"jobs": [listing("1")]}),
+        Response({}, status=404),
+        Response({"jobs": replacement}),
+        *([] if removed else [Response({}, status=404)]),
+        Response(detail("2")),
+    ])
+    report = CompanyCareersScanner(targets=[target()], session=session).scan()
+
+    expected_ids = {"2"} if removed else {"1", "2"}
+    result = report.results[0]
+    assert result.authoritative_for_absence == removed
+    assert {item.item_id for item in result.inventory_items} == expected_ids
+    assert session.calls[0] == session.calls[2]

@@ -1,0 +1,11 @@
+--- a/config/target_companies.yaml
++++ b/config/target_companies.yaml
+@@ -138,6 +138,8 @@
+     slug: confluent
+   - name: Shopify
+     platform: shopify
++    source_scope: default
++    endpoint_variant: react_router_careers_roles_v1
+   - name: Google
+     platform: google
+     max_pages: 3

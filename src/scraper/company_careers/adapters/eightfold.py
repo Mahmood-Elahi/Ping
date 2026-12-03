@@ -30,6 +30,7 @@ from src.scraper.company_careers.mutable_collection import (
     immutable_job_fingerprint,
     initialize_mutable_collection,
     mark_collection_changed,
+    stop_repeated_page_after_total_change,
     record_total_observation,
 )
 
@@ -169,6 +170,10 @@ def _fetch_jobs_once(
             )
             metadata["offsets"].append(offset)
             metadata["pages_fetched"] = len(metadata["pages"])
+            if stop_repeated_page_after_total_change(
+                metadata, offset=offset, count=len(page_ids)
+            ):
+                break
             metadata["stop_reason"] = "repeated_page"
             metadata["scan_completeness_reason"] = "pagination_failure"
             raise AdapterError("Eightfold pagination repeated a complete page")

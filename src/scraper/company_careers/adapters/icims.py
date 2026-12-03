@@ -37,6 +37,7 @@ from src.scraper.company_careers.mutable_collection import (
     immutable_job_fingerprint,
     initialize_mutable_collection,
     mark_collection_changed,
+    stop_repeated_page_after_total_change,
     record_total_observation,
 )
 
@@ -253,6 +254,10 @@ def _fetch_jobs_once(
             metadata["scan_completeness_reason"] = "pagination_failure"
             raise AdapterError("iCIMS page contained duplicate stable job IDs")
         if items and identities in seen_pages:
+            if stop_repeated_page_after_total_change(
+                metadata, offset=page_index * page_size, count=len(identities)
+            ):
+                break
             metadata["repeated_page"] = True
             metadata["stop_reason"] = "repeated_page"
             metadata["scan_completeness_reason"] = "pagination_failure"
@@ -651,6 +656,15 @@ def _parse_page(
             root.xpath("//*[contains(@class, 'iCIMS_JobSearchNoResults')]")
         )
         has_more = _legacy_has_more(root, page_index)
+        if (
+            items and not zero and page_index == 0
+            and _legacy_page_matches_request(response, target, page_index)
+            and _legacy_single_page_header(root)
+        ):
+            rel_next = root.xpath('//*[contains(concat(" ", normalize-space(@rel), " "), " next ")]')
+            if has_more is True or rel_next or html_pagination_evidence(root).next_url_present is True:
+                raise AdapterError("iCIMS legacy single-page header contradicted its continuation control")
+            has_more = False
         listing_contract = bool(
             items
             or root.xpath(
@@ -746,6 +760,15 @@ def _legacy_has_more(root: Any, page_index: int) -> Optional[bool]:
             )
         return selected_has_more
     return html_page_has_more(root)
+
+
+def _legacy_single_page_header(root: Any) -> bool:
+    """Recognize the server-rendered one-page status for the legacy list."""
+    headers = root.xpath(
+        "//*[contains(concat(' ', normalize-space(@class), ' '), ' iCIMS_SearchResultsHeader ')]"
+        "//h2[contains(concat(' ', normalize-space(@class), ' '), ' iCIMS_SubHeader_Jobs ')]"
+    )
+    return len(headers) == 1 and " ".join(headers[0].text_content().split()) == "Search Results Page 1 of 1"
 
 
 def _reject_bad_json_success(text: str, content_type: str) -> None:
@@ -1015,7 +1038,8 @@ def _integer_attr(root: Any, name: str) -> Optional[int]:
 
 
 def _zero_text(root: Any) -> bool:
-    text = " ".join(root.text_content().split()).casefold()
+    visible = root.xpath(".//text()[not(ancestor::script or ancestor::style or ancestor::template)]")
+    text = " ".join(" ".join(visible).split()).casefold()
     return bool(re.search(r"\b(?:0|no)\s+(?:jobs|results|positions)(?:\s+found)?\b", text))
 
 

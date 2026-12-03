@@ -1,0 +1,222 @@
+target_companies:
+- name: SpaceX
+  platform: greenhouse
+  careers_url: https://www.spacex.com/careers/
+  source_identity_regex: SpaceX
+  allowed_apply_hosts:
+  - boards.greenhouse.io
+  original_workbook_rank: 14
+  max_pages: 1
+  max_jobs: 10000
+  max_response_bytes: 5000000
+  apply_url_template: https://boards.greenhouse.io/spacex/jobs/{id}?gh_jid={id}
+  slug: spacex
+  search_url: https://boards.greenhouse.io/spacex
+  source_scope: default
+  endpoint_variant: boards_api_v1_strict
+- name: Chemelex
+  platform: dayforce
+  careers_url: https://jobs.dayforcehcm.com/en-US/chemelex/CANDIDATEPORTAL
+  search_url: https://jobs.dayforcehcm.com/en-US/chemelex/CANDIDATEPORTAL
+  endpoint_url: https://jobs.dayforcehcm.com/api/geo/chemelex/jobposting/search
+  endpoint_variant: nextjs_jobposting_search
+  tenant: chemelex
+  site_id: CANDIDATEPORTAL
+  locale: en-US
+  allowed_apply_hosts:
+  - jobs.dayforcehcm.com
+  page_size: 25
+  max_pages: 4
+  max_jobs: 100
+  source_scope: default
+  dayforce_identity:
+    official_source_url: https://www.chemelex.com/en-gb
+    expected_tenant: chemelex
+    expected_board: CANDIDATEPORTAL
+  protocol_request_budget: 24
+- name: Shopify
+  platform: shopify
+  source_scope: default
+  endpoint_variant: react_router_careers_roles_v1
+- name: Nvidia
+  platform: workday
+  tenant: nvidia
+  wd_subdomain: wd5
+  site_id: NVIDIAExternalCareerSite
+  source_scope: default
+  search_url: https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite
+  allowed_apply_hosts:
+  - nvidia.wd5.myworkdayjobs.com
+  workday_identity:
+    evidence_source: reports/sustained-coverage-recovery/portfolio/official-observations.json
+    official_source_url: https://www.nvidia.com/content/dam/en-zz/Solutions/events/gdc/2025/gdc-25-showguide-3713264-web-final.pdf
+    official_binding_target_url: https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite
+    official_binding_type: retained_first_party_artifact
+    expected_employer_name: Nvidia
+    expected_source_scope: default
+    expected_workday_tenant: nvidia
+    expected_workday_site: NVIDIAExternalCareerSite
+    expected_workday_hostname: nvidia.wd5.myworkdayjobs.com
+    expected_apply_hostname: nvidia.wd5.myworkdayjobs.com
+- name: Johnson Electric
+  platform: workday
+  careers_url: https://www.johnsonelectric.com/en/careers
+  tenant: johnsonelectric
+  wd_subdomain: wd3
+  site_id: Career_JE
+  allowed_apply_hosts: [johnsonelectric.wd3.myworkdayjobs.com]
+  max_pages: 1
+  max_jobs: 20
+  source_scope: default
+  search_url: https://johnsonelectric.wd3.myworkdayjobs.com/Career_JE
+  workday_identity:
+    evidence_source: reports/sustained-coverage-recovery/portfolio/official-observations.json
+    official_source_url: https://www.johnsonelectric.com/rest/default/V1/sigma/integration/header-footer-cms
+    official_binding_target_url: https://johnsonelectric.wd3.myworkdayjobs.com/Career_JE
+    official_binding_type: retained_first_party_artifact
+    expected_employer_name: Johnson Electric
+    expected_source_scope: default
+    expected_workday_tenant: johnsonelectric
+    expected_workday_site: Career_JE
+    expected_workday_hostname: johnsonelectric.wd3.myworkdayjobs.com
+    expected_apply_hostname: johnsonelectric.wd3.myworkdayjobs.com
+- name: BlackBerry/QNX
+  platform: workday
+  careers_url: https://www.blackberry.com/en/careers
+  source_identity_regex: QNX software, a subsidiary of BlackBerry|BlackBerry.{0,80}QNX
+  allowed_apply_hosts:
+  - bb.wd3.myworkdayjobs.com
+  original_workbook_rank: null
+  max_pages: 25
+  max_jobs: 500
+  max_response_bytes: 3000000
+  identity_url: https://bb.wd3.myworkdayjobs.com/QNX
+  tenant: bb
+  wd_subdomain: wd3
+  site_id: QNX
+  search_url: https://bb.wd3.myworkdayjobs.com/QNX
+  source_scope: default
+  workday_identity:
+    evidence_source: reports/sustained-coverage-recovery/portfolio/official-observations.json
+    official_source_url: https://www.blackberry.com/en/careers
+    official_binding_target_url: https://bb.wd3.myworkdayjobs.com/QNX
+    official_binding_type: retained_first_party_artifact
+    expected_employer_name: BlackBerry/QNX
+    expected_source_scope: default
+    expected_workday_tenant: bb
+    expected_workday_site: QNX
+    expected_workday_hostname: bb.wd3.myworkdayjobs.com
+    expected_apply_hostname: bb.wd3.myworkdayjobs.com
+  workday_request_budget: 100
+- name: Valeo
+  platform: workday
+  tenant: valeo
+  wd_subdomain: wd3
+  site_id: valeo_jobs
+  careers_url: https://www.valeo.com/en/careers/
+  search_url: https://valeo.wd3.myworkdayjobs.com/valeo_jobs
+  endpoint_variant: wday_cxs_v1
+  original_workbook_rank: 129
+  allowed_apply_hosts:
+  - valeo.wd3.myworkdayjobs.com
+  max_pages: 25
+  max_jobs: 500
+  source_scope: default
+  workday_identity:
+    evidence_source: reports/sustained-coverage-recovery/portfolio/official-observations.json
+    official_source_url: https://www.valeo.com/en/careers/
+    official_binding_target_url: https://valeo.wd3.myworkdayjobs.com/valeo_jobs
+    official_binding_type: retained_first_party_artifact
+    expected_employer_name: Valeo
+    expected_source_scope: default
+    expected_workday_tenant: valeo
+    expected_workday_site: valeo_jobs
+    expected_workday_hostname: valeo.wd3.myworkdayjobs.com
+    expected_apply_hostname: valeo.wd3.myworkdayjobs.com
+  workday_request_budget: 100
+- name: Samsung Electronics
+  platform: workday
+  tenant: sec
+  wd_subdomain: wd3
+  site_id: Samsung_Careers
+  careers_url: https://www.samsung.com/us/careers/
+  search_url: https://sec.wd3.myworkdayjobs.com/Samsung_Careers
+  endpoint_variant: wday_cxs_v1
+  original_workbook_rank: 21
+  allowed_apply_hosts:
+  - sec.wd3.myworkdayjobs.com
+  max_pages: 25
+  max_jobs: 500
+  source_scope: default
+  workday_identity:
+    evidence_source: reports/sustained-coverage-recovery/portfolio/official-observations.json
+    official_source_url: https://www.samsung.com/us/careers/
+    official_binding_target_url: https://sec.wd3.myworkdayjobs.com/Samsung_Careers
+    official_binding_type: retained_first_party_artifact
+    expected_employer_name: Samsung Electronics
+    expected_source_scope: default
+    expected_workday_tenant: sec
+    expected_workday_site: Samsung_Careers
+    expected_workday_hostname: sec.wd3.myworkdayjobs.com
+    expected_apply_hostname: sec.wd3.myworkdayjobs.com
+  workday_request_budget: 100
+- name: EllisDon
+  platform: workday
+  careers_url: https://www.ellisdon.com/careers
+  tenant: ellisdon
+  wd_subdomain: wd3
+  site_id: Ellis-Don
+  allowed_apply_hosts:
+  - ellisdon.wd3.myworkdayjobs.com
+  max_pages: 25
+  max_jobs: 500
+  source_scope: default
+  search_url: https://ellisdon.wd3.myworkdayjobs.com/Ellis-Don
+  workday_identity:
+    evidence_source: reports/sustained-coverage-recovery/portfolio/official-observations.json
+    official_source_url: https://www.ellisdon.com/work-with-us
+    official_binding_target_url: https://ellisdon.wd3.myworkdayjobs.com/Ellis-Don
+    official_binding_type: retained_first_party_artifact
+    expected_employer_name: EllisDon
+    expected_source_scope: default
+    expected_workday_tenant: ellisdon
+    expected_workday_site: Ellis-Don
+    expected_workday_hostname: ellisdon.wd3.myworkdayjobs.com
+    expected_apply_hostname: ellisdon.wd3.myworkdayjobs.com
+  workday_request_budget: 100
+- name: Sierra Space
+  platform: workday
+  tenant: sierraspace
+  wd_subdomain: wd1
+  site_id: Sierra_Space_External_Career_Site
+  careers_url: https://www.sierraspace.com/careers/
+  search_url: https://sierraspace.wd1.myworkdayjobs.com/Sierra_Space_External_Career_Site
+  endpoint_variant: wday_cxs_v1
+  original_workbook_rank: 188
+  allowed_apply_hosts:
+  - sierraspace.wd1.myworkdayjobs.com
+  max_pages: 25
+  max_jobs: 500
+  source_scope: default
+  workday_identity:
+    evidence_source: reports/sustained-coverage-recovery/portfolio/official-observations.json
+    official_source_url: https://www.sierraspace.com/careers/
+    official_binding_target_url: https://sierraspace.wd1.myworkdayjobs.com/Sierra_Space_External_Career_Site
+    official_binding_type: retained_first_party_artifact
+    expected_employer_name: Sierra Space
+    expected_source_scope: default
+    expected_workday_tenant: sierraspace
+    expected_workday_site: Sierra_Space_External_Career_Site
+    expected_workday_hostname: sierraspace.wd1.myworkdayjobs.com
+    expected_apply_hostname: sierraspace.wd1.myworkdayjobs.com
+  workday_request_budget: 100
+- name: Twilio
+  platform: greenhouse
+  slug: twilio
+  source_scope: default
+  endpoint_variant: boards_api_v1_strict
+  allowed_apply_hosts:
+  - job-boards.greenhouse.io
+  max_pages: 1
+  max_jobs: 10000
+  max_response_bytes: 3000000

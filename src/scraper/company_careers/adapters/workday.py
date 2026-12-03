@@ -1373,6 +1373,7 @@ def _traverse_partition_children(
     values: List[_FacetValue],
     *,
     depth: int,
+    pending_sibling_states: int = 0,
 ) -> None:
     if context.failed:
         return
@@ -1380,14 +1381,15 @@ def _traverse_partition_children(
         context.metadata["safety_limit_reached"] = True
         _fail_partition(context, "workday_partition_depth_limit")
         return
-    if context.partition_count + len(values) > int(
+    if context.partition_count + len(values) + pending_sibling_states > int(
         context.target.workday_max_partitions
     ):
         context.metadata["safety_limit_reached"] = True
         _fail_partition(context, "workday_partition_count_limit")
         return
 
-    for value in values:
+    for index, value in enumerate(values):
+        remaining_siblings = pending_sibling_states + len(values) - index - 1
         facets = {key: list(items) for key, items in parent_facets.items()}
         facets[facet] = [value.value]
         state = _partition_state(facets)
@@ -1421,7 +1423,9 @@ def _traverse_partition_children(
             if not options:
                 _fail_partition(context, "workday_unsplittable_partition")
                 return
-            next_facet, next_values = _fitting_dimension(options, context)
+            next_facet, next_values = _fitting_dimension(
+                options, context, pending_sibling_states=remaining_siblings
+            )
             _traverse_partition_children(
                 session,
                 context,
@@ -1429,6 +1433,7 @@ def _traverse_partition_children(
                 next_facet,
                 next_values,
                 depth=depth + 1,
+                pending_sibling_states=remaining_siblings,
             )
         else:
             _traverse_leaf(session, context, facets, payload, total)
@@ -1585,9 +1590,9 @@ def _safe_partition_total(
     return total
 
 
-def _fitting_dimension(options, context):
-    """Prefer a provider-advertised split that fits the remaining state budget."""
-    remaining = int(context.target.workday_max_partitions) - context.partition_count
+def _fitting_dimension(options, context, *, pending_sibling_states=0):
+    """Choose a split that leaves capacity for the already-advertised siblings."""
+    remaining = int(context.target.workday_max_partitions) - context.partition_count - pending_sibling_states
     return next((option for option in options if len(option[1]) <= remaining), options[0])
 
 
