@@ -1,0 +1,30 @@
+{
+  "FANUC": {
+    "state": "finished",
+    "url": "https://myjobs.adp.com/public/staffing/v1/career-site/fanuc",
+    "status": 302,
+    "redirect_host": "sorry.adp.com",
+    "redirect_path": "/new_dnp/",
+    "retry_after_present": false
+  },
+  "Twilio": {
+    "state": "finished",
+    "url": "https://boards-api.greenhouse.io/v1/boards/twilio/jobs",
+    "status": 200,
+    "redirect_host": null,
+    "redirect_path": null,
+    "retry_after_present": false,
+    "jobs": 110,
+    "reported_total": 110,
+    "apply_url_shapes": [
+      [
+        "https",
+        "job-boards.greenhouse.io",
+        "/twilio/jobs/{job_id}",
+        [],
+        false,
+        110
+      ]
+    ]
+  }
+}

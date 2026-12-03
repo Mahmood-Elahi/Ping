@@ -1,0 +1,16 @@
+--- a/config/target_companies.yaml
++++ b/config/target_companies.yaml
+@@ -29,6 +29,13 @@
+   - name: Twilio
+     platform: greenhouse
+     slug: twilio
++    source_scope: default
++    endpoint_variant: boards_api_v1_strict
++    allowed_apply_hosts:
++    - job-boards.greenhouse.io
++    max_pages: 1
++    max_jobs: 10000
++    max_response_bytes: 3000000
+   - name: Zscaler
+     platform: greenhouse
+     slug: zscaler

@@ -1,0 +1,74 @@
+{
+  "EllisDon": {
+    "company": "EllisDon",
+    "official_url": "https://www.ellisdon.com/work-with-us",
+    "observed_target": "https://ellisdon.wd3.myworkdayjobs.com/Ellis-Don",
+    "proof_type": "multiple_scopes",
+    "observation": "Salaried Careers links Workday; Hourly & USA Careers separately links recruiting.ultipro.ca. Preserve explicit salaried scope.",
+    "review_date": "2026-10-25",
+    "inventory_validation": "NOT_RUN"
+  },
+  "Samsung Electronics": {
+    "company": "Samsung Electronics",
+    "official_url": "https://www.samsung.com/us/careers/",
+    "observed_target": "https://sec.wd3.myworkdayjobs.com/Samsung_Careers",
+    "proof_type": "direct_link",
+    "observation": "Explore open roles binds existing Samsung_Careers board. US landing page does not establish every Samsung subsidiary scope.",
+    "review_date": "2026-10-25",
+    "inventory_validation": "NOT_RUN"
+  },
+  "Valeo": {
+    "company": "Valeo",
+    "official_url": "https://www.valeo.com/en/careers/",
+    "observed_target": "https://valeo.wd3.myworkdayjobs.com/en-EN/valeo_jobs",
+    "proof_type": "mutation_history",
+    "observation": "Official Join us binds same board; prior Batch 2 excluded for collection mutation. Current missing identity is not the sole established historical blocker.",
+    "review_date": "2026-10-25",
+    "inventory_validation": "NOT_RUN"
+  },
+  "BlackBerry/QNX": {
+    "company": "BlackBerry/QNX",
+    "official_url": "https://www.blackberry.com/en/careers",
+    "observed_target": "https://bb.wd3.myworkdayjobs.com/QNX",
+    "proof_type": "multiple_scopes",
+    "observation": "QNX link confirmed; page separately links other BlackBerry and student inventories. QNX board cannot stand for all BlackBerry.",
+    "review_date": "2026-10-25",
+    "inventory_validation": "NOT_RUN"
+  },
+  "Sierra Space": {
+    "company": "Sierra Space",
+    "official_url": "https://www.sierraspace.com/careers/",
+    "observed_target": "https://sierraspace.wd1.myworkdayjobs.com/Sierra_Space_External_Career_Site",
+    "proof_type": "migration",
+    "observation": "View all positions now binds tenant sierraspace; configured tenant snc is different. Zero returned on old source does not prove zero jobs.",
+    "review_date": "2026-10-25",
+    "inventory_validation": "NOT_RUN"
+  },
+  "Chemelex": {
+    "company": "Chemelex",
+    "official_url": "https://www.chemelex.com/en-gb",
+    "observed_target": "https://jobs.dayforcehcm.com/chemelex/CANDIDATEPORTAL",
+    "proof_type": "direct_link",
+    "observation": "Search Jobs binds exact tenant/board. Production lacks dayforce_identity. Locale-less target needs en-US shell/apply equivalence validation; internal employee portal is excluded.",
+    "review_date": "2026-10-25",
+    "inventory_validation": "NOT_RUN"
+  },
+  "Nvidia": {
+    "company": "Nvidia",
+    "official_url": "https://www.nvidia.com/content/dam/en-zz/Solutions/events/gdc/2025/gdc-25-showguide-3713264-web-final.pdf#page=2",
+    "observed_target": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite",
+    "proof_type": "first_party_published_career_link",
+    "observation": "NVIDIA GDC guide lists the exact external career board. This binds the historical tenant and site without changing them. Obtain current provider eligibility and inventory proof before activation.",
+    "review_date": "2026-12-02",
+    "inventory_validation": "NOT_RUN"
+  },
+  "Johnson Electric": {
+    "company": "Johnson Electric",
+    "official_url": "https://www.johnsonelectric.com/rest/default/V1/sigma/integration/header-footer-cms",
+    "observed_target": "https://johnsonelectric.wd3.myworkdayjobs.com/Career_JE",
+    "proof_type": "first_party_published_career_link",
+    "observation": "Corporate navigation labels the existing, unfiltered Career_JE board as Job Opportunities and Jobs & Careers. Confirm current provider eligibility and full inventory before activation.",
+    "review_date": "2026-12-02",
+    "inventory_validation": "NOT_RUN"
+  }
+}

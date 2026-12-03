@@ -176,6 +176,31 @@ def review_workday_telemetry(events, targets, rows):
     }
 
 
+def review_scheduled_workday_runs(index_path, archives, requested_runs):
+    requested = set(requested_runs)
+    if len(requested) != len(requested_runs):
+        raise ValueError("Choose distinct scheduled run numbers")
+    receipts = {}
+    for line in index_path.read_text().splitlines():
+        number, run_id, revision, trigger, conclusion, _ = line.split("\t")
+        number = int(number)
+        if number not in requested:
+            continue
+        if number in receipts or trigger != "schedule" or conclusion != "success":
+            raise ValueError(f"Run #{number} must be one successful scheduled run")
+        rows, events, archive_sha = read_log(archives / f"{number}.zip")
+        targets = load_revision_targets(revision)
+        if len(rows) != 533 or set(rows) != {target.name for target in targets}:
+            raise ValueError(f"Run #{number} did not reconcile against 533 source results")
+        receipts[number] = {
+            "run": number, "run_id": int(run_id), "revision": revision, "trigger": trigger,
+            "log_sha256": archive_sha, **review_workday_telemetry(events, targets, rows),
+        }
+    if requested != set(receipts):
+        raise ValueError(f"Missing run provenance for {sorted(requested - set(receipts))}")
+    return [receipts[number] for number in sorted(receipts)]
+
+
 def write_csv(path, rows):
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
@@ -343,8 +368,14 @@ def main():
     parser.add_argument("run_index", type=Path, help="TSV with run number, ID, revision, trigger, conclusion, and UTC creation")
     parser.add_argument("archives", type=Path, help="Directory with archived logs named by run number")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--scheduled-workday-run", type=int, action="append", default=[],
+                        help="Review this scheduled run and write only its admission receipts to the output file")
     args = parser.parse_args()
-    reconcile(args.run_index, args.archives, args.output)
+    if args.scheduled_workday_run:
+        receipts = review_scheduled_workday_runs(args.run_index, args.archives, args.scheduled_workday_run)
+        args.output.write_text(json.dumps(receipts, indent=2) + "\n")
+    else:
+        reconcile(args.run_index, args.archives, args.output)
 
 
 if __name__ == "__main__":

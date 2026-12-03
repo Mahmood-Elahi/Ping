@@ -1,11 +1,13 @@
 # Sustained 400+ coverage recovery
 
+[Current recovery portfolio, bounded receipts and rollout](portfolio/README.md)
+
 Run #440 recorded **363 of 533 authoritative COMPLETE sources**, including
 352 non-Workday and 11 Workday. Another 130 were incomplete and 40 failed.
 The adapter fixes, Calix candidate and disabled-by-default scheduler changes
-below are ready for offline review. The initial rollout scenarios reach
-354, 365 and 376. Sustained 400 still requires measured gains beyond that
-initial rollout. [Run #440](https://github.com/Mahmood-Elahi/Ping/actions/runs/46945462076)
+below describe the initial offline portfolio. The linked current portfolio
+supersedes the original rollout scenarios with bounded canary receipts.
+[Run #440](https://github.com/Mahmood-Elahi/Ping/actions/runs/46945462076)
 
 [Source ledger for all 533 scopes](source-ledger.csv) ·
 [Runs #368–#440](run-history.csv) ·
