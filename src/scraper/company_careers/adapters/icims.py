@@ -661,7 +661,8 @@ def _parse_page(
             and _legacy_page_matches_request(response, target, page_index)
             and _legacy_single_page_header(root)
         ):
-            if has_more is True or html_pagination_evidence(root).next_url_present is True:
+            rel_next = root.xpath('//*[contains(concat(" ", normalize-space(@rel), " "), " next ")]')
+            if has_more is True or rel_next or html_pagination_evidence(root).next_url_present is True:
                 raise AdapterError("iCIMS legacy single-page header contradicted its continuation control")
             has_more = False
         listing_contract = bool(

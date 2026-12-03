@@ -32,6 +32,32 @@
         ]
       ]
     },
+    "src/scraper/company_careers/adapters/atlassian.py": {
+      "original_sha256": "9a05c4ff3c973e67df82208973b887225f1fe03d800a2426946cc0199b4d6260",
+      "patched_sha256": "033fbe3fabd59334cda5cab8642b6fd23c86fa65c50265f379dce8d295fa88d1",
+      "reverse_edits": [
+        [
+          36,
+          40,
+          ""
+        ],
+        [
+          107,
+          108,
+          "            url = _validated_job_url(job_id, apply_url or portal_url)\n"
+        ],
+        [
+          176,
+          177,
+          "def _validated_job_url(job_id: str, value: Any) -> str:\n"
+        ],
+        [
+          181,
+          186,
+          "    if host in REGIONAL_APPLY_HOSTS:\n"
+        ]
+      ]
+    },
     "src/scraper/company_careers/adapters/deel.py": {
       "original_sha256": "8f6d294e7b5e830aefc6ef36f9a4054385ad9d795b43ec1e42405285b3a24f28",
       "patched_sha256": "9f821b27bf8ae14f7f89f8b25263dc0241c452264925213f753b838b779a7187",
@@ -76,7 +102,7 @@
     },
     "src/scraper/company_careers/adapters/icims.py": {
       "original_sha256": "0b66ecf9fd5a7e497d150ea91e4a6ef2dcc7f02a795e33f49194995e99ac5b26",
-      "patched_sha256": "17fb47eaa10cdd8c02c6d9122bba38b994b4c171e4a1b15fa7ce6c5b27b33772",
+      "patched_sha256": "da3ab324b5b918949978bd3aa8f13f015b340092126c636e84a6a10c526d9ac8",
       "reverse_edits": [
         [
           39,
@@ -90,17 +116,17 @@
         ],
         [
           658,
-          666,
+          667,
           ""
         ],
         [
-          761,
-          770,
+          762,
+          771,
           ""
         ],
         [
-          1039,
-          1041,
+          1040,
+          1042,
           "    text = \" \".join(root.text_content().split()).casefold()\n"
         ]
       ]
