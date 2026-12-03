@@ -16,6 +16,8 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+SUSTAINED_COVERAGE_REVISION = ROOT / "reports/sustained-coverage-recovery/adapter-runtime-reversal.json"
+SUSTAINED_COVERAGE_REVISION_SHA256 = "903ee90b8902cc4106c3c24d11706e63c24d9d6edbba1f02282dfdf472302899"
 ADAPTIVE_REVISION = ROOT / "reports/workday-adaptive-admission/runtime-reversal.json"
 ADAPTIVE_REVISION_SHA256 = "bf57a3283f7af960aa9bc630dd6127359e04a199a6e519ba40559e6e23ca621c"
 TELEMETRY_REVISION = ROOT / "reports/workday-telemetry/runtime-reversal.json"
@@ -53,6 +55,7 @@ def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
     raw = activation.before_activation(path, raw)
     revisions = (
+        recovery_revision(SUSTAINED_COVERAGE_REVISION, SUSTAINED_COVERAGE_REVISION_SHA256),
         recovery_revision(ADAPTIVE_REVISION, ADAPTIVE_REVISION_SHA256),
         recovery_revision(TELEMETRY_REVISION, TELEMETRY_REVISION_SHA256),
         recovery_revision(BATCH_REVISION, BATCH_REVISION_SHA256),

@@ -1,0 +1,88 @@
+{
+  "base_revision": "b30e9f9a304419f0fd847ca2ae03a2608de59fd6",
+  "files": {
+    "src/scraper/company_careers/adapters/adp.py": {
+      "original_sha256": "79be42a7b00a21bd2032e8563b0c0057786e40f83ce3ca4c4ab26cd5320558f0",
+      "patched_sha256": "bf5b2694405285a02ce652744985cd1b3b36e7d9fbb8d206291bcd911b1e5ec9",
+      "reverse_edits": [
+        [
+          338,
+          342,
+          ""
+        ],
+        [
+          503,
+          507,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/amazon.py": {
+      "original_sha256": "071c3a66b77a25e2548811862cad7212d29f1c81dd394528aa87b645c9c5a49c",
+      "patched_sha256": "bbe146f9576b54ce8f88a2cbd62a5704abd03ead405f5f9dd37a013af0cc36c8",
+      "reverse_edits": [
+        [
+          8,
+          10,
+          ""
+        ],
+        [
+          47,
+          48,
+          ""
+        ],
+        [
+          127,
+          128,
+          "            response = session.get(\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/greenhouse.py": {
+      "original_sha256": "9211cff5a277693ba9c26c65f9623cf535d2e2439957f485e90cba2a5f94cb3d",
+      "patched_sha256": "f5ac6ca6213b5718f1ec85a90eacfa3558eef124d1d8338d9e334d2a20bfda34",
+      "reverse_edits": [
+        [
+          10,
+          16,
+          ""
+        ],
+        [
+          75,
+          92,
+          ""
+        ],
+        [
+          95,
+          96,
+          "        return _fetch_jobs(session, target, timeout, metadata)\n"
+        ],
+        [
+          112,
+          114,
+          ""
+        ],
+        [
+          146,
+          147,
+          "        session,\n"
+        ],
+        [
+          251,
+          252,
+          "                    session,\n"
+        ],
+        [
+          272,
+          284,
+          ""
+        ],
+        [
+          459,
+          460,
+          "        raise AdapterError(f\"Greenhouse HTTP {response.status_code} for {slug}\")\n"
+        ]
+      ]
+    }
+  }
+}

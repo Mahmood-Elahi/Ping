@@ -657,6 +657,7 @@ def configuration_error(entry: Mapping[str, Any]) -> Optional[str]:
 class RecordingRetrySession:
     """Duck-typed requests session that records final responses and retries."""
 
+    manages_transport_retries = True
     TRANSIENT_STATUSES = {408, 425, 429, 500, 502, 503, 504}
 
     def __init__(

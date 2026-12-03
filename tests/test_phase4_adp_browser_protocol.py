@@ -114,6 +114,33 @@ class AdpPhase4ProtocolTests(unittest.TestCase):
         self.assertFalse(result.scan["scan_complete"])
         self.assertIn("partial_progress", result.capabilities_used)
 
+    def test_myjobs_overlap_stops_early_and_preserves_the_shared_restart_budget(self):
+        def postings(start, stop, count):
+            return Response({
+                "count": count,
+                "jobRequisitions": [
+                    myjobs_item(reqId=str(5_000_000_000_000 + number))
+                    for number in range(start, stop)
+                ],
+            })
+
+        session = Session(gets=[
+            Response(myjobs_config()),
+            postings(1, 21, 50),
+            postings(20, 40, 50),
+            Response(myjobs_config()),
+            postings(101, 121, 22),
+            postings(121, 123, 22),
+        ])
+        result = adp.fetch_jobs(
+            session, myjobs_target(max_pages=3, max_jobs=60, protocol_request_budget=6),
+        )
+        self.assertTrue(result.scan["scan_complete"])
+        self.assertEqual(result.scan["first_traversal_mutation"]["overlapping_ids"], 1)
+        self.assertEqual(result.scan["requests_consumed"], 6)
+        self.assertEqual(len(result.inventory_items), 22)
+        self.assertTrue(all(int(job.job_id.rsplit(":", 1)[-1]) >= 5_000_000_000_101 for job in result.jobs))
+
     def test_identity_failure_cannot_become_authoritative_zero(self):
         with self.assertRaisesRegex(AdapterError, "tenant identity"):
             adp.fetch_jobs(Session(gets=[identity("Other")]), wfn_target())

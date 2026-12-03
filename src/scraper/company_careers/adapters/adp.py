@@ -336,6 +336,10 @@ def _fetch_workforce_now(
                 break
         metadata["pages"].append({"offset": offset, "jobs_returned": len(rows)})
         metadata["jobs_normalized"] = len(jobs)
+        # Overlap makes this traversal unusable. Keep the shared request
+        # budget available for the one independent replacement.
+        if metadata["collection_changed_during_scan"]:
+            break
         if offset + len(rows) >= current_total:
             metadata["stop_reason"] = "total_jobs_reached"
             break
@@ -497,6 +501,10 @@ def _fetch_myjobs(
                 break
         metadata["pages"].append({"offset": offset, "jobs_returned": len(rows)})
         metadata["jobs_normalized"] = len(jobs)
+        # Overlap makes this traversal unusable. Keep the shared request
+        # budget available for the one independent replacement.
+        if metadata["collection_changed_during_scan"]:
+            break
         if offset + len(rows) >= current_total:
             metadata["stop_reason"] = "total_jobs_reached"
             break
