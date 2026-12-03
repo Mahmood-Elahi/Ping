@@ -288,6 +288,9 @@ for _name, _case in certified_activation.proof()["sources"].items():
     if _case["registry_edit"]:
         APPROVED_SOURCE_MIGRATIONS[_name.casefold()] = yaml.safe_load(_case["after"])[0]
 
+for _name, _case in certified_activation.portfolio_rollback()[certified_activation.REGISTRY]["rows"].items():
+    APPROVED_SOURCE_MIGRATIONS[_name.casefold()] = yaml.safe_load(_case["after"])[0]
+
 
 APPROVED_DISCOVERY_ONLY_PROMOTIONS = {
     "athabasca oil",

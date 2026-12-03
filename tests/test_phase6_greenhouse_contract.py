@@ -145,14 +145,16 @@ def test_production_greenhouse_inventory_and_bounds_are_deterministic():
         3_000_000,
         5_000_000,
     }
-    assert sum(configured.endpoint_variant is None for configured in targets) == 92
+    assert sum(configured.endpoint_variant is None for configured in targets) == 90
     assert sum(
         configured.endpoint_variant == "boards_api_v1" for configured in targets
     ) == 3
-    assert sum(
-        configured.endpoint_variant == greenhouse.STRICT_BOARD_VARIANT
-        for configured in targets
-    ) == 7
+    strict_targets = {
+        configured.name for configured in targets
+        if configured.endpoint_variant == greenhouse.STRICT_BOARD_VARIANT
+    }
+    assert len(strict_targets) == 9
+    assert {"SpaceX", "Twilio"} <= strict_targets
     assert [configured.name for configured in targets if configured.department_allowlist] == [
         "CoreWeave"
     ]
