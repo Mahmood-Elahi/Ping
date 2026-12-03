@@ -99,9 +99,14 @@ page has been identified and its application-route check remains pending.
    python scripts/validate_source_integrity.py --strict-onboarding --retained-pattern __no_retained_coverage__
    ```
 
-   Run the offline regression suite and submit the applied config changes
-   with the adapter commits for CI and review. Merge the reviewed branch and
-   use the next normal production workflow run to deploy and verify it.
+   Add the exact registry and overlay reversal to the historical activation
+   validators in the promotion change. The staged patches have been checked
+   against the effective registry and canary targets. The historical registry
+   validators still need the promotion reversal registered before the full
+   suite can pass with those patches applied. Verify the frozen predecessor
+   hashes and submit the applied config changes with the adapter commits for
+   CI and review. Merge after approval and use the next normal production
+   workflow run to deploy and verify it.
 2. Verify the seven exact source keys, jobs, inventory and terminal evidence on
    the first normal scheduled run after approval. Record Amazon's term and
    request outcome if it fails again. For the remaining external cohorts, use
