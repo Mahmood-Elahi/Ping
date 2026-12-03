@@ -227,8 +227,11 @@ with the baseline range before deciding whether to roll back.
 
 The default dashboard path uses the existing scheduler. The adaptive path
 requires `PING_WORKDAY_ADAPTIVE_SCHEDULER=true` and a local JSON file named by
-`PING_WORKDAY_REVIEWED_PROFILE`. Operators must review physical transport
-receipts from two normal scheduled production runs before preparing that file.
+`PING_WORKDAY_REVIEWED_PROFILE`. In GitHub Actions, set these as repository
+variables after approving the profile and placing it at a checkout-relative
+path. Empty or unset variables leave the default scheduler in use. Operators
+must review physical transport receipts from two normal scheduled production
+runs before preparing the file.
 The profile records two distinct `reviewed_scheduled_run_ids`, a measured
 `p90_post_seconds`, and `expected_posts` by exact source-health key. Estimate
 board costs from complete physical-request receipts, with conservative headroom
@@ -242,7 +245,9 @@ empty until that review. A file and an enabled environment flag alone cannot
 authorize the lane.
 
 The adaptive scheduler gives recently authoritative Workday sources priority
-and reserves room for one affordable recovery board from the rotating roster.
+and reserves room for the first affordable and eligible recovery board in the
+rotating roster. After that board's turn, any warm board held before its first
+POST by the reservation is reconsidered before additional recovery boards.
 Additional boards with measured costs run in increasing estimated size, with
 rotation breaking cost ties. Boards without an authoritative identity contract
 are deferred. A physical 429 invalidates the current traversal. The next

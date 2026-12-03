@@ -100,6 +100,8 @@ jobs:
 
       - name: Update student dashboard
         env:
+          PING_WORKDAY_ADAPTIVE_SCHEDULER: ${{ vars.PING_WORKDAY_ADAPTIVE_SCHEDULER }}
+          PING_WORKDAY_REVIEWED_PROFILE: ${{ vars.PING_WORKDAY_REVIEWED_PROFILE }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}

@@ -1,0 +1,10 @@
+target_companies:
+  - name: Calix
+    platform: workday
+    careers_url: https://www.calix.com/about-calix/careers.html
+    tenant: calix
+    wd_subdomain: wd1
+    site_id: external
+    allowed_apply_hosts: [calix.wd1.myworkdayjobs.com]
+    max_pages: 1
+    max_jobs: 20

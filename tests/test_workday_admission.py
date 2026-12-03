@@ -44,6 +44,20 @@ def url(board):
     return f"https://{board.host}/wday/cxs/{board.target.tenant}/External/jobs"
 
 
+def test_dashboard_workflow_passes_optional_review_settings_only_to_the_update_step():
+    from pathlib import Path
+
+    import yaml
+
+    workflow = yaml.safe_load(Path(".github/workflows/hourly-job-radar.yml").read_text())
+    steps = workflow["jobs"]["update-student-dashboard"]["steps"]
+    update, = (step for step in steps if step["name"] == "Update student dashboard")
+    flags = ("PING_WORKDAY_ADAPTIVE_SCHEDULER", "PING_WORKDAY_REVIEWED_PROFILE")
+    for flag in flags:
+        assert update["env"][flag] == "${{ vars." + flag + " }}"
+        assert all(flag not in step.get("env", {}) for step in steps if step is not update)
+
+
 def test_review_gate_requires_explicit_flag_and_exact_profile_approval(monkeypatch, tmp_path):
     dashboard = update_student_dashboard
     args = dashboard.parse_args(["--skip-sheets"])
@@ -439,3 +453,70 @@ def test_spawned_lane_accepts_dashboard_filters_and_preserves_cooldown():
     assert len(results) == 1
     assert results[0][1].stop_reason == "cooldown_active"
     assert not results[0][1].authoritative_for_absence
+
+
+def test_held_rotated_head_does_not_give_reserved_turn_to_cheapest_board():
+    names = ["a", "b", "c"]
+    initial = WorkdayAdmissionProfile(0.25, {}, 1)
+    first, second, third = candidates(names, initial)
+    state = {first.source_key: {"cooldown_until": (AS_OF + timedelta(hours=1)).isoformat()}}
+    profile = WorkdayAdmissionProfile(
+        0.25, {second.source_key: 3, third.source_key: 1}, 1,
+        lane_posts=10, probe_posts=5,
+    )
+    policy = admission(profile, Clock())
+    queue = candidates(names, profile, state)
+    assert [board.source_key for board in queue] == [
+        first.source_key, third.source_key, second.source_key,
+    ]
+    scheduled = policy.reserve_recovery_capacity(queue, state, AS_OF)
+
+    assert scheduled[0].source_key == second.source_key
+    assert policy.reserved_source == second.source_key
+    assert policy.warm_post_limit == 7
+
+
+def test_unused_recovery_reserve_is_returned_to_warm_boards_before_other_probes(monkeypatch):
+    names = ["warm-a", "warm-b", "recovery"]
+    states = {
+        source_health_key(workday_target(name)): {"last_successful_authoritative_inventory": AS_OF.isoformat()}
+        for name in names[:2]
+    }
+    profile = WorkdayAdmissionProfile(
+        0.25, {source_health_key(workday_target(name)): 3 for name in names[:2]}, 2,
+        lane_posts=5, probe_posts=3,
+    )
+    clock = Clock()
+    policy = admission(profile, clock)
+    monkeypatch.setattr(workday_lane, "WorkdayAdmission", lambda *_args, **_kwargs: policy)
+    sent = []
+
+    def dispatch(adapter, request, **kwargs):
+        sent.append(urlsplit(request.url).hostname.split(".")[0])
+        return fake_response(request, 200)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", dispatch)
+    messages = []
+
+    class Pipe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def send(self, item):
+            messages.append(item)
+
+    workday_lane._run_isolated_lane(
+        Pipe(), 1500, candidates=candidates(names, profile, states),
+        profile=profile, states=states, as_of=AS_OF, timeout=20, mappings=[],
+        scan_options=dict(keywords=None, locations=None, max_jobs_per_company=None,
+                          job_filter=None, location_filter=None, browser_batch=None,
+                          browser_batch_error=None),
+    )
+
+    assert sent == ["warm-a", "recovery", "warm-b"]
+    results = [result for kind, (_, result) in (item for item in messages if item[0] == "result")]
+    assert len(results) == 3 and all(result.authoritative_for_absence for result in results)
+    assert policy.posts == 3 and policy.probe_posts == 1

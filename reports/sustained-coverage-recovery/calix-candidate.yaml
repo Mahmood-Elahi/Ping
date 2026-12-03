@@ -1,0 +1,25 @@
+target_companies:
+  - name: Calix
+    platform: workday
+    source_scope: default
+    careers_url: https://www.calix.com/careers.html
+    search_url: https://calix.wd1.myworkdayjobs.com/External
+    tenant: calix
+    wd_subdomain: wd1
+    site_id: External
+    allowed_apply_hosts: [calix.wd1.myworkdayjobs.com]
+    preserve_explicit_bounds: true
+    max_pages: 3
+    max_jobs: 60
+    workday_request_budget: 4
+    workday_identity:
+      evidence_source: reports/sustained-coverage-recovery/calix-official-evidence.json
+      official_source_url: https://www.calix.com/careers.html
+      official_binding_target_url: https://calix.wd1.myworkdayjobs.com/External
+      official_binding_type: direct_link
+      expected_employer_name: Calix
+      expected_source_scope: default
+      expected_workday_tenant: calix
+      expected_workday_site: External
+      expected_workday_hostname: calix.wd1.myworkdayjobs.com
+      expected_apply_hostname: calix.wd1.myworkdayjobs.com

@@ -1,5 +1,6 @@
 """Run the optional Workday lane in a process with an absolute deadline."""
 
+from collections import deque
 from dataclasses import dataclass, replace
 from multiprocessing import get_context
 from threading import Timer
@@ -52,8 +53,12 @@ def _run_isolated_lane(pipe, deadline, *, candidates, profile, states, as_of, ti
         cooldown_states=states, as_of=as_of, timeout=timeout,
         parent_source_mappings=mappings, workday_telemetry=telemetry,
     )
+    remaining = deque(candidates)
+    deferred_warm = []
     with pipe:
-        for candidate in candidates:
+        while remaining:
+            candidate = remaining.popleft()
+            posts_before = admission.posts
             try:
                 admission.start_source(candidate, states, as_of)
                 result = scanner._scan_target(candidate.target, **scan_options)
@@ -61,6 +66,17 @@ def _run_isolated_lane(pipe, deadline, *, candidates, profile, states, as_of, ti
             except WorkdayLaneStopped as stopped:
                 if stopped.reason == "workday_lane_deadline":
                     return
+                if (
+                    candidate.tier == "warm" and admission.reserved_source is not None
+                    and admission.posts == posts_before
+                    and stopped.reason in {
+                        "workday_lane_recovery_reserve",
+                        "workday_lane_board_post_estimate",
+                        "workday_lane_board_time_estimate",
+                    }
+                ):
+                    deferred_warm.append(candidate)
+                    continue
                 deadline_on_host = admission.known_host_deadline(candidate.host)
                 result = deferred_result(
                     candidate, stopped.reason,
@@ -72,6 +88,10 @@ def _run_isolated_lane(pipe, deadline, *, candidates, profile, states, as_of, ti
                     error_type="transient_upstream_http", source_health_code="temporary_unexpected_response",
                 )
             pipe.send(("result", (candidate.index, result)))
+            if candidate.source_key == admission.reserved_source:
+                admission.release_recovery_reserve()
+                remaining.extendleft(reversed(deferred_warm))
+                deferred_warm.clear()
 
 
 def _deadline_messages(target, *, seconds, kwargs):
