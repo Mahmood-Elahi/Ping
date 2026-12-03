@@ -42,6 +42,7 @@ from src.scraper.company_careers.mutable_collection import (
     finish_terminal,
     initialize_mutable_collection,
     mark_collection_changed,
+    stop_repeated_page_after_total_change,
     record_total_observation,
 )
 from src.scraper.company_careers.student_roles import student_job_signals
@@ -475,6 +476,12 @@ def _fetch_html_jobs(
 
         source_ids = tuple(_source_item_identity(item) for item in page.items)
         if page.items and (not all(source_ids) or source_ids in seen_page_signatures):
+            if all(source_ids) and stop_repeated_page_after_total_change(
+                metadata, offset=offset, count=len(source_ids)
+            ):
+                metadata["pages_completed"] += 1
+                budget.record(metadata)
+                return _successfactors_result(session, metadata, jobs)
             metadata["stop_reason"] = "repeated_page" if all(source_ids) else "missing_source_identity"
             metadata["scan_completeness_reason"] = "pagination_failure"
             raise AdapterError(

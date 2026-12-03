@@ -10,6 +10,11 @@ from urllib.parse import urlparse
 import requests
 
 from src.scraper.company_careers.adapters import static_html
+from src.scraper.company_careers.listing_completion import (
+    html_pagination_evidence,
+    json_pagination_evidence,
+    record_terminal_evidence,
+)
 from src.scraper.company_careers.models import (
     AdapterError,
     AdapterResult,
@@ -99,6 +104,14 @@ def fetch_jobs(
     elements = item_list.get("itemListElement")
     if not isinstance(elements, list):
         raise AdapterError("Deel ItemList is malformed")
+    evidence = json_pagination_evidence(
+        item_list, field_map={"reported_total": ("numberOfItems", "totalCount")}
+    )
+    for observed in (evidence, html_pagination_evidence(root)):
+        if observed.status() in {"malformed", "conflicting", "continuation"}:
+            raise AdapterError("Deel listing exposed contradictory or continuing pagination")
+        if observed.reported_total is not None and observed.reported_total != len(elements):
+            raise AdapterError("Deel ItemList count did not match its item inventory")
     metadata["jobs_available"] = len(elements)
     metadata["total_available"] = len(elements)
     if not elements:
@@ -106,6 +119,10 @@ def fetch_jobs(
         metadata["stop_reason"] = "validated_zero_jobs"
         metadata["scan_complete"] = True
         metadata["scan_completeness_reason"] = "complete_item_list"
+        record_terminal_evidence(
+            metadata, "complete_collection_response", "deel_item_list",
+            has_more=False, terminal_page_observed=True, complete_collection_response=True,
+        )
         return AdapterResult(
             jobs=[],
             scan=metadata,
@@ -176,6 +193,10 @@ def fetch_jobs(
     else:
         metadata["scan_complete"] = True
         metadata["scan_completeness_reason"] = "complete_item_list"
+        record_terminal_evidence(
+            metadata, "complete_collection_response", "deel_item_list",
+            has_more=False, terminal_page_observed=True, complete_collection_response=True,
+        )
     metadata.update(
         unreadable_items=sum(
             failure.outcome == "unreadable" for failure in item_failures

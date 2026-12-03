@@ -7,7 +7,7 @@ import re
 from datetime import date, datetime
 from html import unescape
 from typing import Any, Mapping
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 
 import requests
 
@@ -642,20 +642,27 @@ def _get_json(
     **kwargs: Any,
 ) -> Any:
     budget.consume(metadata, request_kind)
-    response = session.get(url, timeout=timeout, **kwargs)
-    # Legacy Workforce Now tenants can be redirected by ADP's edge to a
-    # branded maintenance page that deliberately returns HTTP 200.  This is
-    # neither a career-center configuration variant nor malformed tenant JSON;
-    # identify only the exact observed ADP-owned maintenance contract so the
-    # scanner can report a transient upstream failure without accepting HTML.
+    response = session.get(url, timeout=timeout, allow_redirects=False, **kwargs)
+    # ADP can point either recruiting interface to its maintenance host.
+    # Classify a reviewed destination without following it or forwarding any
+    # tenant headers. Retain the same check for archived post-redirect fixtures.
     requested_host = (urlparse(url).hostname or "").casefold()
     resolved = urlparse(str(getattr(response, "url", "") or ""))
+    if 300 <= response.status_code < 400:
+        location = getattr(response, "headers", {}).get("Location")
+        resolved = urlparse(urljoin(url, location)) if location else resolved
     if (
         requested_host.endswith(".adp.com")
-        and (resolved.hostname or "").casefold() == "sorry.adp.com"
-        and re.fullmatch(r"/maintenance/[A-Za-z0-9]+/?", resolved.path)
+        and resolved.scheme == "https"
+        and resolved.netloc.casefold() == "sorry.adp.com"
+        and (
+            resolved.path in {"/new_dnp", "/new_dnp/"}
+            or re.fullmatch(r"/maintenance/[A-Za-z0-9]+/?", resolved.path)
+        )
     ):
         raise AdapterError(f"ADP {label} returned transient upstream maintenance redirect")
+    if 300 <= response.status_code < 400:
+        raise AdapterError(f"ADP {label} returned an unreviewed redirect")
     if response.status_code in {408, 425, 429, 500, 502, 503, 504}:
         raise requests.HTTPError(f"ADP {label} returned HTTP {response.status_code}")
     if response.status_code != 200:

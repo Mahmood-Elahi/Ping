@@ -1,6 +1,6 @@
 """Budget-based admission for the serial, optionally enabled Workday lane."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -40,6 +40,7 @@ class WorkdayAdmissionProfile:
     unknown_board_posts: int
     lane_posts: int = MAX_LANE_POSTS
     probe_posts: int = MAX_PROBE_POSTS
+    historical_post_floors: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self):
         if (
@@ -48,12 +49,26 @@ class WorkdayAdmissionProfile:
             or type(self.lane_posts) is not int or not 1 <= self.lane_posts <= MAX_LANE_POSTS
             or type(self.probe_posts) is not int or not 1 <= self.probe_posts <= min(MAX_PROBE_POSTS, self.lane_posts)
             or type(self.unknown_board_posts) is not int or not 1 <= self.unknown_board_posts <= MAX_LANE_POSTS
-            or not isinstance(self.expected_posts, dict)
-            or any(not isinstance(key, str) or not key.startswith("workday:")
-                   or type(posts) is not int or not 1 <= posts <= MAX_LANE_POSTS
-                   for key, posts in self.expected_posts.items())
+            or not all(
+                isinstance(costs, dict) and all(
+                    isinstance(key, str) and key.startswith("workday:")
+                    and type(posts) is int and 1 <= posts <= MAX_LANE_POSTS
+                    for key, posts in costs.items()
+                )
+                for costs in (self.expected_posts, self.historical_post_floors)
+            )
         ):
             raise ValueError("Invalid reviewed Workday admission profile")
+
+    def post_estimate(self, key):
+        if key in self.expected_posts:
+            return self.expected_posts[key]
+        # Historical job counts provide a page floor only. A cold board must
+        # still fit the reviewed fallback and every physical request is metered.
+        return max(self.unknown_board_posts, self.historical_post_floors.get(key, 0))
+
+    def has_cost_evidence(self, key):
+        return key in self.expected_posts or key in self.historical_post_floors
 
     @classmethod
     def load_reviewed(cls, path: Path):
@@ -110,7 +125,7 @@ def order_workday_candidates(indexed_targets, state, as_of, profile):
     for rank, (index, target) in enumerate(ordered):
         key = source_health_key(target)
         host = workday._expected_workday_host(target)
-        expected = profile.expected_posts.get(key, profile.unknown_board_posts)
+        expected = profile.post_estimate(key)
         if not _verified(target, host):
             unverified.append(WorkdayCandidate(index, target, key, host, "unverified", expected, rank))
             continue
@@ -124,7 +139,7 @@ def order_workday_candidates(indexed_targets, state, as_of, profile):
     # spend the remaining budget on the lowest-cost observed boards first.
     recovery[1:] = sorted(
         recovery[1:], key=lambda candidate: (
-            candidate.source_key not in profile.expected_posts, candidate.expected_posts,
+            not profile.has_cost_evidence(candidate.source_key), candidate.expected_posts,
         ),
     )
     return [candidate for _, candidate in warm] + recovery + unverified
@@ -224,7 +239,7 @@ class WorkdayAdmission(WorkdayThrottle):
             # Return to measured cost priority after the rotated opportunity.
             rest.sort(key=lambda candidate: (
                 candidate.tier == "unverified",
-                candidate.source_key not in self.profile.expected_posts,
+                not self.profile.has_cost_evidence(candidate.source_key),
                 candidate.expected_posts,
                 candidate.rotation_rank,
             ))

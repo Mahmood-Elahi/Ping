@@ -198,6 +198,17 @@ def mark_collection_changed(
         )
 
 
+def stop_repeated_page_after_total_change(
+    metadata: SourceScanMetadata, *, offset: int, count: int
+) -> bool:
+    """Keep independently observed total drift visible to the restart helper."""
+    if not metadata.get("total_count_changed"):
+        return False
+    mark_collection_changed(metadata, offset=offset, overlap_count=count)
+    finish_changed(metadata, terminal_evidence="repeated_page_after_total_change")
+    return True
+
+
 def collection_mutation_evidence(metadata: SourceScanMetadata) -> dict[str, Any] | None:
     """Summarize a changed traversal without retaining IDs or response bodies."""
     if not metadata.get("collection_changed_during_scan"):
