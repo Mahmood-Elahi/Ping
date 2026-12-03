@@ -213,8 +213,11 @@ def test_intuitive_exact_live_candidate_is_effective_in_both_production_layers()
     assert sum(row["name"] == "Intuitive Surgical" for row in _yaml(REGISTRY)["target_companies"]) == 1
 
 
-def test_shopify_unchanged_and_batch1_live_closeout_is_durable() -> None:
-    production = _rows(REGISTRY, "target_companies")
+def test_shopify_historical_row_and_batch1_live_closeout_are_durable() -> None:
+    from scripts.validate_certified_recovery_activation import before_portfolio_activation
+
+    prior = before_portfolio_activation("config/target_companies.yaml", REGISTRY.read_bytes())
+    production = {row["name"]: row for row in yaml.safe_load(prior)["target_companies"]}
     batch1 = {row["company"]: row for row in _yaml(BATCH1)["companies"]}
 
     assert production["Shopify"] == {"name": "Shopify", "platform": "shopify"}

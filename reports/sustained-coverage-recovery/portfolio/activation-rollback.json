@@ -1,0 +1,36 @@
+{
+  "files": {
+    "config/target_companies.yaml": {
+      "before_sha256": "5023c49994c258de5e6a9cfbc2f7f13a7b3e732a2da3a34f3a87f29597d3ecd6",
+      "after_sha256": "7cd9077b3422752e7bd1bd80953790f658d61f6bc4f33730fc55711859ba2617",
+      "rows": {
+        "Twilio": {
+          "before": "  - name: Twilio\n    platform: greenhouse\n    slug: twilio\n",
+          "after": "  - name: Twilio\n    platform: greenhouse\n    slug: twilio\n    source_scope: default\n    endpoint_variant: boards_api_v1_strict\n    allowed_apply_hosts:\n    - job-boards.greenhouse.io\n    max_pages: 1\n    max_jobs: 10000\n    max_response_bytes: 3000000\n"
+        },
+        "Shopify": {
+          "before": "  - name: Shopify\n    platform: shopify\n",
+          "after": "  - name: Shopify\n    platform: shopify\n    source_scope: default\n    endpoint_variant: react_router_careers_roles_v1\n"
+        },
+        "SpaceX": {
+          "before": "  - name: SpaceX\n    platform: greenhouse\n    careers_url: https://www.spacex.com/careers/\n    source_identity_regex: SpaceX\n    allowed_apply_hosts:\n    - boards.greenhouse.io\n    original_workbook_rank: 14\n    max_pages: 1\n    max_jobs: 20\n    max_response_bytes: 3000000\n    slug: spacex\n    search_url: https://boards.greenhouse.io/spacex\n",
+          "after": "  - name: SpaceX\n    platform: greenhouse\n    careers_url: https://www.spacex.com/careers/\n    source_identity_regex: SpaceX\n    allowed_apply_hosts:\n    - boards.greenhouse.io\n    original_workbook_rank: 14\n    max_pages: 1\n    max_jobs: 10000\n    max_response_bytes: 5000000\n    apply_url_template: https://boards.greenhouse.io/spacex/jobs/{id}?gh_jid={id}\n    slug: spacex\n    search_url: https://boards.greenhouse.io/spacex\n    source_scope: default\n    endpoint_variant: boards_api_v1_strict\n"
+        },
+        "Deliveroo": {
+          "before": "  - name: Deliveroo\n    platform: public_json\n    careers_url: https://careers.deliveroo.co.uk/\n    endpoint_url: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles\n    endpoint_variant: wordpress_roles_v1\n    allowed_apply_hosts:\n    - careers.deliveroo.co.uk\n    original_workbook_rank: 220\n    page_size: 20\n    max_pages: 9\n    max_jobs: 20000\n    max_response_bytes: 3000000\n    evidence_source: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles\n    evidence_confidence: high\n    evidence_timestamp: '2026-09-28T00:00:00+00:00'\n",
+          "after": "  - name: Deliveroo\n    platform: public_json\n    careers_url: https://careers.deliveroo.co.uk/\n    endpoint_url: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles\n    endpoint_variant: wordpress_roles_v1\n    allowed_apply_hosts:\n    - careers.deliveroo.co.uk\n    original_workbook_rank: 220\n    page_size: 20\n    max_pages: 16\n    max_jobs: 20000\n    max_response_bytes: 3000000\n    evidence_source: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles\n    evidence_confidence: high\n    evidence_timestamp: '2026-09-28T00:00:00+00:00'\n"
+        }
+      }
+    },
+    "config/company_careers_reliability_repairs_v1.yaml": {
+      "before_sha256": "8c6428a10a1f266d9bdf524360bf7e2f89a99f34c93710d2fb5ae0c2cdbbf8db",
+      "after_sha256": "006b1fa571033fb4ea1055d1f935e7a21e3c4adcad8a4156657ea471cb536729",
+      "rows": {
+        "Deliveroo": {
+          "before": "  - name: Deliveroo\n    platform: public_json\n    careers_url: https://careers.deliveroo.co.uk/\n    endpoint_url: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles\n    endpoint_variant: wordpress_roles_v1\n    allowed_apply_hosts:\n      - careers.deliveroo.co.uk\n    original_workbook_rank: 220\n    page_size: 20\n    max_pages: 9\n    max_jobs: 20000\n    max_response_bytes: 3000000\n    evidence_source: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles\n    evidence_confidence: high\n    evidence_timestamp: '2026-09-28T00:00:00+00:00'\n",
+          "after": "  - name: Deliveroo\n    platform: public_json\n    careers_url: https://careers.deliveroo.co.uk/\n    endpoint_url: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles\n    endpoint_variant: wordpress_roles_v1\n    allowed_apply_hosts:\n      - careers.deliveroo.co.uk\n    original_workbook_rank: 220\n    page_size: 20\n    max_pages: 16\n    max_jobs: 20000\n    max_response_bytes: 3000000\n    evidence_source: https://careers.deliveroo.co.uk/wp-json/wp/v2/roles\n    evidence_confidence: high\n    evidence_timestamp: '2026-09-28T00:00:00+00:00'\n"
+        }
+      }
+    }
+  }
+}

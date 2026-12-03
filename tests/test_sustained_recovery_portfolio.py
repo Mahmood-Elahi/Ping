@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 
+from scripts import validate_certified_recovery_activation as activation
 from scripts.prepare_workday_admission_profile import prepare
 from src.scraper.company_careers.adapters import atlassian, eightfold, icims
 from src.scraper.company_careers.adapters import sap_successfactors as sf
@@ -140,17 +141,24 @@ def test_deliveroo_receipt_covers_exact_candidate():
     assert receipt["request_budget_respected"] and receipt["requests_started"] == 11
 
 
-def test_staged_activation_changes_match_reviews_and_leave_other_sources_intact(tmp_path, monkeypatch, candidate):
+def test_applied_activation_matches_reviews_and_leaves_other_sources_intact(tmp_path, monkeypatch, candidate):
+    applied = {target.source_scope_key: target for target in load_target_companies(apply_reliability_repairs=True)}
     config = tmp_path / "config"
     config.mkdir()
     registry_path, overlay_path = (config / Path(path).name for path in (
         registry.DEFAULT_REGISTRY_PATH, registry.DEFAULT_RELIABILITY_REPAIRS_PATH,
     ))
-    for original, copy in (
-        (registry.DEFAULT_REGISTRY_PATH, registry_path),
-        (registry.DEFAULT_RELIABILITY_REPAIRS_PATH, overlay_path),
+    active_files = {}
+    for original, relative_path, copy in (
+        (registry.DEFAULT_REGISTRY_PATH, activation.REGISTRY, registry_path),
+        (registry.DEFAULT_RELIABILITY_REPAIRS_PATH, "config/company_careers_reliability_repairs_v1.yaml", overlay_path),
     ):
-        copy.write_bytes(Path(original).read_bytes())
+        raw = Path(original).read_bytes()
+        previous = activation.before_portfolio_activation(relative_path, raw)
+        assert previous != raw
+        assert activation.before_portfolio_activation(relative_path, raw + b"\n") == raw + b"\n"
+        active_files[copy] = raw
+        copy.write_bytes(previous)
     monkeypatch.setattr(registry, "DEFAULT_REGISTRY_PATH", str(registry_path))
     monkeypatch.setattr(registry, "DEFAULT_RELIABILITY_REPAIRS_PATH", str(overlay_path))
 
@@ -165,6 +173,8 @@ def test_staged_activation_changes_match_reviews_and_leave_other_sources_intact(
         patch = REPORTS / f"portfolio/{name}-activation.patch"
         subprocess.run(["git", "apply", str(patch)], cwd=tmp_path, check=True)
     patched = roster()
+    assert patched == applied
+    assert all(path.read_bytes() == raw for path, raw in active_files.items())
     assert len(baseline) == len(patched) == 533
     assert {key for key in baseline if baseline[key] != patched[key]} == {f"{name}::default" for name in staged}
 

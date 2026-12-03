@@ -13,6 +13,8 @@ sys.path.insert(0, str(ROOT))
 REGISTRY = "config/target_companies.yaml"
 PROOF = ROOT / "reports/recovery-2026-11-26/verified-activation.json"
 PROOF_SHA256 = "e2731d8efe19a6286684dd909f7a667a59e115fd513e1386efe8464476ed68f2"
+PORTFOLIO_ROLLBACK = ROOT / "reports/sustained-coverage-recovery/portfolio/activation-rollback.json"
+PORTFOLIO_ROLLBACK_SHA256 = "cf8afb6225c8d77fd366777826cf3b5c1d915ca3ee8c10160a47a47b57817dc6"
 
 FRESHNESS_REVISION = ROOT / "reports/posting-freshness/runtime-reversal.json"
 FRESHNESS_REVISION_SHA256 = "86717075ba800f91099696d78c8c73a76a9c41380f71e758795e30ff7ba841f3"
@@ -40,8 +42,32 @@ def proof():
     return json.loads(raw)
 
 
+@lru_cache(maxsize=1)
+def portfolio_rollback():
+    raw = PORTFOLIO_ROLLBACK.read_bytes()
+    if digest(raw) != PORTFOLIO_ROLLBACK_SHA256:
+        raise ValueError("Coverage activation rollback record changed")
+    return json.loads(raw)["files"]
+
+
+def before_portfolio_activation(path, raw):
+    """Reverse the four-source activation only from its exact reviewed files."""
+    record = portfolio_rollback().get(path)
+    if record is None or digest(raw) != record["after_sha256"]:
+        return raw
+    for row in record["rows"].values():
+        after = row["after"].encode()
+        if raw.count(after) != 1:
+            raise ValueError(f"Coverage activation cannot restore an exact row in {path}")
+        raw = raw.replace(after, row["before"].encode(), 1)
+    if digest(raw) != record["before_sha256"]:
+        raise ValueError(f"Coverage activation rollback hash mismatch: {path}")
+    return raw
+
+
 def before_activation(path, raw):
     """Recover historical input bytes only from an exact recognized revision."""
+    raw = before_portfolio_activation(path, raw)
     for revision, expected_hash in (
         (RETENTION_REVISION, RETENTION_REVISION_SHA256),
         (FRESHNESS_REVISION, FRESHNESS_REVISION_SHA256),
@@ -77,6 +103,16 @@ def before_activation(path, raw):
 
 def predecessor_registry(payload):
     """Accept an exact prior or activated row and preserve unrelated rows."""
+    portfolio = {
+        name: (yaml.safe_load(row["before"])[0], yaml.safe_load(row["after"])[0])
+        for name, row in portfolio_rollback()[REGISTRY]["rows"].items()
+    }
+    current = {row["name"]: row for row in payload["target_companies"] if row["name"] in portfolio}
+    if all(current.get(name) == after for name, (_, after) in portfolio.items()):
+        payload = {**payload, "target_companies": [
+            portfolio[row["name"]][0] if row["name"] in portfolio else row
+            for row in payload["target_companies"]
+        ]}
     changes = {
         name: (yaml.safe_load(case["before"])[0], yaml.safe_load(case["after"])[0])
         for name, case in proof()["sources"].items() if case["registry_edit"]
@@ -98,7 +134,7 @@ def validate():
     from src.scraper.company_careers.student_roles import configure_student_targets
 
     record = proof()
-    raw = (ROOT / REGISTRY).read_bytes()
+    raw = before_portfolio_activation(REGISTRY, (ROOT / REGISTRY).read_bytes())
     if digest(raw) != record["registry_after_sha256"]:
         raise ValueError("Certified registry bytes changed")
     before_activation(REGISTRY, raw)

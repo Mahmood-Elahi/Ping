@@ -2,10 +2,11 @@
 
 [Current 533-source ledger](recovery-ledger.csv) · [Run history and original baseline](../REPORT.md) · [Initial bounded receipts](bounded-results.json) · [Follow-up bounded receipts](additional-bounded-results.json)
 
-Seven sources passed strict, non-persistent verification. Four staged patches
-reproduce the exact effective configurations exercised by those checks. The
-regression suite applies the four patches to a temporary copy of the registry
-and overlay, compares all 533 effective contracts, and reverses the patches.
+Seven sources passed strict, non-persistent verification. The review branch
+applies four exact configuration patches. The regression suite restores the
+prior registry and overlay using the [sealed rollback](activation-rollback.json),
+reapplies the patches, and compares all 533 effective contracts with the
+checked-in configuration and the reviewed canary targets.
 
 | Source | Strict receipt | Activation and rollback |
 |---|---:|---|
@@ -86,27 +87,11 @@ page has been identified and its application-route check remains pending.
 
 ## Approval and rollout
 
-1. Approve the four activation patches and the tested adapter commits for
-   merge. Apply both Deliveroo hunks together. Record old and new health keys
-   for changed contracts and preserve the exact rollbacks. Shopify keeps the
-   canonical careers route and `default` scope. Reconcile any overlapping old
-   and new posting UUIDs exactly. Validate the 533-source effective registry
-   with strict offline onboarding. Keep the Workday flag disabled.
-
-   ```bash
-   git apply --check reports/sustained-coverage-recovery/portfolio/*-activation.patch
-   git apply reports/sustained-coverage-recovery/portfolio/*-activation.patch
-   python scripts/validate_source_integrity.py --strict-onboarding --retained-pattern __no_retained_coverage__
-   ```
-
-   Add the exact registry and overlay reversal to the historical activation
-   validators in the promotion change. The staged patches have been checked
-   against the effective registry and canary targets. The historical registry
-   validators still need the promotion reversal registered before the full
-   suite can pass with those patches applied. Verify the frozen predecessor
-   hashes and submit the applied config changes with the adapter commits for
-   CI and review. Merge after approval and use the next normal production
-   workflow run to deploy and verify it.
+1. Review the four applied patches, including both Deliveroo hunks, and the
+   registered rollback hashes. Shopify keeps the canonical careers route and
+   `default` scope. Reconcile overlapping old and new posting UUIDs exactly.
+   Keep the Workday flag disabled. Merge after approval and use the next
+   normal production workflow run to deploy and verify the change.
 2. Verify the seven exact source keys, jobs, inventory and terminal evidence on
    the first normal scheduled run after approval. Record Amazon's term and
    request outcome if it fails again. For the remaining external cohorts, use
@@ -147,3 +132,10 @@ page has been identified and its application-route check remains pending.
    scheduled baseline 429s, or a drop of over ten COMPLETE sources. Track the
    objective across three consecutive scheduled runs at 400/533 or higher,
    with 410 as the operating target.
+
+## Known baseline test failure
+
+`ParentSourcePersistenceTests.test_26b_dashboard_does_not_read_child_brand_raw_data`
+fails on the #440 baseline and the pre-activation review branch. The test
+rejects any `raw_data` substring in the dashboard projection. The existing
+query includes the scalar JSON projection `posting_date_basis:raw_data->>posting_date_basis`.
