@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 
 import requests
 
+from src.scraper.company_careers.acquisition_reporting import TRANSPORT_ERRORS
+
 
 HOST = re.compile(r"[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com")
 LISTING = re.compile(r"/wday/cxs/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/jobs")
@@ -111,6 +113,7 @@ class WorkdayListingSession(requests.Session):
         self.rejection_deadline = None
         self.telemetry = None
         self.telemetry_source = None
+        self.acquisition_observer = None
 
     def send_admitted(self, request, **kwargs):
         """Dispatch one admitted request, including redirect hops re-entering send()."""
@@ -153,6 +156,7 @@ class WorkdayListingSession(requests.Session):
         elapsed = None
         delay = None
         retry_at = None
+        transport_failed = False
         try:
             response = self.send_admitted(request, **kwargs)
             if receipt is not None:
@@ -175,14 +179,31 @@ class WorkdayListingSession(requests.Session):
                 retry_at = limit.retry_at
                 raise limit
             return response
+        except TRANSPORT_ERRORS:
+            transport_failed = True
+            raise
         finally:
             if receipt is not None:
                 request.deregister_hook("response", observe_headers)
                 self._observe_post(
                     receipt, response if response is not None else observed_response, elapsed, delay, retry_at,
                 )
+            if self.acquisition_observer is not None:
+                try:
+                    physical_response = response if response is not None else observed_response
+                    self.acquisition_observer(
+                        "post", physical_response.status_code if physical_response is not None else None,
+                        transport_failed, receipt is not None,
+                    )
+                except Exception:
+                    pass
 
     def _observe_deferral(self, host, reason, limit):
+        if self.acquisition_observer is not None:
+            try:
+                self.acquisition_observer("request_deferral", reason)
+            except Exception:
+                pass
         if self.telemetry is not None:
             self.telemetry.emit(
                 "workday_deferral", source=self.telemetry_source, host_id=self.telemetry.host_id(host),

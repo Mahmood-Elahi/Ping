@@ -1,0 +1,202 @@
+{
+  "base_revision": "79ae4a8f1807410c3387ee5f8aaa5b16a302e588",
+  "purpose": "Restore exact pre-A2 runtime bytes for historical evidence verification",
+  "files": {
+    "scripts/public_ci_report.py": {
+      "original_sha256": "bc8b87b7d38a95f045e3ad1164534aa9ff9ac145fd8819400caa0e29d1f1e37b",
+      "patched_sha256": "cac179ff2de8f42fa3970723fe3b6e7e44ebeee89ae8f46d73f1b97c5cf11243",
+      "reverse_edits": [
+        [
+          21,
+          25,
+          ""
+        ],
+        [
+          194,
+          197,
+          ""
+        ],
+        [
+          319,
+          379,
+          ""
+        ],
+        [
+          389,
+          392,
+          ""
+        ]
+      ]
+    },
+    "scripts/run_public_ci_step.py": {
+      "original_sha256": "0a7756f3b80a26581c6b892ea2ce3ebb9a99542f9ae0ba29c9ab127fbc6ad99c",
+      "patched_sha256": "fa8f4dbb72477504c3e9b268bfd8526ee3329df6bcafa60d6e86775897a2c0d5",
+      "reverse_edits": [
+        [
+          170,
+          174,
+          ""
+        ],
+        [
+          215,
+          220,
+          ""
+        ],
+        [
+          222,
+          223,
+          ""
+        ],
+        [
+          239,
+          240,
+          ""
+        ],
+        [
+          261,
+          263,
+          ""
+        ],
+        [
+          309,
+          310,
+          ""
+        ],
+        [
+          390,
+          410,
+          ""
+        ],
+        [
+          414,
+          415,
+          ""
+        ],
+        [
+          512,
+          526,
+          "    events, rejected = _read_public_events(report_path)\n    renderer = _PublicReportRenderer(\n        events,\n        rejected,\n        wrapper_runtime_seconds=time.monotonic() - wrapper_started,\n    )\n    renderer.print_log()\n    renderer.append_job_summary(\n        os.environ.get(\"GITHUB_STEP_SUMMARY\"),\n        return_code=result.returncode,\n    )\n"
+        ]
+      ]
+    },
+    "scripts/update_student_dashboard.py": {
+      "original_sha256": "a73e76c46bdc5daa825d1ee29140afc2b09465aff70385f5368ca422306b27f2",
+      "patched_sha256": "61713a379660067f0d4c68eb372bcedb5f13674f86b6b6cea8c4959198709081",
+      "reverse_edits": [
+        [
+          336,
+          337,
+          ""
+        ],
+        [
+          345,
+          346,
+          "        workday_telemetry=WorkdayTelemetry(reporter.emit) if reporter.enabled else None,\n"
+        ],
+        [
+          352,
+          371,
+          "        with reporter.stage(\"company_scanning\"):\n            pipeline.search_jobs()\n            report = pipeline.company_careers_report\n            summary = pipeline.company_careers_summary\n            if report is None or summary is None:\n                raise RuntimeError(\"The company-careers pipeline did not expose its scan report\")\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/scanner.py": {
+      "original_sha256": "8ecbd5acfaf4245e083bcfd443c49e8e44c30eb278791926600d6c05d68de93a",
+      "patched_sha256": "1614fb93e62ed7536d85f9c4393b972782242510ac3f026259cd0dd767751d65",
+      "reverse_edits": [
+        [
+          363,
+          366,
+          ""
+        ],
+        [
+          381,
+          382,
+          "                    results[index] = self._observe_result(result)\n"
+        ],
+        [
+          478,
+          483,
+          "    def _observe_result(self, result: CompanyScanResult) -> CompanyScanResult:\n"
+        ],
+        [
+          620,
+          627,
+          ""
+        ],
+        [
+          695,
+          700,
+          ""
+        ],
+        [
+          823,
+          825,
+          ""
+        ],
+        [
+          901,
+          903,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_telemetry.py": {
+      "original_sha256": "7febe9202d368b0524331c42a5cac8e622fb5194eb98a5c7e1e5cdb12f90517b",
+      "patched_sha256": "12470e2622acb2e7e5e5e23c846cd517e49338df002cf3139ca8b9aeec975145",
+      "reverse_edits": [
+        [
+          7,
+          8,
+          ""
+        ],
+        [
+          16,
+          17,
+          ""
+        ],
+        [
+          18,
+          43,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_throttle.py": {
+      "original_sha256": "74caab06beae94f6c1f639f707169d91e7af7b915749cf9fcf7f02ea46fc063a",
+      "patched_sha256": "a5ee3c735d130ea2b443a58cd356bca01b436e26e364312fc65a9da0cf10c9c3",
+      "reverse_edits": [
+        [
+          9,
+          11,
+          ""
+        ],
+        [
+          115,
+          116,
+          ""
+        ],
+        [
+          158,
+          159,
+          ""
+        ],
+        [
+          181,
+          184,
+          ""
+        ],
+        [
+          190,
+          199,
+          ""
+        ],
+        [
+          201,
+          206,
+          ""
+        ]
+      ]
+    }
+  }
+}

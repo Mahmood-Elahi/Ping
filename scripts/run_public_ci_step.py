@@ -168,6 +168,10 @@ class _PublicReportRenderer:
             (event for event in reversed(events) if event["type"] == "scan_summary"),
             None,
         )
+        self.acquisition = next(
+            (event for event in reversed(events) if event["type"] == "acquisition_summary"),
+            None,
+        )
         self.authoritative = next(
             (event for event in reversed(events) if event["type"] == "authoritative_coverage"),
             None,
@@ -209,8 +213,14 @@ class _PublicReportRenderer:
     def print_log(self) -> None:
         for event in self.events:
             self._print_event(event)
+        if self.acquisition is None and (
+            self.scan_summary or self.companies or self.workday_sources
+            or any(e["type"] == "stage" and e["stage"] == "company_scanning" for e in self.events)
+        ):
+            print("Ping report: Acquisition-stage summary unavailable.", flush=True)
         if self.workday_sources:
             print(f"Ping report: Workday telemetry totals: {self._workday_totals()}.", flush=True)
+            print("Ping report: Legacy Workday adapter_attempted counts non-skipped outcome rows.", flush=True)
             for host_id, statuses in sorted(self.workday_host_status.items()):
                 print(
                     f"Ping report: Workday host {host_id}: physical_posts={sum(statuses.values())}, "
@@ -227,6 +237,7 @@ class _PublicReportRenderer:
                 f"failed={counts['failed']}; unattempted companies were not classified.",
                 flush=True,
             )
+            print("Ping report: Legacy attempted counts represented terminal results.", flush=True)
         if not any(event["type"] == "run_summary" for event in self.events):
             print(
                 "Ping report: Total execution time before exit: "
@@ -248,6 +259,8 @@ class _PublicReportRenderer:
             if event_type == "workday_result":
                 payload["physical_posts"] = self.workday_posts[event["source"]]
             print(f"Ping report: Workday telemetry {json.dumps(payload, separators=(',', ':'))}", flush=True)
+        elif event_type == "acquisition_summary":
+            print(f"Ping report: Acquisition {json.dumps(event, separators=(',', ':'))}", flush=True)
         elif event_type == "authoritative_coverage":
             print(f"Ping report: Authoritative coverage: {self._authoritative_totals()}.", flush=True)
         elif event_type == "run_start":
@@ -294,6 +307,7 @@ class _PublicReportRenderer:
                 f"coverage_health={event['coverage_health']}.",
                 flush=True,
             )
+            print("Ping report: Legacy attempted counts represented terminal results.", flush=True)
             print(
                 "Ping report: Job totals: "
                 f"fetched={event['jobs_fetched']}, normalized={event['normalized_jobs']}, "
@@ -374,10 +388,31 @@ class _PublicReportRenderer:
                     "- Unattempted companies were not classified.",
                 ]
             )
+        if self.scan_summary or self.companies:
+            lines.append("- Legacy attempted counts represented terminal results.")
+        if self.acquisition is not None:
+            report = self.acquisition
+            scope = "completed scan" if report["scan_finished"] else "observed through interruption"
+            lines.append(f"- Acquisition v{report['acquisition_version']} ({scope})")
+            for label, group in (("All sources", "all_sources"), ("Workday", "workday")):
+                counts = ", ".join(
+                    f"{key}={value if value is not None else 'unavailable'}"
+                    for key, value in report[group].items()
+                )
+                lines.append(f"  - {label} ({counts})")
+            posts = report["workday_listing_posts"]
+            counts = (
+                ", ".join(f"{key}={value}" for key, value in posts.items())
+                if posts is not None else "unavailable"
+            )
+            lines.append(f"  - Metered Workday listing POSTs ({counts})")
+        elif self.scan_summary or self.companies or "company_scanning" in final_stages:
+            lines.append("- Acquisition-stage summary unavailable.")
         if self.authoritative is not None:
             lines.append(f"- Authoritative coverage ({self._authoritative_totals()})")
         if self.workday_sources:
             lines.append(f"- Workday telemetry ({self._workday_totals()})")
+            lines.append("- Legacy Workday adapter_attempted counts non-skipped outcome rows.")
         ranking = next(
             (event for event in reversed(self.events) if event["type"] == "ranking_summary"),
             None,
@@ -475,17 +510,20 @@ def run_stage(stage: str, command: list[str]) -> int:
         print(f"Ping CI: {label} failed (exit code 1).", file=sys.stderr, flush=True)
         return 1
 
-    events, rejected = _read_public_events(report_path)
-    renderer = _PublicReportRenderer(
-        events,
-        rejected,
-        wrapper_runtime_seconds=time.monotonic() - wrapper_started,
-    )
-    renderer.print_log()
-    renderer.append_job_summary(
-        os.environ.get("GITHUB_STEP_SUMMARY"),
-        return_code=result.returncode,
-    )
+    try:
+        events, rejected = _read_public_events(report_path)
+        renderer = _PublicReportRenderer(
+            events,
+            rejected,
+            wrapper_runtime_seconds=time.monotonic() - wrapper_started,
+        )
+        renderer.print_log()
+        renderer.append_job_summary(
+            os.environ.get("GITHUB_STEP_SUMMARY"),
+            return_code=result.returncode,
+        )
+    except Exception:
+        print("Ping report: Public reporting unavailable.", file=sys.stderr, flush=True)
     try:
         report_path.unlink()
     except OSError:

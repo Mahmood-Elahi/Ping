@@ -20,6 +20,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
+from src.acquisition_report_schema import (
+    ACQUISITION_VERSION, POST_COUNTS, SOURCE_COUNTS,
+)
+
 
 PUBLIC_REPORT_PATH_VARIABLE = "PING_PUBLIC_REPORT_PATH"
 REPORT_VERSION = 1
@@ -188,6 +192,9 @@ _EVENT_FIELDS = {
         {"v", "type", "new_jobs", "active_jobs", "companies"}
     ),
     "run_summary": frozenset({"v", "type", "runtime_seconds"}),
+    "acquisition_summary": frozenset(
+        {"v", "type", "acquisition_version", "scan_finished", "all_sources", "workday", "workday_listing_posts"}
+    ),
     "authoritative_coverage": frozenset(
         {
             "v", "type", "configured_sources", "authoritative_sources",
@@ -310,6 +317,66 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
     return event
 
 
+def _valid_acquisition_summary(event: dict[str, Any]) -> bool:
+    if (
+        type(event["acquisition_version"]) is not int
+        or event["acquisition_version"] != ACQUISITION_VERSION
+        or type(event["scan_finished"]) is not bool
+    ):
+        return False
+    for group in ("all_sources", "workday"):
+        counts = event[group]
+        if not isinstance(counts, dict) or counts.keys() != set(SOURCE_COUNTS):
+            return False
+        if any(value is not None and _safe_count(value) is None for value in counts.values()):
+            return False
+        if any(counts[key] is None for key in (
+            "configured", "represented", "authoritative_complete", "internally_deferred",
+            "recovery_overflow", "stored_cooldown", "provider_hold", "other_internal_deferral",
+        )):
+            return False
+        configured, represented = counts["configured"], counts["represented"]
+        if represented > configured or (event["scan_finished"] and represented != configured):
+            return False
+        if any(value is not None and value > configured for value in counts.values()):
+            return False
+        if counts["authoritative_complete"] > represented:
+            return False
+        selected, invoked = counts["selected"], counts["adapter_invoked"]
+        enumerated = counts["enumeration_completed"]
+        confirmed, unknown = counts["enumeration_confirmed"], counts["enumeration_unavailable"]
+        if selected is None:
+            if any(value is not None for value in (invoked, enumerated, confirmed, unknown)):
+                return False
+        elif not (
+            invoked is not None and confirmed is not None and unknown is not None
+            and confirmed + unknown <= invoked <= selected <= configured
+            and enumerated == (None if unknown else confirmed)
+        ):
+            return False
+    all_sources, workday = event["all_sources"], event["workday"]
+    if any(
+        workday[key] is not None and all_sources[key] is not None and workday[key] > all_sources[key]
+        for key in SOURCE_COUNTS
+    ):
+        return False
+    posts = event["workday_listing_posts"]
+    if posts is None:
+        return True
+    return (
+        isinstance(posts, dict)
+        and posts.keys() == set(POST_COUNTS)
+        and all(_safe_count(value) is not None for value in posts.values())
+        and workday["adapter_invoked"] is not None
+        and posts["sources"] <= min(workday["adapter_invoked"], posts["requests"])
+        and posts["http_429"] <= posts["provider_failures"] <= posts["http_responses"]
+        and posts["http_responses"] + posts["unresolved"] <= posts["requests"]
+        and posts["transport_failures"] + posts["unresolved"] <= posts["requests"]
+        and posts["http_responses"] + posts["transport_failures"] + posts["unresolved"] >= posts["requests"]
+        and bool(posts["requests"]) == bool(posts["sources"])
+    )
+
+
 def validate_public_event(value: Any) -> dict[str, Any] | None:
     """Return a canonical event or ``None`` without echoing rejected input."""
 
@@ -320,6 +387,9 @@ def validate_public_event(value: Any) -> dict[str, Any] | None:
         return None
     if event_type in WORKDAY_EVENT_TYPES:
         return _validate_workday_event(event_type, dict(value))
+    if event_type == "acquisition_summary":
+        event = dict(value)
+        return event if event.keys() == _EVENT_FIELDS[event_type] and _valid_acquisition_summary(event) else None
     expected_fields = _EVENT_FIELDS.get(event_type)
     if expected_fields is None or frozenset(value) != expected_fields:
         return None

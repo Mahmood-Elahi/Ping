@@ -175,6 +175,57 @@ content, credentials, endpoints, job descriptions, or candidate data. The
 workflow uploads no diagnostic artifacts and deletes its temporary credentials,
 private logs, and reporting sidecars in an always-run cleanup step.
 
+### Acquisition-stage summary
+
+The scheduled dashboard's public CI report emits an additive
+`acquisition_summary` event with `acquisition_version: 1`. The existing
+`scan_summary.attempted_companies` field, its rendered `attempted` label, and
+the dashboard console's `Sources attempted:` line count represented terminal
+results, including synthetic skips. The legacy
+Workday `adapter_attempted` label counts non-skipped outcome rows. Legacy
+report fields, receipt formats, and terminal coverage classifications are
+retained for existing consumers. The new summary reads as follows.
+
+| Field | Counting rule |
+|---|---|
+| `all_sources`, `workday` | The effective dashboard roster and its Workday subset. A source is one configured binding slot. |
+| `configured`, `represented` | Input roster slots and slots with a terminal scanner result, respectively. A finished scan has one terminal result per slot, including synthetic outcomes. |
+| `selected` | Slots assigned to a scan queue after legacy recovery overflow. Active stored cooldown, manual review, and unsupported routes can still prevent invocation. |
+| `adapter_invoked` | Distinct slots whose adapter call was entered, after cooldown and adapter/session setup. |
+| `enumeration_confirmed` | Distinct slots that returned metadata with independent terminal and accounting evidence before the central authority gate. The observation uses a copy and the existing terminal-evidence rules. A traversal can meet this criterion and fail source identity or authority review. |
+| `enumeration_unavailable` | Invoked slots whose traversal boundary could not be established, including adapters with no adequate terminal or explicit partial evidence and calls interrupted before returning that evidence. |
+| `enumeration_completed` | Exact completion count when all invoked slots have an observed traversal outcome. A positive `enumeration_unavailable` makes the exact count `null`; `enumeration_confirmed` supplies the observed lower bound. |
+| `authoritative_complete` | Terminal results accepted by the existing `authoritative_for_absence` predicate. |
+| `internally_deferred` | Distinct slots with any observed internal deferral. These include overflow, stored cooldown, admission backpressure, provider hold, and other existing internal deferrals. |
+| `recovery_overflow`, `stored_cooldown` | Synthetic pre-adapter overflow results and terminal skips due to persisted active cooldown, respectively. |
+| `request_admission_backpressure`, `provider_hold`, `other_internal_deferral` | Cross-host admission pause, request held by an existing host/source provider deadline, and other contained internal skips, respectively. A hold differs from receiving a new physical 429. |
+| `http_response`, `provider_failure`, `transport_failure` | Distinct slots with a witnessed managed Workday HTTP response or a scanner-caught HTTP exception carrying a response, an observed HTTP 4xx/5xx response, or typed transport evidence (connection, timeout, body-stream or decode failure). These fields summarize observed evidence and can overlap. |
+| `unknown_failure_stage` | Distinct slots with a technical failure lacking typed stage evidence, or a managed dispatch that ended without a status or typed transport failure. Diagnostic text alone supplies no physical-response evidence. |
+| `workday_listing_posts.sources`, `.requests` | Distinct slots with at least one admitted dispatch and the total number of admitted dispatches across their managed Workday CXS listing POSTs. Dispatch is observed at the Requests call boundary. Provider receipt is independently evidenced only by a response. |
+| `workday_listing_posts.http_responses`, `.http_429`, `.provider_failures`, `.transport_failures`, `.unresolved` | Counts of managed dispatches with a status, status 429, status 400–599, typed transport failure, or neither a status nor typed failure, respectively. A body-read failure can follow observed headers and count in both response and transport totals. |
+| `scan_finished` | The scan returned its terminal coverage report. If false, the record is an observed prefix and preserves the planned selection count. A hard stop can prevent emission of the acquisition summary altogether. |
+
+The managed POST channel excludes Workday detail/identity GETs, non-CXS
+traffic, other adapters, browser traffic, and lower-level connection attempts.
+It reuses existing listing receipts for sequence, timing, and per-source
+correlation without publishing URLs, request bodies, header values, or
+exception text. A report with adequate channel observation and no dispatch
+shows zero. The channel is `null` when unavailable, including an absent
+Workday roster, an uninstrumented Workday session, or lost request evidence.
+The optional process-isolated Workday lane retains its existing receipts and
+terminal accounting. The new summary reports Workday selection, invocation,
+enumeration, and transport totals as unavailable for that lane. When reporting
+collection or rendering fails, the legacy coverage event remains independently
+readable.
+
+Review two ordinarily scheduled, reconciled scans after any separately
+authorized rollout. Reconcile configured and represented slots, queue and
+deferral assignments, request sequence and HTTP status totals, and enumeration
+versus authority, accounting for explicit missingness. Check zero additional
+provider dispatches and no measurable acquisition slowdown outside baseline
+variation. Revert the reporting change for unsafe disclosure, broken rendering,
+ambiguous zeros, or measurable slowdown beyond baseline variation.
+
 ### Workday transport baseline
 
 The normal scheduled dashboard reports one `workday_post` receipt per admitted
