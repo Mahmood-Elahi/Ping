@@ -361,6 +361,9 @@ class CompanyCareersScanner:
             staged = {index for index, _ in (*workday_targets, *deferred)}
             indexed_targets = [pair for pair in indexed_targets if pair[0] not in staged]
         if self.workday_telemetry is not None:
+            self.workday_telemetry.start_acquisition(
+                self.targets, deferred, adaptive=bool(adaptive_candidates),
+            )
             try:
                 self.workday_telemetry.queue(
                     staged=workday_targets, shared=indexed_targets, deferred=deferred,
@@ -376,7 +379,7 @@ class CompanyCareersScanner:
                     adaptive_candidates, self.cooldown_states, self.as_of, self.timeout,
                     self.parent_source_mappings, scan_http_target.keywords, self.workday_telemetry,
                 ):
-                    results[index] = self._observe_result(result)
+                    results[index] = self._observe_result(result, index=index)
                 return
             # Keep this order at the physical provider boundary. Independent
             # adapters can still progress in the other workers.
@@ -473,7 +476,11 @@ class CompanyCareersScanner:
 
         return self._observe_result(self._scan_target(target, **options))
 
-    def _observe_result(self, result: CompanyScanResult) -> CompanyScanResult:
+    def _observe_result(
+        self, result: CompanyScanResult, *, index: int | None = None,
+    ) -> CompanyScanResult:
+        if self.workday_telemetry is not None:
+            self.workday_telemetry.observe_acquisition("terminal", result, index)
         if self.workday_telemetry is not None and result.target.platform == "workday":
             try:
                 self.workday_telemetry.result(result, self.cooldown_states)
@@ -611,6 +618,13 @@ class CompanyCareersScanner:
                     adapter_session.telemetry = self.workday_telemetry
                     adapter_session.telemetry_source = source
             clear_source_scan_metadata(adapter_session)
+            if self.workday_telemetry is not None and self.workday_telemetry.acquisition_enabled:
+                metered = target.platform == "workday" and isinstance(adapter_session, WorkdayListingSession)
+                if metered:
+                    adapter_session.acquisition_observer = lambda kind, *facts: (
+                        self.workday_telemetry.observe_acquisition(kind, target, *facts)
+                    )
+                self.workday_telemetry.observe_acquisition("invocation", target, metered)
             adapter_output = adapter(adapter_session, target, self.timeout)
             if isinstance(adapter_output, AdapterResult):
                 for job in adapter_output.jobs:
@@ -679,6 +693,11 @@ class CompanyCareersScanner:
                             stop_reason="inventory_accounting_mismatch",
                         )
                     scan_metadata.update(scan_complete=False, pagination_evidence_malformed=True)
+            if self.workday_telemetry is not None:
+                self.workday_telemetry.observe_acquisition(
+                    "enumeration_result", target, scan_metadata,
+                    len(inventory_items) if explicit_inventory else len(fetched_jobs),
+                )
             scan_metadata["original_configured_url"] = _configured_source_url(target)
             fetched_jobs = [
                 annotate_child_brand_metadata(job, self.parent_source_mappings)
@@ -802,6 +821,8 @@ class CompanyCareersScanner:
                 **_completion_result_fields(scan_metadata),
             )
         except requests.RequestException as exc:
+            if self.workday_telemetry is not None:
+                self.workday_telemetry.observe_acquisition("failure", target, exc)
             scan_metadata = (
                 adapter_exception_metadata(exc)
                 or source_scan_metadata(adapter_session)
@@ -878,6 +899,8 @@ class CompanyCareersScanner:
                 **_completion_result_fields(scan_metadata),
             )
         finally:
+            if self.workday_telemetry is not None and isinstance(adapter_session, WorkdayListingSession):
+                adapter_session.acquisition_observer = None
             if close_adapter_session and adapter_session is not None:
                 close = getattr(adapter_session, "close", None)
                 if callable(close):

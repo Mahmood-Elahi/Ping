@@ -5,6 +5,7 @@ from hashlib import sha256
 from math import isfinite
 from threading import Lock
 
+from src.scraper.company_careers.acquisition_reporting import AcquisitionObservations
 from src.scraper.company_careers.models import CoverageStatus
 from src.scraper.company_careers.source_cooldown import _parse_timestamp, source_health_key
 
@@ -13,7 +14,33 @@ class WorkdayTelemetry:
     def __init__(self, emit):
         self._emit = emit
         self._sources = {}
+        self._acquisition = None
         self._lock = Lock()
+
+    def start_acquisition(self, targets, overflow, *, adaptive):
+        self._acquisition = None
+        try:
+            self._acquisition = AcquisitionObservations(targets, overflow, adaptive=adaptive)
+        except Exception:
+            pass
+
+    @property
+    def acquisition_enabled(self):
+        return self._acquisition is not None
+
+    def observe_acquisition(self, method, *args):
+        acquisition = self._acquisition
+        if acquisition is not None:
+            try:
+                getattr(acquisition, method)(*args)
+            except Exception:
+                # A broken collector must never turn missing evidence into zero.
+                self._acquisition = None
+
+    def acquisition_summary(self, *, finished):
+        if self._acquisition is not None:
+            return self._acquisition.summary(finished=finished)
+        return None
 
     def emit(self, event_type, **fields):
         try:

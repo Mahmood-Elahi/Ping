@@ -334,6 +334,7 @@ def run_update(args: argparse.Namespace) -> int:
     else:
         with reporter.stage("google_sheets_initialization"):
             publisher = GoogleSheetsPublisher.from_env(now_factory=lambda: as_of)
+    telemetry = WorkdayTelemetry(reporter.emit) if reporter.enabled else None
     pipeline = build_pipeline(
         args,
         targets,
@@ -342,19 +343,32 @@ def run_update(args: argparse.Namespace) -> int:
         as_of,
         source_health,
         result_observer=reporter.company_result,
-        workday_telemetry=WorkdayTelemetry(reporter.emit) if reporter.enabled else None,
+        workday_telemetry=telemetry,
         workday_lane=workday_lane,
     )
 
     discovery_window_days = publisher.new_job_window_days if publisher is not None else None
     try:
         scan_started = time.monotonic()
-        with reporter.stage("company_scanning"):
-            pipeline.search_jobs()
-            report = pipeline.company_careers_report
-            summary = pipeline.company_careers_summary
-            if report is None or summary is None:
-                raise RuntimeError("The company-careers pipeline did not expose its scan report")
+        report = None
+        try:
+            with reporter.stage("company_scanning"):
+                pipeline.search_jobs()
+                report = pipeline.company_careers_report
+                summary = pipeline.company_careers_summary
+                if report is None or summary is None:
+                    raise RuntimeError("The company-careers pipeline did not expose its scan report")
+        finally:
+            if telemetry is not None:
+                try:
+                    acquisition = telemetry.acquisition_summary(
+                        finished=pipeline.company_careers_report is not None,
+                    )
+                    if acquisition is not None:
+                        reporter.emit("acquisition_summary", **acquisition)
+                except Exception:
+                    # A reporting failure cannot interrupt job or health persistence.
+                    pass
         for result in report.results:
             reporter.company_result(result)
         health = summary.get("scan_health_counts") or report.source_health_summary()
