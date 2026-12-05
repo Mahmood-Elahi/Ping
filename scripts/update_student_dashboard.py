@@ -201,6 +201,10 @@ def build_pipeline(
         result_observer=result_observer,
         workday_telemetry=workday_telemetry,
         workday_lane=workday_lane,
+        workday_recovery_identity_gate=(
+            not (args.audit or args.dry_run)
+            and os.environ.get("PING_WORKDAY_RECOVERY_IDENTITY_GATE") == "true"
+        ),
     )
     return JobSearchPipeline(
         keywords=student_search_query(args.include_new_grad),

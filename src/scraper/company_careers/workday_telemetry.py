@@ -17,10 +17,14 @@ class WorkdayTelemetry:
         self._acquisition = None
         self._lock = Lock()
 
-    def start_acquisition(self, targets, overflow, *, adaptive):
+    def start_acquisition(self, targets, overflow, *, adaptive, identity_blocked=None,
+                          recovery_admitted=()):
         self._acquisition = None
         try:
-            self._acquisition = AcquisitionObservations(targets, overflow, adaptive=adaptive)
+            self._acquisition = AcquisitionObservations(
+                targets, overflow, adaptive=adaptive, identity_blocked=identity_blocked,
+                recovery_admitted=recovery_admitted,
+            )
         except Exception:
             pass
 
@@ -49,7 +53,7 @@ class WorkdayTelemetry:
             # Telemetry must never affect an admission or a source result.
             pass
 
-    def queue(self, *, staged, shared, deferred, recovery_limit):
+    def queue(self, *, staged, shared, deferred, recovery_limit, identity_blocked=()):
         self._sources.clear()
         self._sequence = 0
         self._first_start = None
@@ -65,6 +69,10 @@ class WorkdayTelemetry:
                 source = index + 1
                 self._sources[id(target)] = source
                 self.emit("workday_queue", source=source, name=target.name, queue=queue, position=position)
+        for index, target in identity_blocked:
+            source = index + 1
+            self._sources[id(target)] = source
+            self.emit("workday_identity_exclusion", source=source, name=target.name)
 
     def source(self, target):
         return self._sources.get(id(target))
@@ -78,7 +86,9 @@ class WorkdayTelemetry:
         cooldown_until = None
         if result.status == CoverageStatus.COOLDOWN_SKIPPED and (
             result.stop_reason.startswith("workday_lane_")
-            or result.stop_reason in ("cooldown_active", "workday_recovery_deferred")
+            or result.stop_reason in (
+                "cooldown_active", "workday_recovery_deferred", "workday_recovery_identity_unavailable",
+            )
         ):
             outcome = "skipped"
             reason = result.stop_reason

@@ -16,6 +16,8 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+B1A_REVISION = ROOT / "reports/workday-recovery-identity-gate/runtime-reversal.json"
+B1A_REVISION_SHA256 = "55007f16f14052d2b17fc572f768e948e8fa65f81f4a624b9a4ee0a08164cd63"
 A2_REVISION = ROOT / "reports/a2-acquisition-reporting/runtime-reversal.json"
 A2_REVISION_SHA256 = "1a10e727559e41aa3bb2e5405b077ff89d20881856bcfe911b30cba7120d98f1"
 SUSTAINED_COVERAGE_REVISION = ROOT / "reports/sustained-coverage-recovery/adapter-runtime-reversal.json"
@@ -49,7 +51,7 @@ def certificate():
     return json.loads(raw)
 
 
-@lru_cache(maxsize=10)
+@lru_cache(maxsize=11)
 def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_SHA256):
     evidence = path.read_bytes()
     if digest(evidence) != expected_sha256:
@@ -59,6 +61,8 @@ def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_
 
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
+    b1a = recovery_revision(B1A_REVISION, B1A_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, b1a)
     a2 = recovery_revision(A2_REVISION, A2_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, a2)
     portfolio = recovery_revision(RECOVERY_PORTFOLIO_REVISION, RECOVERY_PORTFOLIO_SHA256)

@@ -226,6 +226,84 @@ provider dispatches and no measurable acquisition slowdown outside baseline
 variation. Revert the reporting change for unsafe disclosure, broken rendering,
 ambiguous zeros, or measurable slowdown beyond baseline variation.
 
+### Workday recovery identity gate
+
+`PING_WORKDAY_RECOVERY_IDENTITY_GATE=true` enables B1a for the legacy scheduled
+dashboard. An unset or false value leaves it off. The gate screens
+expired-cooldown recovery candidates for an active, authoritative Workday
+route and the adapter's exact configured employer, scope, site, tenant,
+HTTPS first-party evidence and approved apply-host binding. Eligible sources
+keep their existing order and the 16-slot cap. An exclusion receives a
+terminal skip with reason `workday_recovery_identity_unavailable`, zero
+requests, zero source-health writes and zero absence authority.
+
+An evaluated gate emits `acquisition_summary` v2 with `workday_recovery`
+counts for `identity_unavailable`, `identity_eligible`, `admitted`, `overflow`,
+and `admitted_contacted`. The first four describe the queue decision.
+`admitted_contacted` counts admitted sources with an observed managed listing
+POST and is `null` when the transport observation is unavailable. Existing
+fields retain their shape. `selected` accounts for exclusions and
+`internally_deferred` includes their terminal skips. The report reader
+accepts both versions. An unevaluated gate emits the original v1 event without
+the recovery group.
+
+Each excluded source emits `workday_identity_exclusion` and a skipped
+`workday_result` with the same run-local `source` number used by
+`workday_post`. Reconcile one queue or exclusion receipt and one terminal
+receipt per configured Workday source. Check exclusion IDs against listing
+dispatch IDs and reconcile the POST receipt counts and sequences with the
+acquisition summary. Missing or unreconciled dispatch observations display as
+unavailable, while a reconciled source with no dispatches shows zero. With
+the gate on, recovery overflow counts the eligible queue after identity
+exclusions. Reconcile the excluded sources and admission cutoff before
+comparing overflow with the legacy queue.
+
+With the gate off, a source missing identity can retrieve jobs and supply
+non-authoritative persistence input. It can also try bounded site discovery
+after a configured route returns 404 or 422. A mismatched binding detected
+in adapter preflight stops before requests. The C2 historical sample
+(#436–#441) observed zero managed listing contacts for missing-identity
+sources. Unmetered traffic and production jobs persisted from their scans
+were unmeasured. A configured discovery-only source with valid identity can
+also supply positive jobs if it acquires inventory. Review the possible loss
+of positive intake from excluded recovery candidates before separately
+authorizing activation.
+
+After merge, leave the flag off for a production smoke check on the next
+ordinary scheduled run. Verify the dashboard reaches its usual publication
+stages, reports acquisition v1, and reconciles the existing Workday queue,
+terminal and POST receipts. Record Workday and non-Workday COMPLETE, provider
+responses, and discovery-only intake as a disabled-path reference. Use #443
+as a historical reference with 370 authoritative COMPLETE (11 Workday and
+359 non-Workday), 13 Workday sources issuing 52 managed listing POSTs, and
+two HTTP 429 responses.
+
+After separately authorized activation, measure six normal scheduled runs.
+Keep identity repairs and non-Workday production changes outside that window
+unless explicitly authorized. Record each run's eligible admissions, admitted
+sources with an observed listing dispatch, identity exclusions, authoritative
+Workday COMPLETE and non-Workday COMPLETE, provider responses (including 429s),
+request pacing, and discovery-only and other non-authoritative positive
+intake. Review positive intake from the authorized persistence evidence and
+record unavailable observations as such. Reconcile every configured source to
+one terminal outcome and require zero recovery slots, provider requests,
+source-health writes and absence authority for excluded sources. Check the
+existing request limits, cooldowns, provider holds and throttle behavior in
+each run. Compare the six results with the disabled-path references under
+comparable eligibility and provider conditions.
+
+More than 11 Workday COMPLETE is a desired outcome. C2's six-to-16 admission
+change describes its snapshot. If eligible admissions rise without more
+contacts, examine request admission and provider capacity in D1. If
+contacts rise without more COMPLETE, classify provider failures, identity
+failures, incomplete enumeration and other authority blockers.
+
+Clear the flag or set it to false to roll back. Roll back for any excluded
+dispatch or health write, consumed slot, terminal-accounting gap, or authority
+or request-protection violation. Use the multi-run comparison to assess
+material intake loss, degraded provider behavior or reduced non-Workday
+coverage before continuing. Confirm restoration in the next normal run.
+
 ### Workday transport baseline
 
 The normal scheduled dashboard reports one `workday_post` receipt per admitted
@@ -238,7 +316,8 @@ use the monotonic clock. Requests can finish out of order. The host ID is the
 first 16 hex characters of SHA-256 of the lowercase hostname. The public log
 contains no raw hostnames, URLs, headers, request bodies, or response contents.
 
-Join receipts and deferrals to `workday_queue` by the run-local `source` number.
+Join receipts and deferrals to `workday_queue` or `workday_identity_exclusion`
+by the run-local `source` number.
 Positions start at one in the existing serial Workday queue or among Workday
 submissions to the shared workers. `recovery_overflow` positions are ranks in
 the eligible recovery queue beyond the existing admission limit. Source-level

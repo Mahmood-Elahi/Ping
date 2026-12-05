@@ -21,7 +21,8 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 from src.acquisition_report_schema import (
-    ACQUISITION_VERSION, POST_COUNTS, SOURCE_COUNTS,
+    ACQUISITION_IDENTITY_VERSION, ACQUISITION_VERSION, POST_COUNTS, SOURCE_COUNTS,
+    WORKDAY_RECOVERY_COUNTS,
 )
 
 
@@ -105,6 +106,7 @@ SCAN_REASONS = frozenset(
         "transient_http_failure",
         "unsupported_source",
         "workday_recovery_deferred",
+        "workday_recovery_identity_unavailable",
     }
 )
 SCAN_REASON_LABELS = {
@@ -133,6 +135,7 @@ SCAN_REASON_LABELS = {
     "transient_http_failure": "transient HTTP failure",
     "unsupported_source": "unsupported source",
     "workday_recovery_deferred": "Workday cooldown recovery deferred",
+    "workday_recovery_identity_unavailable": "Workday recovery requires an authoritative identity binding",
 }
 WORKDAY_LANE_REASONS = {
     "workday_lane_board_post_estimate": "estimated Workday board size exceeds remaining POST budget",
@@ -206,6 +209,7 @@ _EVENT_FIELDS = {
 
 _WORKDAY_FIELDS = {
     "workday_queue": {"source", "name", "queue", "position"},
+    "workday_identity_exclusion": {"source", "name"},
     "workday_result": {"source", "outcome", "reason", "cooldown_until"},
     "workday_post": {
         "source", "host_id", "sequence", "start_seconds", "gap_seconds", "host_gap_seconds",
@@ -259,6 +263,9 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
         return None
     if not _safe_count(event["source"]):
         return None
+    if event_type == "workday_identity_exclusion":
+        name = _safe_company_name(event["name"])
+        return {**event, "name": name} if name is not None else None
     if event_type == "workday_queue":
         name = _safe_company_name(event["name"])
         if name is None or not _safe_count(event["position"]):
@@ -274,7 +281,12 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
             return None
     if event_type == "workday_result":
         if event["outcome"] == "skipped":
-            if event["reason"] not in ("cooldown_active", "workday_recovery_deferred", *WORKDAY_LANE_REASONS):
+            if event["reason"] not in (
+                "cooldown_active", "workday_recovery_deferred",
+                "workday_recovery_identity_unavailable", *WORKDAY_LANE_REASONS,
+            ):
+                return None
+            if event["reason"] == "workday_recovery_identity_unavailable" and event["cooldown_until"] is not None:
                 return None
         elif event["outcome"] not in ("complete", "incomplete", "failed") or event["reason"] is not None:
             return None
@@ -318,9 +330,14 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
 
 
 def _valid_acquisition_summary(event: dict[str, Any]) -> bool:
+    version = event.get("acquisition_version")
+    fields = _EVENT_FIELDS["acquisition_summary"]
+    if version == ACQUISITION_IDENTITY_VERSION:
+        fields = fields | {"workday_recovery"}
     if (
-        type(event["acquisition_version"]) is not int
-        or event["acquisition_version"] != ACQUISITION_VERSION
+        type(version) is not int
+        or version not in (ACQUISITION_VERSION, ACQUISITION_IDENTITY_VERSION)
+        or event.keys() != fields
         or type(event["scan_finished"]) is not bool
     ):
         return False
@@ -361,6 +378,10 @@ def _valid_acquisition_summary(event: dict[str, Any]) -> bool:
     ):
         return False
     posts = event["workday_listing_posts"]
+    if version == ACQUISITION_IDENTITY_VERSION and not _valid_workday_recovery(
+        event["workday_recovery"], workday, posts, finished=event["scan_finished"],
+    ):
+        return False
     if posts is None:
         return True
     return (
@@ -377,6 +398,38 @@ def _valid_acquisition_summary(event: dict[str, Any]) -> bool:
     )
 
 
+def _valid_workday_recovery(recovery: Any, workday: dict, posts: Any, *, finished: bool) -> bool:
+    if not isinstance(recovery, dict) or recovery.keys() != set(WORKDAY_RECOVERY_COUNTS):
+        return False
+    if any(_safe_count(recovery[key]) is None for key in WORKDAY_RECOVERY_COUNTS[:-1]):
+        return False
+    blocked, eligible, admitted, overflow, contacted = (
+        recovery[key] for key in WORKDAY_RECOVERY_COUNTS
+    )
+    if posts is None:
+        if contacted is not None:
+            return False
+    elif (
+        not isinstance(posts, dict)
+        or _safe_count(posts.get("sources")) is None
+        or _safe_count(contacted) is None
+        or contacted > min(admitted, posts["sources"])
+    ):
+        return False
+    selected = workday["selected"]
+    return (
+        selected is not None
+        and eligible == admitted + overflow
+        and admitted <= selected
+        and blocked + overflow == workday["configured"] - selected
+        and workday["recovery_overflow"] <= overflow
+        and (not finished or (
+            workday["recovery_overflow"] == overflow
+            and workday["internally_deferred"] >= blocked + overflow
+        ))
+    )
+
+
 def validate_public_event(value: Any) -> dict[str, Any] | None:
     """Return a canonical event or ``None`` without echoing rejected input."""
 
@@ -389,7 +442,7 @@ def validate_public_event(value: Any) -> dict[str, Any] | None:
         return _validate_workday_event(event_type, dict(value))
     if event_type == "acquisition_summary":
         event = dict(value)
-        return event if event.keys() == _EVENT_FIELDS[event_type] and _valid_acquisition_summary(event) else None
+        return event if _valid_acquisition_summary(event) else None
     expected_fields = _EVENT_FIELDS.get(event_type)
     if expected_fields is None or frozenset(value) != expected_fields:
         return None
@@ -505,7 +558,8 @@ def classify_scan_reason(result: Any) -> str:
             "error_type",
         )
     )
-    for deferred in ("workday_recovery_deferred", "rate_limit_backpressure", "rate_limit_wait"):
+    for deferred in ("workday_recovery_deferred", "workday_recovery_identity_unavailable",
+                     "rate_limit_backpressure", "rate_limit_wait"):
         if deferred in tokens.split():
             return deferred
     if "cooldown" in tokens:

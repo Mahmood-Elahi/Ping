@@ -1,6 +1,8 @@
 """Acquisition-stage reporting through the real scheduled scanner."""
 
+from collections import Counter
 from datetime import timedelta
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -14,14 +16,20 @@ from scripts import run_public_ci_step, update_student_dashboard
 from scripts.public_ci_report import PublicCIReporter, validate_public_event
 from src.scraper.company_careers import scanner, workday_lane
 from src.scraper.company_careers.acquisition_reporting import AcquisitionObservations
+from src.scraper.company_careers.adapters import workday
 from src.scraper.company_careers.models import (
-    AdapterError, AdapterResult, CompanyTarget, CoverageStatus, SourceScanMetadata,
+    AdapterError, AdapterResult, CompanyTarget, CoverageStatus, InventoryAuthority, SourceScanMetadata,
 )
-from src.scraper.company_careers.source_cooldown import source_health_key
-from src.scraper.company_careers.workday_admission import WorkdayAdmissionProfile
+from src.scraper.company_careers.registry import load_target_companies
+from src.scraper.company_careers.source_cooldown import reconcile_source_health, source_health_key
+from src.scraper.company_careers.student_roles import configure_student_targets
+from src.scraper.company_careers.workday_admission import (
+    WorkdayAdmissionProfile, has_authoritative_workday_binding,
+)
 from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry
 from src.scraper.company_careers.workday_throttle import WorkdayThrottle
-from tests.a2_acquisition_fixture import fixture_scan
+from tests.a2_acquisition_fixture import capture, fixture_scan, serialize
+from tests.test_phase4_workday_protocol import item
 from tests.test_update_student_dashboard import FakeStore
 from tests.test_workday_telemetry import AS_OF, fake_response, workday_target
 
@@ -59,6 +67,304 @@ def make_scanner(targets, *, telemetry, **kwargs):
     return scanner.CompanyCareersScanner(
         targets=targets, as_of=AS_OF, parent_source_mappings=[], max_workers=1,
         workday_telemetry=telemetry, **kwargs,
+    )
+
+
+def test_workday_recovery_identity_gate_defaults_off(monkeypatch):
+    monkeypatch.delenv("PING_WORKDAY_RECOVERY_IDENTITY_GATE", raising=False)
+    args = update_student_dashboard.parse_args(["--skip-sheets"])
+    assert not scanner.CompanyCareersScanner(targets=[]).workday_recovery_identity_gate
+    assert not update_student_dashboard.build_pipeline(
+        args, [], None,
+    ).company_careers_scanner.workday_recovery_identity_gate
+    monkeypatch.setenv("PING_WORKDAY_RECOVERY_IDENTITY_GATE", "true")
+    assert update_student_dashboard.build_pipeline(
+        args, [], None,
+    ).company_careers_scanner.workday_recovery_identity_gate
+    args.audit = True
+    assert not update_student_dashboard.build_pipeline(
+        args, [], None,
+    ).company_careers_scanner.workday_recovery_identity_gate
+
+
+def test_workday_recovery_gate_off_preserves_a2_payloads(monkeypatch):
+    health, operations = capture(monkeypatch)
+    assert sha256(health).hexdigest() == "13f7b89ff4259741dd38795278778fe9d9afe33d7e73d3a11d41e63884135351"
+    assert sha256(operations).hexdigest() == "e9116b39b777009a8dc2340c4774814aaa9679e0dbad040794f9e9e05babf5e3"
+
+
+def structural_workday_authority(targets, monkeypatch):
+    def empty_listing(_adapter, request, **_options):
+        assert request.method == "POST" and urlsplit(request.url).path.startswith("/wday/cxs/")
+        response = fake_response(request, 200)
+        facets = [
+            {"facetParameter": key, "values": [{"id": value, "count": 0} for value in values]}
+            for key, values in json.loads(request.body).get("appliedFacets", {}).items()
+        ]
+        response._content = json.dumps({"total": 0, "jobPostings": [], "facets": facets}).encode()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", empty_listing)
+    # Supply complete, empty inventory so the production adapter and finalizer
+    # expose structural authority independently of any live provider outcome.
+    report = make_scanner(targets, telemetry=None).scan()
+    return [result.authoritative_for_absence for result in report.results]
+
+
+def test_workday_identity_predicate_matches_authority_for_effective_roster(monkeypatch):
+    targets = [
+        target for target in configure_student_targets(load_target_companies(apply_reliability_repairs=True))
+        if target.platform == "workday"
+    ]
+    actual = structural_workday_authority(targets, monkeypatch)
+    assert Counter(actual) == {True: 59, False: 49}
+    mismatches = [
+        target.name for target, authoritative in zip(targets, actual, strict=True)
+        if has_authoritative_workday_binding(target) != authoritative
+    ]
+    assert mismatches == []
+
+
+@pytest.mark.parametrize("field, value", [
+    ("workday_identity", {}),
+    ("expected_employer_name", "Different employer"),
+    ("expected_source_scope", "other"),
+    ("expected_workday_tenant", "other"),
+    ("expected_workday_site", "Other"),
+    ("expected_workday_hostname", "other.wd1.myworkdayjobs.com"),
+    ("allowed_apply_hosts", []),
+    ("official_source_url", "http://fixture.example/careers"),
+    ("official_binding_target_url", "https://fixture.example/Other"),
+    ("wd_subdomain", "wd12345"),
+    ("source_activation", "inactive"),
+    ("inventory_authority", InventoryAuthority.DISCOVERY_ONLY),
+])
+def test_invalid_workday_bindings_cannot_authorize_inventory(field, value, monkeypatch):
+    valid, invalid = workday_target("exact"), workday_target("invalid")
+    if field in invalid.workday_identity:
+        invalid.workday_identity[field] = value
+    else:
+        setattr(invalid, field, value)
+    assert structural_workday_authority([valid, invalid], monkeypatch) == [True, False]
+    assert has_authoritative_workday_binding(valid)
+    assert not has_authoritative_workday_binding(invalid)
+
+
+def test_workday_identity_gate_filters_before_cap_and_reconciles_every_source(monkeypatch, tmp_path):
+    blocked = [workday_target(name) for name in
+               ("missing", "wrong-site", "wrong-host", "discovery", "inactive", "bad-route")]
+    blocked[0].workday_identity = {}
+    blocked[1].workday_identity["expected_workday_site"] = "Unconfigured"
+    blocked[2].allowed_apply_hosts = []
+    blocked[3].inventory_authority = InventoryAuthority.DISCOVERY_ONLY
+    blocked[4].source_activation = "inactive"
+    blocked[5].wd_subdomain = "wd12345"
+    bad_route_host = "bad-route.wd12345.myworkdayjobs.com"
+    blocked[5].allowed_apply_hosts = [bad_route_host]
+    blocked[5].workday_identity.update(
+        expected_workday_hostname=bad_route_host, expected_apply_hostname=bad_route_host,
+        official_binding_target_url=f"https://{bad_route_host}/External",
+    )
+    eligible = [workday_target(f"recovery-{index}") for index in range(20)]
+    healthy, cooled, ordinary = [workday_target(name) for name in ("healthy", "cooled", "ordinary")]
+    cooled.workday_identity = ordinary.workday_identity = {}
+    targets = [*blocked, *eligible, ordinary, cooled, healthy]
+    expired = (AS_OF - timedelta(hours=1)).isoformat()
+    states = {source_health_key(target): {"cooldown_until": expired} for target in blocked + eligible}
+    # The earliest recovery candidate is last in registry order. The other
+    # candidates tie, so their relative registry order must remain stable.
+    states[source_health_key(eligible[-1])]["updated_at"] = (AS_OF - timedelta(days=1)).isoformat()
+    states[source_health_key(healthy)] = {"last_successful_authoritative_inventory": expired}
+    states[source_health_key(cooled)] = {"cooldown_until": (AS_OF + timedelta(hours=1)).isoformat()}
+
+    dispatched, invoked, observed = [], [], []
+
+    def dispatch(_adapter, request, **_kw):
+        dispatched.append(urlsplit(request.url).hostname.split(".")[0])
+        response = fake_response(request, 200)
+        response._content = json.dumps({"total": 1, "jobPostings": [item(0)], "facets": []}).encode()
+        return response
+
+    def adapter(session, target, timeout):
+        invoked.append(target.name)
+        return workday.fetch_jobs(session, target, timeout)
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", dispatch)
+    monkeypatch.setitem(scanner.ADAPTERS, "workday", adapter)
+    tick = [0.0]
+    throttle = WorkdayThrottle(
+        clock=lambda: tick[0], sleep=lambda delay: tick.__setitem__(0, tick[0] + delay),
+        wall_clock=lambda: AS_OF.timestamp() + tick[0],
+    )
+    path = tmp_path / "report.jsonl"
+    path.touch()
+    reporter = PublicCIReporter(path)
+    telemetry = WorkdayTelemetry(reporter.emit)
+    current = make_scanner(
+        targets, telemetry=telemetry, cooldown_states=states, session_factory=throttle.session,
+        result_observer=lambda result: (observed.append(result), reporter.company_result(result)),
+        workday_recovery_identity_gate=True,
+    )
+    report = current.scan()
+    admitted = [eligible[-1], *eligible[:15]]
+    assert len(admitted) == scanner.WORKDAY_RECOVERY_SOURCES_PER_SCAN == 16
+    assert invoked == dispatched == [target.name for target in [healthy, *admitted, ordinary]]
+    assert len(observed) == len(report.results) == len(targets)
+    assert [result.target for result in report.results] == targets
+    assert len({id(result.target) for result in observed}) == len(targets)
+    by_target = {result.target.name: result for result in report.results}
+    for target in blocked:
+        result = by_target[target.name]
+        assert result.status == CoverageStatus.COOLDOWN_SKIPPED
+        assert result.stop_reason == "workday_recovery_identity_unavailable"
+        assert not result.normalized_jobs and not result.authoritative_for_absence
+    assert by_target[cooled.name].stop_reason == "cooldown_active"
+    assert all(by_target[target.name].stop_reason == "workday_recovery_deferred" for target in eligible[15:19])
+    rows = reconcile_source_health(report.results, states, as_of=AS_OF)
+    assert {row["company"] for row in rows} == set(invoked)
+    assert {r.target.name for r in report.results if r.authoritative_for_absence} == set(invoked) - {"ordinary"}
+
+    summary = telemetry.acquisition_summary(finished=True)
+    recovery = {"identity_unavailable": 6, "identity_eligible": 20, "admitted": 16,
+                "overflow": 4, "admitted_contacted": 16}
+    assert summary["acquisition_version"] == 2 and summary["workday_recovery"] == recovery
+    assert summary["workday"]["represented"] == len(targets)
+    assert summary["workday"]["internally_deferred"] == 11
+    assert reporter.emit("acquisition_summary", **summary)
+    events, rejected = run_public_ci_step._read_public_events(path)
+    assert rejected == 0
+    queues = {
+        e["source"]: e for e in events if e["type"] == "workday_queue"
+    }
+    exclusions = {
+        e["source"]: e["name"] for e in events if e["type"] == "workday_identity_exclusion"
+    }
+    terminals = [e for e in events if e["type"] == "workday_result"]
+    posts = [e for e in events if e["type"] == "workday_post"]
+    roster = {i: target.name for i, target in enumerate(targets, 1)}
+    assert exclusions == {i: target.name for i, target in enumerate(blocked, 1)}
+    assert queues.keys().isdisjoint(exclusions)
+    assert {source: e["name"] for source, e in queues.items()} | exclusions == roster
+    assert Counter(e["source"] for e in terminals) == dict.fromkeys(roster, 1)
+    assert {
+        e["source"] for e in terminals
+        if e["outcome"] == "skipped" and e["reason"] == "workday_recovery_identity_unavailable"
+    } == exclusions.keys()
+    assert [roster[e["source"]] for e in posts] == dispatched
+    assert all(e["source"] not in exclusions for e in posts)
+    assert Counter(e["queue"] for e in queues.values()) == {"staged": 19, "recovery_overflow": 4}
+    assert sum(e["type"] == "workday_queue" for e in events) == len(queues)
+    renderer = run_public_ci_step._PublicReportRenderer(events, rejected, wrapper_runtime_seconds=1)
+    assert renderer.workday_terminal_accounting and renderer.workday_posts_available
+    job_summary = tmp_path / "summary.md"
+    renderer.append_job_summary(str(job_summary), return_code=0)
+    assert "Workday recovery identity gate (identity_unavailable=6" in job_summary.read_text()
+    event = {"v": 1, "type": "acquisition_summary", **summary}
+    assert validate_public_event({**event, "acquisition_version": 1}) is None
+    assert validate_public_event({**event, "workday_recovery": {**recovery, "admitted": 17}}) is None
+    assert validate_public_event({**event, "workday_listing_posts": None}) is None
+    assert validate_public_event({
+        **event, "workday_listing_posts": None,
+        "workday_recovery": {**recovery, "admitted_contacted": None},
+    })
+
+
+def test_gate_receipts_distinguish_zero_contacts_from_missing_observations(monkeypatch, capsys):
+    excluded = workday_target("excluded")
+    excluded.workday_identity = {}
+    events = []
+
+    def emit(kind, **fields):
+        event = validate_public_event({"v": 1, "type": kind, **fields})
+        assert event is not None
+        events.append(event)
+
+    telemetry = WorkdayTelemetry(emit)
+    expired = (AS_OF - timedelta(hours=1)).isoformat()
+    make_scanner(
+        [excluded], telemetry=telemetry, cooldown_states={source_health_key(excluded): {"cooldown_until": expired}},
+        workday_recovery_identity_gate=True,
+    ).scan()
+    emit("acquisition_summary", **telemetry.acquisition_summary(finished=True))
+    for records, expected in ((events, 0), (events[:-1], None)):
+        renderer = run_public_ci_step._PublicReportRenderer(records, 0, wrapper_runtime_seconds=1)
+        assert renderer.workday_terminal_accounting is (expected == 0)
+        renderer.print_log()
+        receipts = [
+            json.loads(line.removeprefix("Ping report: Workday telemetry "))
+            for line in capsys.readouterr().out.splitlines()
+            if line.startswith("Ping report: Workday telemetry {")
+        ]
+        terminal, = (e for e in receipts if e["type"] == "workday_result")
+        assert terminal["physical_posts"] == expected
+
+
+def test_identity_exclusion_never_falls_through_to_shared_queue(monkeypatch):
+    target = workday_target("missing")
+    target.workday_identity = {}
+    monkeypatch.setitem(scanner.ADAPTERS, "workday", broken_telemetry)
+    telemetry = WorkdayTelemetry(lambda *_args, **_fields: True)
+    expired = (AS_OF - timedelta(hours=1)).isoformat()
+    current = make_scanner(
+        [target], telemetry=telemetry, cooldown_states={source_health_key(target): {"cooldown_until": expired}},
+        workday_recovery_identity_gate=True,
+    )
+    report = current.scan()
+    assert len(report.results) == 1
+    assert report.results[0].stop_reason == "workday_recovery_identity_unavailable"
+    summary = telemetry.acquisition_summary(finished=True)
+    assert summary["workday"]["selected"] == summary["workday"]["adapter_invoked"] == 0
+    assert summary["workday_listing_posts"]["requests"] == summary["workday_recovery"]["admitted_contacted"] == 0
+
+
+def test_gate_preserves_genuine_provider_holds_and_health_transitions(monkeypatch):
+    blocked, first, held, second, paused = [
+        workday_target(name, tenant="first" if name == "held" else name)
+        for name in ("invalid", "first", "held", "second", "paused")
+    ]
+    blocked.workday_identity["expected_employer_name"] = "Wrong employer"
+    targets = [blocked, first, held, second, paused]
+    expired = (AS_OF - timedelta(hours=1)).isoformat()
+    states = {source_health_key(target): {
+        "cooldown_until": expired, "consecutive_transient_failures": 5,
+    } for target in targets}
+
+    def run(enabled):
+        tick = [0.0]
+        requests_sent = []
+
+        def dispatch(_adapter, request, **kwargs):
+            requests_sent.append((request.method, request.url, request.body.decode(), dict(request.headers),
+                                  kwargs["timeout"], tick[0]))
+            return fake_response(request, 429, retry_after="90")
+
+        monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", dispatch)
+        throttle = WorkdayThrottle(
+            clock=lambda: tick[0], sleep=lambda delay: tick.__setitem__(0, tick[0] + delay),
+            wall_clock=lambda: AS_OF.timestamp() + tick[0],
+        )
+        telemetry = WorkdayTelemetry(lambda *_args, **_fields: True)
+        report = make_scanner(
+            targets, telemetry=telemetry, cooldown_states=states, session_factory=throttle.session,
+            workday_recovery_identity_gate=enabled,
+        ).scan()
+        return report, reconcile_source_health(report.results, states, as_of=AS_OF), requests_sent, telemetry
+
+    baseline, baseline_rows, baseline_posts, legacy = run(False)
+    gated, gated_rows, gated_posts, evaluated = run(True)
+    legacy_summary = legacy.acquisition_summary(finished=True)
+    assert legacy_summary["acquisition_version"] == 1 and "workday_recovery" not in legacy_summary
+    summary = evaluated.acquisition_summary(finished=True)
+    assert summary["workday_recovery"]["admitted_contacted"] == 2
+    assert summary["workday_listing_posts"]["http_429"] == 2
+    assert summary["workday"]["provider_hold"] == summary["workday"]["request_admission_backpressure"] == 1
+    assert len(baseline_posts) == 2 and serialize(gated_posts) == serialize(baseline_posts)
+    assert gated.results[0].stop_reason == "workday_recovery_identity_unavailable"
+    assert baseline.results[0].source_identity_status == "failed"
+    assert baseline_rows[0]["company"] == blocked.name
+    assert serialize(gated_rows) == serialize(baseline_rows[1:])
+    assert serialize([r.to_coverage_dict() for r in gated.results[1:]]) == serialize(
+        [r.to_coverage_dict() for r in baseline.results[1:]],
     )
 
 
@@ -135,13 +441,18 @@ def test_missing_channel_and_enum_evidence_are_distinct_from_observed_zero(monke
     assert zero["workday"]["adapter_invoked"] == zero["workday"]["enumeration_unavailable"] == 0
 
     monkeypatch.setitem(scanner.ADAPTERS, "workday", lambda *_: AdapterResult(jobs=[]))
-    unmetered = make_scanner([target], telemetry=telemetry).scan()
+    unmetered = make_scanner([target], telemetry=telemetry, workday_recovery_identity_gate=True).scan()
     unknown = telemetry.acquisition_summary(finished=True)
     assert not unmetered.results[0].authoritative_for_absence
     assert unknown["workday_listing_posts"] is None
     assert unknown["workday"]["adapter_invoked"] == unknown["workday"]["enumeration_unavailable"] == 1
     assert unknown["workday"]["enumeration_completed"] is None
     assert unknown["workday"]["enumeration_confirmed"] == 0
+    assert unknown["workday_recovery"] == {
+        "identity_unavailable": 0, "identity_eligible": 0, "admitted": 0,
+        "overflow": 0, "admitted_contacted": None,
+    }
+    assert validate_public_event({"v": 1, "type": "acquisition_summary", **unknown})
 
 
 def test_interrupted_dispatch_retains_observations_without_inventing_a_terminal_result(monkeypatch):
@@ -181,7 +492,9 @@ def test_interrupted_lane_accounts_for_every_terminal_board_with_explicit_missin
     targets = [workday_target("one"), workday_target("two")]
     telemetry = WorkdayTelemetry(lambda *_args, **_fields: True)
     lane = workday_lane.WorkdayLane(WorkdayAdmissionProfile(1.0, {}, 1))
-    report = make_scanner(targets, telemetry=telemetry, workday_lane=lane).scan()
+    report = make_scanner(
+        targets, telemetry=telemetry, workday_lane=lane, workday_recovery_identity_gate=True,
+    ).scan()
     outcome = telemetry.acquisition_summary(finished=True)
     assert [result.stop_reason for result in report.results] == ["workday_lane_worker_exit"] * 2
     assert outcome["workday"]["configured"] == outcome["workday"]["represented"] == 2
@@ -189,6 +502,7 @@ def test_interrupted_lane_accounts_for_every_terminal_board_with_explicit_missin
     assert outcome["workday"]["other_internal_deferral"] == 2
     assert outcome["workday"]["adapter_invoked"] is None
     assert outcome["workday_listing_posts"] is None
+    assert outcome["acquisition_version"] == 1 and "workday_recovery" not in outcome
     assert validate_public_event({"v": 1, "type": "acquisition_summary", **outcome})
 
 
