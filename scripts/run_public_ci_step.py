@@ -30,6 +30,7 @@ from scripts.public_ci_report import (
     WORKDAY_EVENT_TYPES,
     read_public_event_line,
 )
+from src.acquisition_report_schema import ACQUISITION_IDENTITY_VERSION
 
 
 STAGE_LABELS = {
@@ -176,30 +177,72 @@ class _PublicReportRenderer:
             (event for event in reversed(events) if event["type"] == "authoritative_coverage"),
             None,
         )
-        self.workday_sources = [event for event in events if event["type"] == "workday_queue"]
+        self.workday_sources = [event for event in events if event["type"] in (
+            "workday_queue", "workday_identity_exclusion",
+        )]
         self.workday_results = {
             event["source"]: event for event in events if event["type"] == "workday_result"
         }
         self.workday_posts = Counter()
         self.workday_host_status = defaultdict(Counter)
+        post_sequences = set()
         for event in events:
             if event["type"] == "workday_post":
                 self.workday_posts[event["source"]] += 1
                 self.workday_host_status[event["host_id"]][str(event["status"] or "transport_error")] += 1
+                post_sequences.add(event["sequence"])
             elif event["type"] == "workday_deferral":
                 self.workday_host_status.setdefault(event["host_id"], Counter())
+        excluded = {e["source"] for e in self.workday_sources if e["type"] == "workday_identity_exclusion"}
+        recovery = self.acquisition if (
+            self.acquisition and self.acquisition["acquisition_version"] == ACQUISITION_IDENTITY_VERSION
+        ) else None
+        self.workday_gate_observed = recovery is not None or bool(excluded)
+        self.workday_terminal_accounting = False
+        self.workday_posts_available = not self.workday_gate_observed
+        if recovery is not None:
+            sources = {e["source"] for e in self.workday_sources}
+            terminal_exclusions = {
+                source for source, event in self.workday_results.items()
+                if event["reason"] == "workday_recovery_identity_unavailable"
+            }
+            self.workday_terminal_accounting = (
+                recovery["scan_finished"]
+                and recovery["workday"]["configured"] == len(sources) == len(self.workday_sources)
+                and sources == self.workday_results.keys()
+                and len(sources) == sum(e["type"] == "workday_result" for e in events)
+                and len(excluded) == recovery["workday_recovery"]["identity_unavailable"]
+                and excluded == terminal_exclusions
+            )
+            dispatches = recovery["workday_listing_posts"]
+            self.workday_posts_available = (
+                dispatches is not None
+                and dispatches["sources"] == len(self.workday_posts)
+                and dispatches["requests"] == sum(self.workday_posts.values())
+                and post_sequences == set(range(1, dispatches["requests"] + 1))
+                and self.workday_posts.keys() <= sources
+            )
 
     def _workday_totals(self) -> str:
         counts = Counter(event["outcome"] for event in self.workday_results.values())
         attempted = counts["complete"] + counts["incomplete"] + counts["failed"]
-        return (
+        total = (
             f"configured={len(self.workday_sources)}, adapter_attempted={attempted}, "
             f"completed={counts['complete']}, incomplete={counts['incomplete']}, "
             f"failed={counts['failed']}, skipped={counts['skipped']}, "
             f"unclassified={len(self.workday_sources) - len(self.workday_results)}, "
-            f"sources_with_post={len(self.workday_posts)}, physical_posts={sum(self.workday_posts.values())}, "
-            f"http_429={sum(statuses['429'] for statuses in self.workday_host_status.values())}"
         )
+        if self.workday_posts_available:
+            total += (
+                f"sources_with_post={len(self.workday_posts)}, physical_posts={sum(self.workday_posts.values())}, "
+                f"http_429={sum(statuses['429'] for statuses in self.workday_host_status.values())}"
+            )
+        else:
+            total += "sources_with_post=unavailable, physical_posts=unavailable, http_429=unavailable"
+        if self.workday_gate_observed:
+            accounting = "complete" if self.workday_terminal_accounting else "unreconciled"
+            total += f", terminal_accounting={accounting}"
+        return total
 
     def _authoritative_totals(self) -> str:
         coverage = self.authoritative
@@ -218,7 +261,7 @@ class _PublicReportRenderer:
             or any(e["type"] == "stage" and e["stage"] == "company_scanning" for e in self.events)
         ):
             print("Ping report: Acquisition-stage summary unavailable.", flush=True)
-        if self.workday_sources:
+        if self.workday_sources or self.workday_gate_observed:
             print(f"Ping report: Workday telemetry totals: {self._workday_totals()}.", flush=True)
             print("Ping report: Legacy Workday adapter_attempted counts non-skipped outcome rows.", flush=True)
             for host_id, statuses in sorted(self.workday_host_status.items()):
@@ -257,7 +300,9 @@ class _PublicReportRenderer:
         if event_type in WORKDAY_EVENT_TYPES:
             payload = dict(event)
             if event_type == "workday_result":
-                payload["physical_posts"] = self.workday_posts[event["source"]]
+                payload["physical_posts"] = (
+                    self.workday_posts[event["source"]] if self.workday_posts_available else None
+                )
             print(f"Ping report: Workday telemetry {json.dumps(payload, separators=(',', ':'))}", flush=True)
         elif event_type == "acquisition_summary":
             print(f"Ping report: Acquisition {json.dumps(event, separators=(',', ':'))}", flush=True)
@@ -406,11 +451,17 @@ class _PublicReportRenderer:
                 if posts is not None else "unavailable"
             )
             lines.append(f"  - Metered Workday listing POSTs ({counts})")
+            if "workday_recovery" in report:
+                counts = ", ".join(
+                    f"{key}={value if value is not None else 'unavailable'}"
+                    for key, value in report["workday_recovery"].items()
+                )
+                lines.append(f"  - Workday recovery identity gate ({counts})")
         elif self.scan_summary or self.companies or "company_scanning" in final_stages:
             lines.append("- Acquisition-stage summary unavailable.")
         if self.authoritative is not None:
             lines.append(f"- Authoritative coverage ({self._authoritative_totals()})")
-        if self.workday_sources:
+        if self.workday_sources or self.workday_gate_observed:
             lines.append(f"- Workday telemetry ({self._workday_totals()})")
             lines.append("- Legacy Workday adapter_attempted counts non-skipped outcome rows.")
         ranking = next(

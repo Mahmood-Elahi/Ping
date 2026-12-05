@@ -15,6 +15,7 @@ from src.scraper.company_careers.source_health import (
 )
 
 from src.acquisition_report_schema import (
+    ACQUISITION_IDENTITY_VERSION,
     ACQUISITION_VERSION,
     DEFERRAL_DISPOSITIONS,
     DISPOSITIONS,
@@ -25,6 +26,7 @@ TRANSPORT_ERRORS = (
     request_errors.Timeout, request_errors.ConnectionError, request_errors.ChunkedEncodingError,
     request_errors.ContentDecodingError,
 )
+OBSERVED_DEFERRALS = (*DEFERRAL_DISPOSITIONS, "identity_unavailable")
 
 
 def enumeration_completed(metadata, inventory_count):
@@ -51,13 +53,16 @@ def enumeration_completed(metadata, inventory_count):
 
 
 class AcquisitionObservations:
-    def __init__(self, targets, overflow, *, adaptive):
+    def __init__(self, targets, overflow, *, adaptive, identity_blocked=None, recovery_admitted=()):
         self.index = {id(target): i for i, target in enumerate(targets)}
         self.configured = set(range(len(targets)))
         if len(self.index) != len(self.configured):
             raise ValueError("Report correlation requires a target object per source slot")
         self.workday = {i for i, target in enumerate(targets) if target.platform == "workday"}
-        self.selected = self.configured - {i for i, _ in overflow}
+        self.identity_blocked = None if identity_blocked is None else {i for i, _ in identity_blocked}
+        self.recovery_admitted = {i for i, _ in recovery_admitted}
+        self.recovery_overflow = {i for i, _ in overflow}
+        self.selected = self.configured - self.recovery_overflow - (self.identity_blocked or set())
         self.adaptive = self.workday if adaptive else set()
         self._lock = Lock()
         self.invoked = set()
@@ -131,6 +136,8 @@ class AcquisitionObservations:
             if result.status == CoverageStatus.COOLDOWN_SKIPPED:
                 if result.stop_reason == "workday_recovery_deferred":
                     classes.add("recovery_overflow")
+                elif result.stop_reason == "workday_recovery_identity_unavailable":
+                    classes.add("identity_unavailable")
                 elif result.stop_reason == "cooldown_active":
                     classes.add("stored_cooldown")
                 elif result.error_type == "rate_limit_wait" or result.stop_reason == "workday_lane_host_cooldown":
@@ -164,7 +171,7 @@ class AcquisitionObservations:
             "enumeration_unavailable": None if unavailable else enumeration_unknown,
             "authoritative_complete": sum(self.results[i].authoritative_for_absence for i in represented),
             "internally_deferred": sum(
-                bool(self.dispositions[i].intersection(DEFERRAL_DISPOSITIONS)) for i in scope
+                bool(self.dispositions[i].intersection(OBSERVED_DEFERRALS)) for i in scope
             ),
             **{
                 tag: None if unavailable and tag in {
@@ -180,10 +187,22 @@ class AcquisitionObservations:
             posts = None
             if self.workday and not (self.adaptive or self.metered_unavailable):
                 posts = {**{name: self.posts[name] for name in POST_COUNTS}, "sources": len(self.metered)}
-            return {
+            summary = {
                 "acquisition_version": ACQUISITION_VERSION,
                 "scan_finished": finished,
                 "all_sources": self._source_counts(self.configured),
                 "workday": self._source_counts(self.workday),
                 "workday_listing_posts": posts,
             }
+            if self.identity_blocked is not None:
+                summary["acquisition_version"] = ACQUISITION_IDENTITY_VERSION
+                summary["workday_recovery"] = {
+                    "identity_unavailable": len(self.identity_blocked),
+                    "identity_eligible": len(self.recovery_admitted) + len(self.recovery_overflow),
+                    "admitted": len(self.recovery_admitted),
+                    "overflow": len(self.recovery_overflow),
+                    "admitted_contacted": (
+                        None if posts is None else len(self.recovery_admitted & self.metered)
+                    ),
+                }
+            return summary

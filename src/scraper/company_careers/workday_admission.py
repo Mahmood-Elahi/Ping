@@ -110,6 +110,16 @@ def _verified(target, host):
         return False
 
 
+def has_authoritative_workday_binding(target: CompanyTarget) -> bool:
+    """Check the legacy adapter's route and authority prerequisites offline."""
+    return (
+        target.source_activation == "active"
+        and workday.TENANT_RE.fullmatch(str(target.tenant or "")) is not None
+        and workday.WD_SUBDOMAIN_RE.fullmatch(str(target.wd_subdomain or "")) is not None
+        and _verified(target, workday._expected_workday_host(target))
+    )
+
+
 def order_workday_candidates(indexed_targets, state, as_of, profile):
     ordered = sorted(indexed_targets, key=lambda pair: source_health_key(pair[1]))
     if not ordered:

@@ -1,0 +1,345 @@
+{
+  "base_revision": "c119050c076d0f4fd2efa523214c73ccf9ee69f0",
+  "purpose": "Restore exact pre-B1a runtime bytes for historical evidence verification",
+  "files": {
+    ".github/workflows/hourly-job-radar.yml": {
+      "original_sha256": "7c48d2cb53ce9470c166ee71029102466999956f31055d60c0dc61cdba9836de",
+      "patched_sha256": "286e5d8d2955f6c5371e9ab3d7ebe7bd28f56dd6aa72ed07a5e8f5ea2ba49331",
+      "reverse_edits": [
+        [
+          103,
+          104,
+          ""
+        ]
+      ]
+    },
+    "scripts/public_ci_report.py": {
+      "original_sha256": "cac179ff2de8f42fa3970723fe3b6e7e44ebeee89ae8f46d73f1b97c5cf11243",
+      "patched_sha256": "72fce6d9f7b430604c7f86ddfb6cd734778252397788587c4e0d50a02d549073",
+      "reverse_edits": [
+        [
+          23,
+          25,
+          "    ACQUISITION_VERSION, POST_COUNTS, SOURCE_COUNTS,\n"
+        ],
+        [
+          108,
+          109,
+          ""
+        ],
+        [
+          137,
+          138,
+          ""
+        ],
+        [
+          211,
+          212,
+          ""
+        ],
+        [
+          265,
+          268,
+          ""
+        ],
+        [
+          283,
+          289,
+          "            if event[\"reason\"] not in (\"cooldown_active\", \"workday_recovery_deferred\", *WORKDAY_LANE_REASONS):\n"
+        ],
+        [
+          332,
+          336,
+          ""
+        ],
+        [
+          337,
+          340,
+          "        type(event[\"acquisition_version\"]) is not int\n        or event[\"acquisition_version\"] != ACQUISITION_VERSION\n"
+        ],
+        [
+          380,
+          384,
+          ""
+        ],
+        [
+          400,
+          432,
+          ""
+        ],
+        [
+          444,
+          445,
+          "        return event if event.keys() == _EVENT_FIELDS[event_type] and _valid_acquisition_summary(event) else None\n"
+        ],
+        [
+          560,
+          562,
+          "    for deferred in (\"workday_recovery_deferred\", \"rate_limit_backpressure\", \"rate_limit_wait\"):\n"
+        ]
+      ]
+    },
+    "scripts/run_public_ci_step.py": {
+      "original_sha256": "fa8f4dbb72477504c3e9b268bfd8526ee3329df6bcafa60d6e86775897a2c0d5",
+      "patched_sha256": "b5f15f28bbf9024ddc85ce43414a14a0e5723246d3095ae59205fc263aaeabcd",
+      "reverse_edits": [
+        [
+          32,
+          33,
+          ""
+        ],
+        [
+          179,
+          182,
+          "        self.workday_sources = [event for event in events if event[\"type\"] == \"workday_queue\"]\n"
+        ],
+        [
+          187,
+          188,
+          ""
+        ],
+        [
+          192,
+          193,
+          ""
+        ],
+        [
+          195,
+          224,
+          ""
+        ],
+        [
+          228,
+          229,
+          "        return (\n"
+        ],
+        [
+          233,
+          233,
+          "            f\"sources_with_post={len(self.workday_posts)}, physical_posts={sum(self.workday_posts.values())}, \"\n            f\"http_429={sum(statuses['429'] for statuses in self.workday_host_status.values())}\"\n"
+        ],
+        [
+          234,
+          245,
+          ""
+        ],
+        [
+          263,
+          264,
+          "        if self.workday_sources:\n"
+        ],
+        [
+          302,
+          305,
+          "                payload[\"physical_posts\"] = self.workday_posts[event[\"source\"]]\n"
+        ],
+        [
+          453,
+          459,
+          ""
+        ],
+        [
+          463,
+          464,
+          "        if self.workday_sources:\n"
+        ]
+      ]
+    },
+    "scripts/update_student_dashboard.py": {
+      "original_sha256": "61713a379660067f0d4c68eb372bcedb5f13674f86b6b6cea8c4959198709081",
+      "patched_sha256": "d0fbdbdd4d0af70f574b19bc7f1502522f722149fac50a59b81644aebde52344",
+      "reverse_edits": [
+        [
+          203,
+          207,
+          ""
+        ]
+      ]
+    },
+    "src/acquisition_report_schema.py": {
+      "original_sha256": "1f9325e9bccbc2627b64426e98d2a5c32a7179a54c70d3af5f83bf8a1c7e563c",
+      "patched_sha256": "1d8b1fdaa88363376c53f2676049b486190cf3f2ff55e287070a1c5efa64e210",
+      "reverse_edits": [
+        [
+          3,
+          7,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/acquisition_reporting.py": {
+      "original_sha256": "6b521ebf11a7840aa07ce798abcf3d551fa1c6a16cd7554a063d3d8fcaf3a9a9",
+      "patched_sha256": "3ab36110e31996f5078931ce22bd17a3c4d804be5eadd854059c7b0a3ef926ac",
+      "reverse_edits": [
+        [
+          17,
+          18,
+          ""
+        ],
+        [
+          28,
+          29,
+          ""
+        ],
+        [
+          55,
+          56,
+          "    def __init__(self, targets, overflow, *, adaptive):\n"
+        ],
+        [
+          61,
+          65,
+          "        self.selected = self.configured - {i for i, _ in overflow}\n"
+        ],
+        [
+          138,
+          140,
+          ""
+        ],
+        [
+          173,
+          174,
+          "                bool(self.dispositions[i].intersection(DEFERRAL_DISPOSITIONS)) for i in scope\n"
+        ],
+        [
+          189,
+          190,
+          "            return {\n"
+        ],
+        [
+          196,
+          208,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/scanner.py": {
+      "original_sha256": "1614fb93e62ed7536d85f9c4393b972782242510ac3f026259cd0dd767751d65",
+      "patched_sha256": "b081cb836e0c161d3d9ead9339593d678091116bf017f1ca2a9995bba95b218c",
+      "reverse_edits": [
+        [
+          5,
+          6,
+          ""
+        ],
+        [
+          86,
+          90,
+          "from src.scraper.company_careers.workday_admission import order_workday_candidates\n"
+        ],
+        [
+          112,
+          113,
+          ""
+        ],
+        [
+          246,
+          254,
+          ""
+        ],
+        [
+          271,
+          272,
+          ""
+        ],
+        [
+          298,
+          299,
+          ""
+        ],
+        [
+          365,
+          367,
+          "            workday_targets, deferred = self._stage_workday_recovery()\n"
+        ],
+        [
+          369,
+          370,
+          ""
+        ],
+        [
+          376,
+          379,
+          "        if workday_targets:\n            staged = {index for index, _ in (*workday_targets, *deferred)}\n"
+        ],
+        [
+          383,
+          385,
+          ""
+        ],
+        [
+          390,
+          391,
+          ""
+        ],
+        [
+          449,
+          458,
+          ""
+        ],
+        [
+          475,
+          480,
+          ""
+        ],
+        [
+          495,
+          496,
+          ""
+        ],
+        [
+          497,
+          498,
+          "            return [], []\n"
+        ],
+        [
+          503,
+          513,
+          "        staged = [(index, target) for _, _, index, target in recovery]\n        return (\n            healthy + staged[:WORKDAY_RECOVERY_SOURCES_PER_SCAN] + ordinary,\n            staged[WORKDAY_RECOVERY_SOURCES_PER_SCAN:],\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_admission.py": {
+      "original_sha256": "310e818dfeab2edc77aabf7282f957667fe612a9da28c7ee303c7aa5165dda5d",
+      "patched_sha256": "a85477cfe30a3fb674cc91a98d7ad91a04f8beb6c6af5d757af879d46bef078a",
+      "reverse_edits": [
+        [
+          110,
+          120,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_telemetry.py": {
+      "original_sha256": "12470e2622acb2e7e5e5e23c846cd517e49338df002cf3139ca8b9aeec975145",
+      "patched_sha256": "8ec1a49ed350caf6f745c070dce34d07282f91abf351de6b567d1038cd39beff",
+      "reverse_edits": [
+        [
+          19,
+          21,
+          "    def start_acquisition(self, targets, overflow, *, adaptive):\n"
+        ],
+        [
+          23,
+          27,
+          "            self._acquisition = AcquisitionObservations(targets, overflow, adaptive=adaptive)\n"
+        ],
+        [
+          55,
+          56,
+          "    def queue(self, *, staged, shared, deferred, recovery_limit):\n"
+        ],
+        [
+          71,
+          75,
+          ""
+        ],
+        [
+          88,
+          91,
+          "            or result.stop_reason in (\"cooldown_active\", \"workday_recovery_deferred\")\n"
+        ]
+      ]
+    }
+  }
+}

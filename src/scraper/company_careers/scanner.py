@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
@@ -83,7 +84,10 @@ from src.scraper.company_careers.parent_sources import (
     load_parent_source_mappings,
     original_company_coverage,
 )
-from src.scraper.company_careers.workday_admission import order_workday_candidates
+from src.scraper.company_careers.workday_admission import (
+    has_authoritative_workday_binding,
+    order_workday_candidates,
+)
 from src.scraper.company_careers.workday_lane import WorkdayLane
 from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry
 from src.scraper.company_careers.workday_throttle import (
@@ -106,6 +110,7 @@ SessionFactory = Callable[[], requests.Session]
 ResultObserver = Callable[[CompanyScanResult], None]
 DEFAULT_SCAN_WORKERS = 6
 WORKDAY_RECOVERY_SOURCES_PER_SCAN = 16
+WORKDAY_RECOVERY_IDENTITY_UNAVAILABLE = "workday_recovery_identity_unavailable"
 
 
 def _completion_result_fields(metadata: SourceScanMetadata) -> dict[str, Any]:
@@ -239,6 +244,14 @@ ADAPTERS: dict[str, AdapterFn] = {
 }
 
 
+@dataclass
+class _WorkdayRecoveryPlan:
+    staged: list[tuple[int, CompanyTarget]]
+    overflow: list[tuple[int, CompanyTarget]]
+    admitted: list[tuple[int, CompanyTarget]]
+    identity_blocked: list[tuple[int, CompanyTarget]] | None
+
+
 class CompanyCareersScanner:
     def __init__(
         self,
@@ -256,6 +269,7 @@ class CompanyCareersScanner:
         result_observer: Optional[ResultObserver] = None,
         workday_telemetry: Optional[WorkdayTelemetry] = None,
         workday_lane: Optional[WorkdayLane] = None,
+        workday_recovery_identity_gate: bool = False,
     ):
         self.targets = (
             targets
@@ -282,6 +296,7 @@ class CompanyCareersScanner:
         self.result_observer = result_observer
         self.workday_telemetry = workday_telemetry
         self.workday_lane = workday_lane
+        self.workday_recovery_identity_gate = workday_recovery_identity_gate
         self.original_company_inventory_path = original_company_inventory_path
         self.parent_source_mappings = list(
             parent_source_mappings
@@ -348,26 +363,32 @@ class CompanyCareersScanner:
             scan_target, browser_batch=browser_batch, browser_batch_error=browser_batch_error,
         )
         if self.workday_lane is None:
-            workday_targets, deferred = self._stage_workday_recovery()
+            recovery_plan = self._plan_workday_recovery()
+            workday_targets, deferred = recovery_plan.staged, recovery_plan.overflow
             adaptive_candidates = []
         else:
+            recovery_plan = None
             adaptive_candidates = order_workday_candidates(
                 [pair for pair in indexed_targets if pair[1].platform == "workday"],
                 self.cooldown_states, self.as_of, self.workday_lane.profile,
             )
             workday_targets = [(candidate.index, candidate.target) for candidate in adaptive_candidates]
             deferred = []
-        if workday_targets:
-            staged = {index for index, _ in (*workday_targets, *deferred)}
+        identity_blocked = recovery_plan.identity_blocked if recovery_plan is not None else None
+        if workday_targets or identity_blocked:
+            staged = {index for index, _ in (*workday_targets, *deferred, *(identity_blocked or ()))}
             indexed_targets = [pair for pair in indexed_targets if pair[0] not in staged]
         if self.workday_telemetry is not None:
             self.workday_telemetry.start_acquisition(
                 self.targets, deferred, adaptive=bool(adaptive_candidates),
+                identity_blocked=identity_blocked,
+                recovery_admitted=recovery_plan.admitted if recovery_plan is not None else (),
             )
             try:
                 self.workday_telemetry.queue(
                     staged=workday_targets, shared=indexed_targets, deferred=deferred,
                     recovery_limit=WORKDAY_RECOVERY_SOURCES_PER_SCAN,
+                    identity_blocked=identity_blocked or (),
                 )
             except Exception:
                 # The existing queues can run without a telemetry report.
@@ -426,6 +447,15 @@ class CompanyCareersScanner:
                 stop_reason="workday_recovery_deferred",
                 remediation="Wait for admission in a later Workday recovery batch.",
             ))
+        for index, target in identity_blocked or ():
+            results[index] = self._observe_result(CompanyScanResult(
+                target=target,
+                status=CoverageStatus.COOLDOWN_SKIPPED,
+                scan_completeness_reason=WORKDAY_RECOVERY_IDENTITY_UNAVAILABLE,
+                stop_reason=WORKDAY_RECOVERY_IDENTITY_UNAVAILABLE,
+                source_health_code="cooldown_skipped",
+                remediation="Review the configured Workday binding and inventory authority.",
+            ), index=index)
 
         ordered_results = [result for result in results if result is not None]
         if len(ordered_results) != len(self.targets):
@@ -443,6 +473,11 @@ class CompanyCareersScanner:
     def _stage_workday_recovery(
         self,
     ) -> tuple[list[tuple[int, CompanyTarget]], list[tuple[int, CompanyTarget]]]:
+        """Return the staged and overflow queues for offline replay callers."""
+        plan = self._plan_workday_recovery()
+        return plan.staged, plan.overflow
+
+    def _plan_workday_recovery(self) -> _WorkdayRecoveryPlan:
         healthy = []
         ordinary = []
         recovery = []
@@ -458,17 +493,24 @@ class CompanyCareersScanner:
                 healthy.append((index, target))
             else:
                 ordinary.append((index, target))
+        identity_blocked = [] if self.workday_recovery_identity_gate else None
         if not recovery:
-            return [], []
+            return _WorkdayRecoveryPlan([], [], [], identity_blocked)
 
         # Protect current coverage, then admit eligible recovery before cold
         # boards can use the shared rate-limit window. Oldest observations lead
         # to keep the queue moving. Historical success breaks synchronized ties.
         recovery.sort(key=lambda entry: entry[:3])
-        staged = [(index, target) for _, _, index, target in recovery]
-        return (
-            healthy + staged[:WORKDAY_RECOVERY_SOURCES_PER_SCAN] + ordinary,
-            staged[WORKDAY_RECOVERY_SOURCES_PER_SCAN:],
+        eligible = []
+        for _, _, index, target in recovery:
+            if identity_blocked is not None and not has_authoritative_workday_binding(target):
+                identity_blocked.append((index, target))
+            else:
+                eligible.append((index, target))
+        admitted = eligible[:WORKDAY_RECOVERY_SOURCES_PER_SCAN]
+        return _WorkdayRecoveryPlan(
+            healthy + admitted + ordinary, eligible[WORKDAY_RECOVERY_SOURCES_PER_SCAN:],
+            admitted, identity_blocked,
         )
 
     def _scan_target_and_observe(self, target: CompanyTarget, **options: Any) -> CompanyScanResult:
