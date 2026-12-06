@@ -17,6 +17,7 @@ from src.scraper.company_careers.workday_admission import (
 )
 from tests.test_phase4_workday_protocol import item as listing_item
 from tests.test_workday_telemetry import AS_OF, fake_response, workday_target
+from tests.workday_resumption_worker import deliver_then_stall
 
 
 class Clock:
@@ -388,14 +389,9 @@ def test_no_request_dispatched_after_probe_budget_or_wrong_route(monkeypatch):
     assert calls == [url(board)]
 
 
-def worker_that_never_finishes(pipe, deadline):
-    pipe.send("first result")
-    time.sleep(60)
-
-
 def test_process_deadline_kills_stalled_work_without_dropping_delivered_results():
     before = time.monotonic()
-    result = list(workday_lane._deadline_messages(worker_that_never_finishes, seconds=8, kwargs={}))
+    result = list(workday_lane._deadline_messages(deliver_then_stall, seconds=8, kwargs={}))
     assert result == ["first result"]
     assert time.monotonic() - before < 12
 

@@ -89,6 +89,7 @@ from src.scraper.company_careers.workday_admission import (
     order_workday_candidates,
 )
 from src.scraper.company_careers.workday_lane import WorkdayLane
+from src.scraper.company_careers.workday_resumption import ResumptionThrottle
 from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry
 from src.scraper.company_careers.workday_throttle import (
     WorkdayListingSession,
@@ -394,7 +395,16 @@ class CompanyCareersScanner:
                 # The existing queues can run without a telemetry report.
                 pass
 
+        session_owner = getattr(self._session_factory, "__self__", None)
+        trial = session_owner if (
+            recovery_plan is not None and self.workday_recovery_identity_gate and self.session is None
+            and isinstance(session_owner, ResumptionThrottle)
+        ) else None
+        admitted = {index for index, _ in recovery_plan.admitted} if trial is not None else set()
+        retained = None
+
         def scan_workday() -> None:
+            nonlocal retained
             if adaptive_candidates:
                 for index, result in self.workday_lane.scan(
                     adaptive_candidates, self.cooldown_states, self.as_of, self.timeout,
@@ -404,8 +414,38 @@ class CompanyCareersScanner:
                 return
             # Keep this order at the physical provider boundary. Independent
             # adapters can still progress in the other workers.
+            if trial is None:
+                for index, target in workday_targets:
+                    results[index] = scan_http_target(target)
+                return
+
             for index, target in workday_targets:
-                results[index] = scan_http_target(target)
+                if retained is not None or index not in admitted or not trial.approval.matches(target):
+                    results[index] = scan_http_target(target)
+                    continue
+                posts_before = trial.posts
+                result = self._scan_target(
+                    target, browser_batch=None, browser_batch_error=None, **scan_target.keywords,
+                )
+                if (
+                    result.status == CoverageStatus.COOLDOWN_SKIPPED
+                    and result.error_type == "rate_limit_backpressure"
+                    and trial.posts == posts_before
+                    and trial.approval.url not in trial.contacted
+                    and trial.eligible(target, self.targets, self.cooldown_states)
+                ):
+                    retained = index, result
+                else:
+                    results[index] = self._observe_result(result, index=index)
+
+            if retained is not None:
+                index, initial = retained
+                result = trial.resume(
+                    initial, targets=self.targets, states=self.cooldown_states, timeout=self.timeout,
+                    mappings=self.parent_source_mappings, options=scan_target.keywords,
+                    telemetry=self.workday_telemetry, source=index + 1,
+                )
+                results[index] = self._observe_result(result, index=index)
 
         if self.max_workers == 1:
             scan_workday()
@@ -460,6 +500,8 @@ class CompanyCareersScanner:
         ordered_results = [result for result in results if result is not None]
         if len(ordered_results) != len(self.targets):
             raise RuntimeError("Company scan aggregation lost a source result")
+        if trial is not None and retained is None:
+            trial.report_unretained(ordered_results, admitted, self.cooldown_states, self.workday_telemetry)
         return CompanyCareersReport(
             results=ordered_results,
             mapped_coverage=self._mapped_coverage(ordered_results),

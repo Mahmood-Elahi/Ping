@@ -3,6 +3,7 @@
 from collections import deque
 from dataclasses import dataclass, replace
 from multiprocessing import get_context
+from pickle import PickleError
 from threading import Timer
 import time
 
@@ -94,32 +95,90 @@ def _run_isolated_lane(pipe, deadline, *, candidates, profile, states, as_of, ti
                 deferred_warm.clear()
 
 
-def _deadline_messages(target, *, seconds, kwargs):
+def _deadline_messages(target, *, seconds=None, kwargs, deadline=None, request_seconds=None,
+                       max_dispatches=None, report_status=False):
     """Receive complete messages until exit, including when DNS/response I/O hangs."""
     context = get_context("spawn")
-    reader, writer = context.Pipe(duplex=False)
-    deadline = time.monotonic() + seconds
+    reader, writer = context.Pipe(duplex=request_seconds is not None)
+    if deadline is None:
+        deadline = time.monotonic() + seconds
     process = context.Process(target=target, args=(writer, deadline), kwargs=kwargs, daemon=True)
-    timer = None
+    timer = request_timer = None
+    ready = False
+    grants = 0
+    stop = None
+
+    def expire(reason):
+        nonlocal stop
+        if stop is None:
+            stop = reason
+        process.kill()
+
     with reader, writer:
         try:
-            process.start()
+            if time.monotonic() >= deadline:
+                if report_status:
+                    yield "supervision", (grants, "expired_resumption_window")
+                return
+            try:
+                process.start()
+            except (TypeError, AttributeError, PickleError):
+                if not report_status:
+                    raise
+                yield "supervision", (grants, "serialization_failure")
+                return
+            except (RuntimeError, OSError):
+                if not report_status:
+                    raise
+                yield "supervision", (grants, "spawn_failure")
+                return
             writer.close()
-            timer = Timer(max(0.0, deadline - time.monotonic()), process.kill)
+            timer = Timer(max(0.0, deadline - time.monotonic()), expire, ("phase_deadline",))
             timer.daemon = True
             timer.start()
             while True:
-                yield reader.recv()
+                message = reader.recv()
+                if request_seconds is not None and message[0] == "ready":
+                    ready = True
+                if request_seconds is not None and message[0] == "dispatch":
+                    if not ready or request_timer is not None:
+                        stop = "worker_protocol_failure"
+                        break
+                    if time.monotonic() >= deadline:
+                        stop = "phase_deadline"
+                        break
+                    if max_dispatches is not None and grants >= max_dispatches:
+                        stop = "request_budget_exhausted"
+                        break
+                    expires = min(deadline, time.monotonic() + request_seconds)
+                    reason = "request_watchdog" if expires < deadline else "phase_deadline"
+                    request_timer = Timer(max(0.0, expires - time.monotonic()), expire, (reason,))
+                    request_timer.daemon = True
+                    request_timer.start()
+                    # Charge the grant even if writing to the child fails.
+                    grants += 1
+                    reader.send(expires)
+                elif request_seconds is not None and message[0] == "request_finished":
+                    if request_timer is None:
+                        stop = "worker_protocol_failure"
+                        break
+                    request_timer.cancel()
+                    request_timer.join()
+                    request_timer = None
+                yield message
         except (EOFError, OSError):
-            return
+            pass
         finally:
-            if timer is not None:
-                timer.cancel()
-                timer.join()
+            for watchdog in (request_timer, timer):
+                if watchdog is not None:
+                    watchdog.cancel()
+                    watchdog.join()
             if process.pid is not None:
                 if process.is_alive():
                     process.kill()
                 process.join()
+    if report_status:
+        yield "supervision", (grants, stop)
 
 
 @dataclass(frozen=True)

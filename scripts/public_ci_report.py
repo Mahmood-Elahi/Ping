@@ -207,6 +207,28 @@ _EVENT_FIELDS = {
     ),
 }
 
+_TRIAL_FLAGS = {
+    "evaluated", "candidate_retained", "worker_ready", "enumeration_observed",
+    "authoritative_complete", "partial_inventory", "additional_429", "stronger_provider_restriction",
+}
+_TRIAL_TIMESTAMPS = {
+    "pause_activated_at", "pause_until", "provider_hold_until", "blocking_hold_until",
+    "eligible_at", "readiness_deadline", "phase_deadline", "response_hold_until",
+}
+_TRIAL_DURATIONS = {"wait_seconds", "execution_headroom_seconds", "phase_elapsed_seconds"}
+_TRIAL_SUPERVISOR_STOPS = (
+    "expired_resumption_window", "serialization_failure", "spawn_failure", "worker_protocol_failure",
+    "request_watchdog", "phase_deadline", "request_budget_exhausted",
+)
+_TRIAL_STOPS = (
+    *_TRIAL_SUPERVISOR_STOPS, "not_evaluated", "reviewed_board_absent", "identity_or_fingerprint_mismatch",
+    "reviewed_board_already_contacted", "persistent_source_cooldown", "reviewed_board_not_admitted",
+    "host_cooldown", "no_qualifying_cross_host_pause", "not_deferred_solely_by_cross_host_pause",
+    "no_reviewed_candidate_retained", "resumption_window_used", "provider_restriction",
+    "insufficient_execution_headroom", "worker_readiness_failure", "worker_eligibility_failure",
+    "worker_dispatch_expired", "additional_http_429", "stronger_provider_restriction",
+    "authoritative_completion", "partial_inventory", "worker_result", "worker_result_unavailable",
+)
 _WORKDAY_FIELDS = {
     "workday_queue": {"source", "name", "queue", "position"},
     "workday_identity_exclusion": {"source", "name"},
@@ -216,6 +238,10 @@ _WORKDAY_FIELDS = {
         "latency_seconds", "status", "retry_after", "retry_after_seconds", "cooldown_until",
     },
     "workday_deferral": {"source", "host_id", "reason", "cooldown_until", "hold_seconds"},
+    "workday_post_pause_trial": (
+        _TRIAL_FLAGS | _TRIAL_TIMESTAMPS | _TRIAL_DURATIONS |
+        {"source", "dispatch_grants", "observed_posts", "supervisor_stop", "stopping_reason"}
+    ),
 }
 WORKDAY_EVENT_TYPES = frozenset(_WORKDAY_FIELDS)
 _HOST_ID = re.compile(r"[0-9a-f]{16}")
@@ -261,6 +287,8 @@ def _safe_timestamp(value: Any) -> str | None:
 def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str, Any] | None:
     if set(event) != _WORKDAY_FIELDS[event_type] | {"v", "type"}:
         return None
+    if event_type == "workday_post_pause_trial":
+        return _validate_workday_trial(event)
     if not _safe_count(event["source"]):
         return None
     if event_type == "workday_identity_exclusion":
@@ -326,6 +354,36 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
         return None
     if status != 429 and event["cooldown_until"] is not None:
         return None
+    return event
+
+
+def _validate_workday_trial(event: dict[str, Any]) -> dict[str, Any] | None:
+    if event["source"] is not None and not _safe_count(event["source"]):
+        return None
+    if any(type(event[field]) is not bool for field in _TRIAL_FLAGS):
+        return None
+    if (
+        event["stopping_reason"] not in _TRIAL_STOPS
+        or event["supervisor_stop"] not in (None, *_TRIAL_SUPERVISOR_STOPS)
+        or event["evaluated"] == (event["stopping_reason"] == "not_evaluated")
+    ):
+        return None
+    grants, posts = _safe_count(event["dispatch_grants"]), _safe_count(event["observed_posts"])
+    if grants is None or posts is None or not 0 <= posts <= grants <= 2:
+        return None
+    if (
+        event["authoritative_complete"] and event["partial_inventory"]
+        or grants and not event["worker_ready"]
+        or event["worker_ready"] and not event["candidate_retained"]
+        or event["candidate_retained"] and (not event["evaluated"] or event["source"] is None)
+    ):
+        return None
+    for fields, validate in ((_TRIAL_TIMESTAMPS, _safe_timestamp), (_TRIAL_DURATIONS, _safe_duration)):
+        for field in fields:
+            if event[field] is not None:
+                event[field] = validate(event[field])
+                if event[field] is None:
+                    return None
     return event
 
 

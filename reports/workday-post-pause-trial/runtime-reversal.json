@@ -1,0 +1,159 @@
+{
+  "base": "d652a1e3b0e9711d623a77ae1df8f1640fe04aac",
+  "files": {
+    "scripts/public_ci_report.py": {
+      "original_sha256": "72fce6d9f7b430604c7f86ddfb6cd734778252397788587c4e0d50a02d549073",
+      "patched_sha256": "25a0bb259aa794d136cd205e50589a0be1a06c24511417f45f03f1b137139a30",
+      "reverse_edits": [
+        [
+          209,
+          231,
+          ""
+        ],
+        [
+          240,
+          244,
+          ""
+        ],
+        [
+          289,
+          291,
+          ""
+        ],
+        [
+          356,
+          386,
+          ""
+        ]
+      ]
+    },
+    "scripts/update_student_dashboard.py": {
+      "original_sha256": "d0fbdbdd4d0af70f574b19bc7f1502522f722149fac50a59b81644aebde52344",
+      "patched_sha256": "6baa931e691e47d3632a38857e240f9bb6a6db0074d1273d3724fdf6fc3f2f5f",
+      "reverse_edits": [
+        [
+          39,
+          40,
+          ""
+        ],
+        [
+          195,
+          196,
+          ""
+        ],
+        [
+          197,
+          213,
+          ""
+        ],
+        [
+          214,
+          215,
+          "        session_factory=WorkdayThrottle().session,\n"
+        ],
+        [
+          221,
+          222,
+          "        workday_recovery_identity_gate=(\n            not (args.audit or args.dry_run)\n            and os.environ.get(\"PING_WORKDAY_RECOVERY_IDENTITY_GATE\") == \"true\"\n        ),\n"
+        ],
+        [
+          366,
+          367,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/scanner.py": {
+      "original_sha256": "b081cb836e0c161d3d9ead9339593d678091116bf017f1ca2a9995bba95b218c",
+      "patched_sha256": "84cd25daf083d20f0b8d107b2b6133330ac6b3ad83e20ae7f69c8282a50be5fc",
+      "reverse_edits": [
+        [
+          91,
+          92,
+          ""
+        ],
+        [
+          397,
+          405,
+          ""
+        ],
+        [
+          406,
+          407,
+          ""
+        ],
+        [
+          416,
+          421,
+          ""
+        ],
+        [
+          422,
+          448,
+          "                results[index] = scan_http_target(target)\n"
+        ],
+        [
+          502,
+          504,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/workday_lane.py": {
+      "original_sha256": "77fc60036fddfc85d94e45e91f4be04b57ebfd6ca3b2a771b3cdbc602e792fd5",
+      "patched_sha256": "06bb3fcd9c442d9a9fb587a42629909ee2fe95be93c6d277ccfc223cad8fba6c",
+      "reverse_edits": [
+        [
+          5,
+          6,
+          ""
+        ],
+        [
+          97,
+          99,
+          "def _deadline_messages(target, *, seconds, kwargs):\n"
+        ],
+        [
+          101,
+          104,
+          "    reader, writer = context.Pipe(duplex=False)\n    deadline = time.monotonic() + seconds\n"
+        ],
+        [
+          105,
+          116,
+          "    timer = None\n"
+        ],
+        [
+          118,
+          134,
+          "            process.start()\n"
+        ],
+        [
+          135,
+          136,
+          "            timer = Timer(max(0.0, deadline - time.monotonic()), process.kill)\n"
+        ],
+        [
+          139,
+          168,
+          "                yield reader.recv()\n"
+        ],
+        [
+          169,
+          170,
+          "            return\n"
+        ],
+        [
+          171,
+          175,
+          "            if timer is not None:\n                timer.cancel()\n                timer.join()\n"
+        ],
+        [
+          179,
+          181,
+          ""
+        ]
+      ]
+    }
+  }
+}
