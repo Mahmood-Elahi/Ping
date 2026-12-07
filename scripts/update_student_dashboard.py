@@ -37,6 +37,7 @@ from src.scraper.company_careers.workday_admission import (
     DASHBOARD_WORKDAY_DEADLINE_SECONDS, WorkdayAdmissionProfile,
 )
 from src.scraper.company_careers.workday_lane import WorkdayLane
+from src.scraper.company_careers import workday_resumption
 from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry, authoritative_coverage
 from src.scraper.company_careers.workday_throttle import WorkdayThrottle
 from src.scraper.company_careers.source_cooldown import cooldown_active, reconcile_source_health, source_health_key
@@ -192,19 +193,33 @@ def build_pipeline(
     result_observer: Any = None,
     workday_telemetry: WorkdayTelemetry | None = None,
     workday_lane: WorkdayLane | None = None,
+    dashboard_deadline: float | None = None,
 ) -> JobSearchPipeline:
+    identity_gate = (
+        not (args.audit or args.dry_run)
+        and os.environ.get("PING_WORKDAY_RECOVERY_IDENTITY_GATE") == "true"
+    )
+    approval = workday_resumption.REVIEWED_BOARD
+    throttle = WorkdayThrottle()
+    if os.environ.get("PING_WORKDAY_POST_PAUSE_TRIAL") == "true":
+        if (
+            identity_gate and workday_lane is None and dashboard_deadline is not None
+            and args.as_of is None and os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+            and os.environ.get("PING_WORKDAY_ADAPTIVE_SCHEDULER") != "true"
+            and approval is not None
+        ):
+            throttle = workday_resumption.ResumptionThrottle(approval, dashboard_deadline)
+        else:
+            workday_resumption.report_not_evaluated(workday_telemetry)
     scanner = CompanyCareersScanner(
-        session_factory=WorkdayThrottle().session,
+        session_factory=throttle.session,
         targets=targets,
         cooldown_states=source_health,
         as_of=as_of,
         result_observer=result_observer,
         workday_telemetry=workday_telemetry,
         workday_lane=workday_lane,
-        workday_recovery_identity_gate=(
-            not (args.audit or args.dry_run)
-            and os.environ.get("PING_WORKDAY_RECOVERY_IDENTITY_GATE") == "true"
-        ),
+        workday_recovery_identity_gate=identity_gate,
     )
     return JobSearchPipeline(
         keywords=student_search_query(args.include_new_grad),
@@ -349,6 +364,7 @@ def run_update(args: argparse.Namespace) -> int:
         result_observer=reporter.company_result,
         workday_telemetry=telemetry,
         workday_lane=workday_lane,
+        dashboard_deadline=run_started + DASHBOARD_WORKDAY_DEADLINE_SECONDS,
     )
 
     discovery_window_days = publisher.new_job_window_days if publisher is not None else None
