@@ -16,6 +16,8 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+EIGHTFOLD_REVISION = ROOT / "reports/eightfold-terminal/runtime-reversal.json"
+EIGHTFOLD_REVISION_SHA256 = "5fd33610db41d4df0f1a0a0dec6a9654c51ce8f177cd4fd27b6ca53798e77b4f"
 D1_REVISION = ROOT / "reports/workday-post-pause-trial/runtime-reversal.json"
 D1_REVISION_SHA256 = "3f7c9550cd1d4ae729ee811702e1a89851352e275fb5dbd53aea06973e26536e"
 B1A_REVISION = ROOT / "reports/workday-recovery-identity-gate/runtime-reversal.json"
@@ -53,7 +55,7 @@ def certificate():
     return json.loads(raw)
 
 
-@lru_cache(maxsize=12)
+@lru_cache(maxsize=13)
 def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_SHA256):
     evidence = path.read_bytes()
     if digest(evidence) != expected_sha256:
@@ -63,6 +65,8 @@ def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_
 
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
+    eightfold = recovery_revision(EIGHTFOLD_REVISION, EIGHTFOLD_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, eightfold)
     d1 = recovery_revision(D1_REVISION, D1_REVISION_SHA256)
     record = d1.get(path)
     if record is not None and digest(raw) not in (record["patched_sha256"], record["original_sha256"]):
@@ -101,6 +105,16 @@ def restore_runtime_revision(path, raw, revision):
     if digest(restored) != change["original_sha256"]:
         raise ValueError("Offline recovery reversal failed: " + path)
     return restored
+
+
+def validate_eightfold_revision(root):
+    """Verify the current receipt runtime before composing historical reversals."""
+    revision = recovery_revision(EIGHTFOLD_REVISION, EIGHTFOLD_REVISION_SHA256)
+    for path, change in revision.items():
+        raw = (root / path).read_bytes()
+        if digest(raw) != change["patched_sha256"]:
+            raise ValueError("Unexpected Eightfold terminal runtime: " + path)
+        restore_runtime_revision(path, raw, revision)
 
 
 def predecessor_bytes(path, raw):
@@ -148,6 +162,7 @@ def validate():
     from src.scraper.company_careers.registry import load_target_companies
     from src.scraper.company_careers.student_roles import configure_student_targets
 
+    validate_eightfold_revision(ROOT)
     proof = certificate()
     for path, record in proof["files"].items():
         raw = (ROOT / path).read_bytes()

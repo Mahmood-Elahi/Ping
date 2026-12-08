@@ -1,0 +1,165 @@
+{
+  "base": "5160fcc816dcab14894f055246d0f38c4fa8f08a",
+  "files": {
+    "scripts/public_ci_report.py": {
+      "original_sha256": "25a0bb259aa794d136cd205e50589a0be1a06c24511417f45f03f1b137139a30",
+      "patched_sha256": "458e59b34dac7dbe7fff52ac5433c44e74af3f55a6acf3afd1966ea505ac1feb",
+      "reverse_edits": [
+        [
+          255,
+          523,
+          ""
+        ],
+        [
+          771,
+          773,
+          ""
+        ],
+        [
+          1070,
+          1089,
+          ""
+        ]
+      ]
+    },
+    "scripts/run_public_ci_step.py": {
+      "original_sha256": "b5f15f28bbf9024ddc85ce43414a14a0e5723246d3095ae59205fc263aaeabcd",
+      "patched_sha256": "318e0c5097fde3d3ecf63dd3a7e451f5cfbca160a606b1882f4d7b183b52fc23",
+      "reverse_edits": [
+        [
+          308,
+          310,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/eightfold.py": {
+      "original_sha256": "713e16dfa05c20d17bcc9e7618cd07391c745c6d8adcba0ca706ebbf28fb4295",
+      "patched_sha256": "426260e5c8b79c2a0be15fe8612f289dc0c20abd70a54709960e674bc518cc26",
+      "reverse_edits": [
+        [
+          20,
+          21,
+          ""
+        ],
+        [
+          67,
+          91,
+          ""
+        ],
+        [
+          93,
+          201,
+          "        lambda: _fetch_jobs_once(\n            session, target, timeout, page_budget, restart_on_mutation=True\n        ),\n        fetch_replacement=lambda: _fetch_jobs_once(session, target, timeout, page_budget),\n"
+        ],
+        [
+          235,
+          236,
+          ""
+        ],
+        [
+          272,
+          275,
+          "        response = _get_page(session, target, params, timeout)\n"
+        ],
+        [
+          276,
+          277,
+          ""
+        ],
+        [
+          278,
+          279,
+          ""
+        ],
+        [
+          290,
+          295,
+          "        if len(set(page_ids)) != len(page_ids):\n"
+        ],
+        [
+          299,
+          302,
+          ""
+        ],
+        [
+          335,
+          338,
+          ""
+        ],
+        [
+          353,
+          354,
+          ""
+        ],
+        [
+          512,
+          513,
+          ""
+        ],
+        [
+          516,
+          517,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/models.py": {
+      "original_sha256": "8c5704085c47d195e2a6ee84e75868b08ae5073ade5d1318b6c691fe1137296d",
+      "patched_sha256": "f324390887d20d6fd09cbc7959d1bc8cd57a78b028cf2f3fd1d3c264e6c25ec7",
+      "reverse_edits": [
+        [
+          736,
+          737,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/scanner.py": {
+      "original_sha256": "84cd25daf083d20f0b8d107b2b6133330ac6b3ad83e20ae7f69c8282a50be5fc",
+      "patched_sha256": "7d0fc4a6fa8d924365998280534ec662e9e689e2c7a4dfe07bba791352b6201c",
+      "reverse_edits": [
+        [
+          76,
+          77,
+          ""
+        ],
+        [
+          117,
+          136,
+          ""
+        ],
+        [
+          139,
+          140,
+          ""
+        ],
+        [
+          800,
+          802,
+          ""
+        ],
+        [
+          804,
+          805,
+          "                    \"enumeration_result\", target, scan_metadata,\n                    len(inventory_items) if explicit_inventory else len(fetched_jobs),\n"
+        ],
+        [
+          910,
+          911,
+          ""
+        ],
+        [
+          937,
+          938,
+          ""
+        ],
+        [
+          988,
+          989,
+          ""
+        ]
+      ]
+    }
+  }
+}

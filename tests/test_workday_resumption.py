@@ -652,8 +652,9 @@ def test_d1_reversal_is_exact_and_precedes_existing_reversals(tmp_path):
     from scripts import validate_closeout_recovery as proof
 
     record = proof.recovery_revision(proof.D1_REVISION, proof.D1_REVISION_SHA256)
+    latest = proof.recovery_revision(proof.EIGHTFOLD_REVISION, proof.EIGHTFOLD_REVISION_SHA256)
     for path, change in record.items():
-        raw = (proof.ROOT / path).read_bytes()
+        raw = proof.restore_runtime_revision(path, (proof.ROOT / path).read_bytes(), latest)
         assert proof.digest(raw) == change["patched_sha256"]
         before = proof.restore_runtime_revision(path, raw, record)
         assert proof.digest(before) == change["original_sha256"]

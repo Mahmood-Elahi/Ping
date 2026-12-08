@@ -306,6 +306,8 @@ class _PublicReportRenderer:
             print(f"Ping report: Workday telemetry {json.dumps(payload, separators=(',', ':'))}", flush=True)
         elif event_type == "acquisition_summary":
             print(f"Ping report: Acquisition {json.dumps(event, separators=(',', ':'))}", flush=True)
+        elif event_type == "eightfold_terminal":
+            print(f"Ping report: Eightfold terminal {json.dumps(event, separators=(',', ':'))}", flush=True)
         elif event_type == "authoritative_coverage":
             print(f"Ping report: Authoritative coverage: {self._authoritative_totals()}.", flush=True)
         elif event_type == "run_start":

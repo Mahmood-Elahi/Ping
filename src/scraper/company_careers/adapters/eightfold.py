@@ -18,6 +18,7 @@ from src.scraper.company_careers.models import (
     SourceScanMetadata,
     explicit_adapter_result,
     publish_source_scan_metadata,
+    source_scan_metadata,
 )
 from src.scraper.company_careers.listing_completion import (
     AdaptiveListingCompletion,
@@ -64,12 +65,140 @@ def fetch_jobs(
     timeout: int = 20,
 ) -> List[JobRecord]:
     page_budget = ListingPageBudget()
+    initial = None
+
+    def walk(*, replacement: bool = False) -> List[JobRecord]:
+        nonlocal initial
+        pages_available = page_budget.remaining
+        try:
+            return _fetch_jobs_once(
+                session, target, timeout, page_budget, restart_on_mutation=not replacement
+            )
+        finally:
+            try:
+                metadata = source_scan_metadata(session)
+                if "get_attempts" in metadata and (not replacement or initial is not None):
+                    terminal = _terminal_traversal(metadata, pages_available)
+                    if not replacement:
+                        initial = terminal
+                    metadata["eightfold_terminal"] = {
+                        "initial": initial,
+                        "replacement": terminal if replacement else None,
+                    }
+            except Exception:
+                # An invalid observation must not replace a return or exception.
+                pass
+
     return fetch_with_mutation_restart(
         session,
-        lambda: _fetch_jobs_once(
-            session, target, timeout, page_budget, restart_on_mutation=True
-        ),
-        fetch_replacement=lambda: _fetch_jobs_once(session, target, timeout, page_budget),
+        walk,
+        fetch_replacement=lambda: walk(replacement=True),
+    )
+
+
+def _terminal_traversal(metadata: SourceScanMetadata, pages_available: int) -> dict[str, Any]:
+    offset = metadata.get("first_collection_mutation_offset")
+    drift = next(
+        (item for item in metadata["diagnostics"]
+         if item["offset"] == offset and "previous_total_available" in item),
+        None,
+    )
+    traversal = {
+        # PCSx requires a count on every valid page, including offset zero.
+        "first_page_total": metadata["initial_total_available"],
+        "last_observed_total": metadata["final_total_observed"],
+        "positions_walked": metadata.get("positions_walked"),
+        "normalized_jobs": metadata["jobs_normalized"],
+        "pages_requested": metadata["pages_requested"],
+        "pages_completed": metadata["pages_completed"],
+        "get_attempts": metadata["get_attempts"],
+        "mutated": metadata["collection_changed_during_scan"],
+        "first_mutation": None if offset is None else {
+            "offset": offset,
+            "invariant": "reported_total_changed" if drift else "overlapping_stable_ids",
+            "previous_total": drift["previous_total_available"] if drift else None,
+            "observed_total": drift["total_available"] if drift else None,
+        },
+        "overlapping_ids": metadata["overlapping_jobs_skipped"],
+        "page_anomaly": metadata.get("page_anomaly"),
+        "stop_reason": metadata["stop_reason"],
+        "terminal_detail": metadata.get("terminal_evidence"),
+        "interrupted_stage": metadata.get("interrupted_stage"),
+        "budget": {
+            "normal_pages": metadata["normal_listing_request_budget"],
+            "normal_jobs": metadata["normal_listing_job_budget"],
+            "adaptive_extra_pages": metadata["adaptive_listing_request_allowance"],
+            "listing_only_extra_pages": metadata["listing_only_second_stage_request_allowance"],
+            "absolute_pages": metadata["absolute_listing_request_ceiling"],
+            "absolute_jobs": metadata["absolute_listing_job_ceiling"],
+            "shared_pages_at_start": pages_available,
+            "effective_pages": metadata.get("effective_listing_request_ceiling"),
+            "effective_jobs": metadata.get("effective_listing_job_ceiling"),
+            "attempts_per_page": MAX_ATTEMPTS,
+        },
+    }
+    traversal["expansion"] = _terminal_expansion(traversal, metadata)
+    return traversal
+
+
+def _terminal_expansion(traversal: Mapping[str, Any], decision: Mapping[str, Any]) -> dict[str, Any]:
+    """Summarize the last recorded decision, using the policy's eligibility flags."""
+    budget = traversal["budget"]
+    shared = budget["shared_pages_at_start"]
+    shared_constrained = (
+        "maximum_pages_reached" in (traversal["stop_reason"], traversal["terminal_detail"])
+        and traversal["pages_requested"] == shared
+        and shared < (budget["effective_pages"] or budget["normal_pages"])
+    )
+    outcome = {
+        "projected_pages": None,
+        "first_stage": None,
+        "listing_only": None,
+        "shared_pages_constrained": shared_constrained,
+    }
+    if not traversal["pages_completed"]:
+        outcome.update(first_stage="not_reached", listing_only="not_reached")
+        return outcome
+
+    projected = decision.get("terminal_listing_requests_required")
+    first = decision.get("adaptive_completion_eligible")
+    second = decision.get("listing_only_second_stage_eligible")
+    outcome["projected_pages"] = projected
+    total = traversal["last_observed_total"]
+    if projected is None or total is None:
+        return outcome
+
+    hard_limit = None
+    if total > budget["absolute_jobs"]:
+        hard_limit = "absolute_job_ceiling"
+    elif projected > budget["absolute_pages"]:
+        hard_limit = "absolute_page_ceiling"
+    needs_expansion = projected > budget["normal_pages"] or total > budget["normal_jobs"]
+    if first is True:
+        outcome["first_stage"] = "granted" if needs_expansion else "unnecessary"
+    elif first is False:
+        outcome["first_stage"] = hard_limit or "adaptive_page_allowance"
+
+    if second is True:
+        if not needs_expansion:
+            outcome["listing_only"] = "unnecessary"
+        else:
+            outcome["listing_only"] = "eligible_first_stage_granted" if first is True else "granted"
+    elif second is False:
+        outcome["listing_only"] = (
+            "collection_changed" if _collection_changed_at_decision(traversal)
+            else hard_limit or "listing_only_page_allowance"
+        )
+    return outcome
+
+
+def _collection_changed_at_decision(traversal: Mapping[str, Any]) -> bool:
+    # Count drift is recorded before record_decision. Overlap on the same page
+    # is detected afterward and therefore affects only subsequent decisions.
+    mutation = traversal["first_mutation"]
+    return mutation is not None and (
+        mutation["invariant"] == "reported_total_changed"
+        or mutation["offset"] < (traversal["pages_completed"] - 1) * PAGE_SIZE
     )
 
 
@@ -104,6 +233,7 @@ def _fetch_jobs_once(
         "observed_total_counts": [],
         "total_count_changed": False,
         "jobs_normalized": 0,
+        "get_attempts": 0,
         "offsets": [],
         "pages": [],
         "stop_reason": "not_started",
@@ -140,9 +270,13 @@ def _fetch_jobs_once(
             "start": str(offset),
         }
         metadata["pages_requested"] += 1
-        response = _get_page(session, target, params, timeout)
+        metadata["interrupted_stage"] = "request"
+        response = _get_page(session, target, params, timeout, metadata)
+        metadata["interrupted_stage"] = "response_validation"
         positions, total = _parse_page(response, offset)
+        metadata.pop("interrupted_stage")
         metadata["pages_completed"] += 1
+        metadata["positions_walked"] = metadata.get("positions_walked", 0) + len(positions)
         _record_total_observation(metadata, offset, total)
         listing_budget.record_decision(
             metadata,
@@ -154,11 +288,18 @@ def _fetch_jobs_once(
         effective_results = int(metadata["effective_listing_job_ceiling"])
 
         page_ids = tuple(sorted(_position_identity(item) for item in positions))
-        if len(set(page_ids)) != len(page_ids):
+        duplicate_count = len(page_ids) - len(set(page_ids))
+        if duplicate_count:
+            metadata["page_anomaly"] = {
+                "kind": "duplicate_stable_ids", "offset": offset, "count": duplicate_count,
+            }
             metadata["stop_reason"] = "duplicate_stable_ids"
             metadata["scan_completeness_reason"] = "pagination_failure"
             raise AdapterError("Eightfold page contained duplicate stable position IDs")
         if positions and page_ids in seen_page_ids:
+            metadata["page_anomaly"] = {
+                "kind": "repeated_page", "offset": offset, "count": len(page_ids),
+            }
             metadata["pages"].append(
                 {
                     "offset": offset,
@@ -192,6 +333,9 @@ def _fetch_jobs_once(
             normalized_count += 1
             if job.job_id in seen_job_ids:
                 if seen_job_fingerprints[job.job_id] != immutable_job_fingerprint(job):
+                    metadata["page_anomaly"] = {
+                        "kind": "conflicting_repeated_job_id", "offset": offset, "count": 1,
+                    }
                     metadata["stop_reason"] = "conflicting_repeated_job_id"
                     metadata["scan_completeness_reason"] = "pagination_failure"
                     raise AdapterError(
@@ -207,6 +351,7 @@ def _fetch_jobs_once(
                 break
 
         if positions and normalized_count == 0:
+            metadata["interrupted_stage"] = "normalization"
             raise AdapterError("Eightfold page contained jobs but none were valid")
 
         metadata.update(
@@ -365,9 +510,11 @@ def _get_page(
     target: CompanyTarget,
     params: Mapping[str, str],
     timeout: int,
+    metadata: SourceScanMetadata,
 ) -> Any:
     for attempt in range(MAX_ATTEMPTS):
         try:
+            metadata["get_attempts"] += 1
             response = session.get(
                 str(target.endpoint_url),
                 params=dict(params),
