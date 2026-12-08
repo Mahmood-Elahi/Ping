@@ -74,6 +74,7 @@ from src.scraper.company_careers.models import (
     source_scan_metadata,
 )
 from src.scraper.company_careers.incremental import CrawlMode, ResultAuthority
+from src.scraper.company_careers.acquisition_reporting import enumeration_completed
 from src.scraper.company_careers.registry import DEFAULT_REGISTRY_PATH, load_target_companies
 from src.scraper.company_careers.relevance import is_relevant_job
 from src.scraper.company_careers.parent_sources import (
@@ -114,9 +115,29 @@ WORKDAY_RECOVERY_SOURCES_PER_SCAN = 16
 WORKDAY_RECOVERY_IDENTITY_UNAVAILABLE = "workday_recovery_identity_unavailable"
 
 
+def _observe_eightfold_enumeration(
+    metadata: SourceScanMetadata, inventory_count: int | None = None,
+) -> None:
+    receipt = metadata.get("eightfold_terminal")
+    if receipt is None:
+        return
+    try:
+        if "enumeration_complete" not in receipt:
+            if inventory_count is None:
+                inventory_count = int(metadata.get("jobs_normalized") or 0)
+            metadata["eightfold_terminal"] = {
+                **receipt,
+                "enumeration_complete": enumeration_completed(metadata, inventory_count),
+            }
+    except Exception:
+        # Omit a broken observation and preserve the operational source result.
+        metadata.pop("eightfold_terminal", None)
+
+
 def _completion_result_fields(metadata: SourceScanMetadata) -> dict[str, Any]:
     """Copy the stable completeness contract into persisted coverage rows."""
     return {
+        "eightfold_terminal": metadata.get("eightfold_terminal"),
         "scan_complete": bool(metadata["scan_complete"]),
         "scan_completeness_reason": str(metadata["scan_completeness_reason"]),
         "total_available": metadata["total_available"],
@@ -777,10 +798,11 @@ class CompanyCareersScanner:
                             stop_reason="inventory_accounting_mismatch",
                         )
                     scan_metadata.update(scan_complete=False, pagination_evidence_malformed=True)
+            inventory_count = len(inventory_items) if explicit_inventory else len(fetched_jobs)
+            _observe_eightfold_enumeration(scan_metadata, inventory_count)
             if self.workday_telemetry is not None:
                 self.workday_telemetry.observe_acquisition(
-                    "enumeration_result", target, scan_metadata,
-                    len(inventory_items) if explicit_inventory else len(fetched_jobs),
+                    "enumeration_result", target, scan_metadata, inventory_count,
                 )
             scan_metadata["original_configured_url"] = _configured_source_url(target)
             fetched_jobs = [
@@ -886,6 +908,7 @@ class CompanyCareersScanner:
                 or source_scan_metadata(adapter_session)
             )
             clear_source_scan_metadata(adapter_session)
+            _observe_eightfold_enumeration(scan_metadata)
             scan_metadata["original_configured_url"] = _configured_source_url(target)
             error_type, remediation = self._adapter_failure_details(str(exc), target)
             finalize_source_scan(
@@ -912,6 +935,7 @@ class CompanyCareersScanner:
                 or source_scan_metadata(adapter_session)
             )
             clear_source_scan_metadata(adapter_session)
+            _observe_eightfold_enumeration(scan_metadata)
             scan_metadata["original_configured_url"] = _configured_source_url(target)
             error_type = "request_error"
             status = CoverageStatus.FAILED_TECHNICAL
@@ -962,6 +986,7 @@ class CompanyCareersScanner:
                 or source_scan_metadata(adapter_session)
             )
             clear_source_scan_metadata(adapter_session)
+            _observe_eightfold_enumeration(scan_metadata)
             scan_metadata["original_configured_url"] = _configured_source_url(target)
             finalize_source_scan(
                 scan_metadata,

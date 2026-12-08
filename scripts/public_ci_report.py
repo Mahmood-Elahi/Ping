@@ -253,6 +253,274 @@ def _safe_count(value: Any) -> int | None:
     return value if 0 <= value <= MAX_COUNT else None
 
 
+_EIGHTFOLD_TERMINAL_STOPS = {"total_jobs_reached", "validated_zero_jobs"}
+_EIGHTFOLD_BOUND_STOPS = {"maximum_pages_reached", "maximum_results_reached"}
+_EIGHTFOLD_ADAPTER_STOPS = _EIGHTFOLD_TERMINAL_STOPS | _EIGHTFOLD_BOUND_STOPS | {
+    "not_started", "collection_changed_during_scan",
+    "pagination_ended_before_reported_total", "short_page_before_reported_total",
+    "duplicate_stable_ids", "repeated_page", "conflicting_repeated_job_id", "no_new_stable_ids",
+}
+_EIGHTFOLD_SCANNER_STOPS = _EIGHTFOLD_ADAPTER_STOPS | {
+    "cooldown_active", "reported_total_reached",
+    "adapter_error_after_progress", "post_filter_safety_limit_reached",
+    "source_not_authoritative", "identity_failure", "terminal_contradiction",
+    "malformed_collection", "malformed_records", "pagination_unproven", "pagination_loop",
+    "authoritative_total_not_reached", "authentication_or_block",
+    "temporary_unexpected_response", "source_stale", "source_migration_suspected",
+    "safety_limit_reached", "unproven_empty", "collection_changed",
+    "duplicate_inventory_ids", "item_failure_outside_inventory", "inventory_accounting_mismatch",
+}
+_EIGHTFOLD_TOTALS = {"first_page_total", "last_observed_total", "positions_walked"}
+_EIGHTFOLD_COUNTS = {"normalized_jobs", "pages_requested", "pages_completed", "get_attempts", "overlapping_ids"}
+_EIGHTFOLD_BUDGET = {
+    "normal_pages", "normal_jobs", "adaptive_extra_pages", "listing_only_extra_pages",
+    "absolute_pages", "absolute_jobs", "shared_pages_at_start", "attempts_per_page",
+}
+_EIGHTFOLD_EFFECTIVE = {"effective_pages", "effective_jobs"}
+_EIGHTFOLD_TRAVERSAL = _EIGHTFOLD_TOTALS | _EIGHTFOLD_COUNTS | {
+    "mutated", "first_mutation", "page_anomaly", "stop_reason", "terminal_detail",
+    "interrupted_stage", "budget",
+}
+_EIGHTFOLD_EVENT = {
+    "v", "type", "name", "initial", "replacement", "restarted", "enumeration_complete",
+    "inventory_items", "jobs_collected", "jobs_retained", "stop_reason",
+    "coverage", "absence_authority",
+}
+
+
+def _valid_eightfold_traversal(item: Any) -> bool:
+    if not isinstance(item, dict) or item.keys() not in (
+        _EIGHTFOLD_TRAVERSAL, _EIGHTFOLD_TRAVERSAL | {"expansion"},
+    ):
+        return False
+    if any(_safe_count(item[key]) is None for key in _EIGHTFOLD_COUNTS) or any(
+        item[key] is not None and _safe_count(item[key]) is None for key in _EIGHTFOLD_TOTALS
+    ):
+        return False
+    budget = item["budget"]
+    if not isinstance(budget, dict) or budget.keys() != _EIGHTFOLD_BUDGET | _EIGHTFOLD_EFFECTIVE:
+        return False
+    if any(_safe_count(budget[key]) is None for key in _EIGHTFOLD_BUDGET) or any(
+        budget[key] is not None and _safe_count(budget[key]) is None for key in _EIGHTFOLD_EFFECTIVE
+    ):
+        return False
+    if not (
+        1 <= budget["normal_pages"] <= 5
+        and budget["normal_jobs"] == 10 * budget["normal_pages"]
+        and 0 <= budget["shared_pages_at_start"] <= budget["absolute_pages"] <= 1_000
+        and budget["normal_pages"] <= budget["absolute_pages"]
+        and budget["adaptive_extra_pages"] <= budget["listing_only_extra_pages"] <= 1_000
+        and budget["normal_jobs"] <= budget["absolute_jobs"] <= 20_000
+        and 1 <= budget["attempts_per_page"] <= 2
+        and item["pages_completed"] <= item["pages_requested"] <= budget["shared_pages_at_start"]
+        and item["pages_requested"] <= item["get_attempts"] <= item["pages_requested"] * budget["attempts_per_page"]
+    ):
+        return False
+    if item["pages_completed"]:
+        if any(item[key] is None for key in _EIGHTFOLD_TOTALS) or not (
+            item["normalized_jobs"] <= item["positions_walked"] <= 10 * item["pages_completed"]
+            and item["overlapping_ids"] <= item["positions_walked"]
+            and budget["effective_pages"] is not None
+            and budget["normal_pages"] <= budget["effective_pages"] <= budget["absolute_pages"]
+            and budget["effective_jobs"] is not None
+            and budget["normal_jobs"] <= budget["effective_jobs"] <= budget["absolute_jobs"]
+        ):
+            return False
+    elif any(item[key] is not None for key in _EIGHTFOLD_TOTALS) or any(
+        budget[key] is not None for key in _EIGHTFOLD_EFFECTIVE
+    ) or item["normalized_jobs"] or item["overlapping_ids"]:
+        return False
+    if (
+        type(item["mutated"]) is not bool
+        or not isinstance(item["stop_reason"], str)
+        or item["stop_reason"] not in _EIGHTFOLD_ADAPTER_STOPS
+        or item["terminal_detail"] not in (
+            None, "collection_mutation_detected", "repeated_page_after_total_change",
+            "total_jobs_reached", "validated_zero_jobs", "no_new_stable_ids",
+            "maximum_results_reached", "maximum_pages_reached",
+            "pagination_ended_before_reported_total", "short_page_before_reported_total",
+        )
+        or item["interrupted_stage"] not in (None, "request", "response_validation", "normalization")
+    ):
+        return False
+    if item["terminal_detail"] is not None and (
+        not item["mutated"] or item["stop_reason"] != "collection_changed_during_scan"
+    ):
+        return False
+    mutation = item["first_mutation"]
+    if item["mutated"]:
+        if not isinstance(mutation, dict) or mutation.keys() != {
+            "offset", "invariant", "previous_total", "observed_total",
+        } or not _valid_eightfold_offset(mutation["offset"], item["pages_completed"]):
+            return False
+        if mutation["invariant"] == "reported_total_changed":
+            if any(_safe_count(mutation[key]) is None for key in ("previous_total", "observed_total")) or (
+                mutation["previous_total"] == mutation["observed_total"]
+            ):
+                return False
+        elif not (
+            mutation["invariant"] == "overlapping_stable_ids" and item["overlapping_ids"] > 0
+            and mutation["previous_total"] is None and mutation["observed_total"] is None
+        ):
+            return False
+    elif mutation is not None or item["overlapping_ids"] or item["first_page_total"] != item["last_observed_total"]:
+        return False
+    anomaly = item["page_anomaly"]
+    if anomaly is not None and not (
+        isinstance(anomaly, dict) and anomaly.keys() == {"kind", "offset", "count"}
+        and anomaly["kind"] in ("duplicate_stable_ids", "repeated_page", "conflicting_repeated_job_id")
+        and _valid_eightfold_offset(anomaly["offset"], item["pages_completed"])
+        and _safe_count(anomaly["count"]) is not None and 1 <= anomaly["count"] <= 10
+    ):
+        return False
+    return "expansion" not in item or _valid_eightfold_expansion(item)
+
+
+def _valid_eightfold_offset(value: Any, pages: int) -> bool:
+    return _safe_count(value) is not None and value % 10 == 0 and value < 10 * pages
+
+
+def _valid_eightfold_expansion(item: dict[str, Any]) -> bool:
+    from src.scraper.company_careers.adapters.eightfold import (
+        PAGE_SIZE, _collection_changed_at_decision, _terminal_expansion,
+    )
+    from src.scraper.company_careers.listing_completion import AdaptiveListingCompletion
+
+    decision: dict[str, Any] = {}
+    budget = item["budget"]
+    if item["pages_completed"]:
+        # PCSx can only continue past full pages. Cumulative positions are
+        # therefore the last parsed page's offset plus its position count.
+        policy = AdaptiveListingCompletion(
+            normal_request_budget=budget["normal_pages"],
+            normal_job_budget=budget["normal_jobs"],
+            adaptive_request_allowance=budget["adaptive_extra_pages"],
+            hard_request_ceiling=budget["absolute_pages"],
+            hard_job_ceiling=budget["absolute_jobs"],
+            allow_listing_only_second_stage=True,
+            listing_only_second_stage_request_allowance=budget["listing_only_extra_pages"],
+        )
+        decision["collection_changed_during_scan"] = _collection_changed_at_decision(item)
+        policy.record_decision(
+            decision, item["last_observed_total"], PAGE_SIZE,
+            requests_completed=item["pages_completed"], results_observed=item["positions_walked"],
+        )
+        if (
+            budget["effective_pages"] != decision["effective_listing_request_ceiling"]
+            or budget["effective_jobs"] != decision["effective_listing_job_ceiling"]
+        ):
+            return False
+
+    expansion = item["expansion"]
+    expected = _terminal_expansion(item, decision)
+    if not isinstance(expansion, dict) or expansion.keys() != expected.keys():
+        return False
+    if type(expansion["shared_pages_constrained"]) is not bool:
+        return False
+    for key in ("projected_pages", "first_stage", "listing_only"):
+        if item["pages_completed"] and expansion[key] is None:
+            expected[key] = None
+    if expansion["projected_pages"] is None and item["pages_completed"] and any(
+        expansion[key] is not None for key in ("first_stage", "listing_only")
+    ):
+        return False
+    return (
+        (expansion["projected_pages"] is None or _safe_count(expansion["projected_pages"]) is not None)
+        and expansion == expected
+    )
+
+
+def _eightfold_enumeration(value: Mapping[str, Any], final: Mapping[str, Any]) -> bool | None:
+    from src.scraper.company_careers.acquisition_reporting import enumeration_completed
+
+    # Replay the adapter evidence, rather than the scanner's finalized stop
+    # label. In particular, reported_total_reached and total_jobs_reached are
+    # two labels for the same successful observation at different layers.
+    total = final["last_observed_total"]
+    metadata = {
+        "stop_reason": final["stop_reason"],
+        "total_available": total,
+        "authoritative_total_present": total is not None,
+        "collection_changed_during_scan": final["mutated"],
+        "safety_limit_reached": any(
+            reason in _EIGHTFOLD_BOUND_STOPS for reason in (final["stop_reason"], final["terminal_detail"])
+        ),
+        "pagination_evidence_malformed": value["stop_reason"] in {
+            "duplicate_inventory_ids", "item_failure_outside_inventory", "inventory_accounting_mismatch",
+        },
+    }
+    return enumeration_completed(metadata, final["normalized_jobs"])
+
+
+def _validate_eightfold_terminal(value: Mapping[str, Any]) -> dict[str, Any] | None:
+    if value.keys() != _EIGHTFOLD_EVENT or type(value["v"]) is not int:
+        return None
+    name = _safe_company_name(value["name"])
+    if name is None or any(char in name for char in "/:\\`<>"):
+        return None
+    if (
+        value["coverage"] not in ("complete", "incomplete", "failed")
+        or type(value["absence_authority"]) is not bool
+        or not isinstance(value["stop_reason"], str)
+        or value["stop_reason"] not in _EIGHTFOLD_SCANNER_STOPS
+        or _safe_count(value["jobs_retained"]) is None
+    ):
+        return None
+    initial, replacement = value["initial"], value["replacement"]
+    enumeration = value["enumeration_complete"]
+    if initial is None:
+        if any(value[key] is not None for key in (
+            "replacement", "restarted", "inventory_items", "jobs_collected", "enumeration_complete",
+        )):
+            return None
+    elif (
+        not _valid_eightfold_traversal(initial)
+        or (enumeration is not None and type(enumeration) is not bool)
+        or value["restarted"] is not (replacement is not None)
+        or any(_safe_count(value[key]) is None for key in ("inventory_items", "jobs_collected"))
+    ):
+        return None
+    elif replacement is not None and (
+        not initial["mutated"] or not _valid_eightfold_traversal(replacement)
+        or ("expansion" in initial) != ("expansion" in replacement)
+        or replacement["budget"]["shared_pages_at_start"]
+        != initial["budget"]["shared_pages_at_start"] - initial["pages_requested"]
+    ):
+        return None
+    complete = value["coverage"] == "complete"
+    if (value["absence_authority"] and not complete) or (complete and enumeration is not True):
+        return None
+    final = replacement or initial
+    if final is not None:
+        expected = _eightfold_enumeration(value, final)
+        # Older receipts collapsed missingness to false. Retain that wire
+        # compatibility only for the shape that preceded expansion telemetry.
+        legacy_false = "expansion" not in final and enumeration is False and expected is None
+        if enumeration is not expected and not legacy_false:
+            return None
+        if enumeration is True and (
+            final["stop_reason"] not in _EIGHTFOLD_TERMINAL_STOPS
+            or final["last_observed_total"] is None
+            or (final["stop_reason"] == "validated_zero_jobs") != (final["last_observed_total"] == 0)
+            or final["page_anomaly"] is not None or final["interrupted_stage"] is not None
+            or value["stop_reason"] in _EIGHTFOLD_BOUND_STOPS
+            or (
+                value["stop_reason"] in _EIGHTFOLD_TERMINAL_STOPS
+                and value["stop_reason"] != final["stop_reason"]
+            )
+        ):
+            return None
+        if complete and (
+            value["stop_reason"] not in _EIGHTFOLD_TERMINAL_STOPS | {"reported_total_reached"}
+            or value["inventory_items"] != final["normalized_jobs"]
+            or value["jobs_collected"] != value["inventory_items"]
+        ):
+            return None
+        if value["jobs_retained"] > value["jobs_collected"]:
+            return None
+    return {**value, "name": name}
+
+
 def _safe_duration(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -501,6 +769,8 @@ def validate_public_event(value: Any) -> dict[str, Any] | None:
     if event_type == "acquisition_summary":
         event = dict(value)
         return event if _valid_acquisition_summary(event) else None
+    if event_type == "eightfold_terminal":
+        return _validate_eightfold_terminal(value)
     expected_fields = _EVENT_FIELDS.get(event_type)
     if expected_fields is None or frozenset(value) != expected_fields:
         return None
@@ -798,6 +1068,25 @@ class PublicCIReporter:
             jobs_retained=max(0, int(getattr(result, "matched_count", 0) or 0)),
             reason=classify_scan_reason(result),
         )
+        if getattr(getattr(result, "target", None), "platform", None) == "eightfold":
+            evidence = getattr(result, "eightfold_terminal", None)
+            if evidence is None and result.stop_reason != "cooldown_active":
+                return
+            replacement = evidence.get("replacement") if evidence else None
+            self.emit(
+                "eightfold_terminal",
+                name=name,
+                initial=evidence.get("initial") if evidence else None,
+                replacement=replacement,
+                restarted=replacement is not None if evidence else None,
+                enumeration_complete=evidence.get("enumeration_complete") if evidence else None,
+                inventory_items=len(result.inventory_items) if evidence else None,
+                jobs_collected=result.jobs_collected if evidence else None,
+                jobs_retained=result.matched_count,
+                stop_reason=result.stop_reason,
+                coverage=status,
+                absence_authority=result.authoritative_for_absence,
+            )
 
 
 def read_public_event_line(line: bytes) -> dict[str, Any] | None:
