@@ -6,13 +6,16 @@ import hashlib
 import json
 import re
 import time
+from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE, BOM_UTF32_BE, BOM_UTF32_LE
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from email.message import Message
 from typing import Any, Iterable, Optional
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlparse, urlunparse
 
 import requests
-from lxml import html
+import webencodings
+from lxml import etree, html
 
 from .counted_html_profiles import counted_profile
 
@@ -156,8 +159,19 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
         truncated = bool(getattr(response, "_job_radar_html_truncated", False))
         metadata["html_truncated"] = metadata["html_truncated"] or truncated
         metadata["bytes_inspected"] += len(content)
-        root = _parse_html(content, response)
-        pagination_evidence = html_pagination_evidence(root)
+        root = _parse_listing_html(content, response)
+        next_links = select(root, str(target.next_page_selector)) if target.next_page_selector else []
+        empty_nodes = select(root, str(target.empty_selector)) if target.empty_selector else []
+        pagination_evidence = html_pagination_evidence(root, check_replacement=True)
+        # Corrupt selector markup can conceal a row or continuation control.
+        if _damaged_listing_markup(root) or any(
+            "\ufffd" in _text(node) or _damaged_reference(node.get("href", ""))
+            for node in (*next_links, *empty_nodes)
+        ):
+            pagination_evidence = replace(
+                pagination_evidence,
+                malformed_fields=(*pagination_evidence.malformed_fields, "listing_markup"),
+            )
         publish_pagination_evidence(
             metadata,
             pagination_evidence,
@@ -197,6 +211,8 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
             )
             metadata["stop_reason"] = metadata["scan_completeness_reason"]
             metadata["safety_limit_reached"] = truncated or structured_capped
+            if {"replacement_character", "listing_markup"}.intersection(pagination_evidence.malformed_fields):
+                enforce_pagination_fail_closed(metadata)
             return structured_jobs[:effective_jobs]
         if not select(root, str(target.listing_selector)):
             if truncated:
@@ -214,7 +230,7 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
             for card in select(root, str(target.job_card_selector))
             if any(_contains(container, card) for container in listing_containers)
         ]
-        empty = bool(target.empty_selector and select(root, str(target.empty_selector)))
+        empty = bool(empty_nodes)
         if not cards:
             terminal_empty = empty or pagination_evidence.terminal(
                 prior_pagination=page_index > 0
@@ -476,8 +492,10 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
             if not target.next_page_selector:
                 metadata["stop_reason"] = "no_pagination_configured"
                 break
-            links = select(root, str(target.next_page_selector))
-            href = links[0].get("href") if links else None
+            href = next_links[0].get("href") if next_links else None
+            if href and _damaged_reference(href):
+                metadata["stop_reason"] = "malformed_pagination_evidence"
+                break
             if not href:
                 if pagination_terminal_accepted(
                     metadata,
@@ -797,6 +815,114 @@ def _parse_html(content: bytes, response: Any) -> Any:
         raise AdapterError(f"Static HTML malformed HTTP 200 response: {exc}") from exc
 
 
+def _mime_charsets(value: str) -> set[str]:
+    mime = Message()
+    mime["Content-Type"] = value
+    return {
+        encoding.name
+        for name, label in mime.get_params(failobj=[])
+        if name == "charset" and isinstance(label, str)
+        if (encoding := webencodings.lookup(label)) and encoding.name != "replacement"
+    }
+
+
+def _document_charset(root: Any) -> str | None:
+    # Use the encoding lxml actually selected. Its Latin-1 and UTF-8
+    # defaults can also appear in docinfo for documents without a declaration.
+    selected = webencodings.lookup(root.getroottree().docinfo.encoding or "")
+    if selected is None:
+        return None
+    for node in root.iter("meta"):
+        if webencodings.lookup(node.get("charset", "")) == selected:
+            return selected.name
+        if (
+            node.get("http-equiv", "").strip().casefold() == "content-type"
+            and selected.name in _mime_charsets(node.get("content", ""))
+        ):
+            return selected.name
+    return None
+
+
+def _parse_listing_html(content: bytes, response: Any) -> Any:
+    """Keep lxml's document decoding and fill in the HTTP-only UTF-8 case."""
+    url = getattr(response, "url", None)
+    try:
+        if getattr(response, "_job_radar_rendered_html", False) is True:
+            # Playwright serialized a Unicode DOM as UTF-8. Meta is stale here.
+            return _parse_utf8_listing(content, url)
+
+        # UTF-16 and UTF-32 use zero bytes for ordinary ASCII characters.
+        for boms, encoding in (
+            ((BOM_UTF32_LE, BOM_UTF32_BE), "utf-32"),
+            ((BOM_UTF16_LE, BOM_UTF16_BE), "utf-16"),
+            ((BOM_UTF8,), "utf-8-sig"),
+        ):
+            if content.startswith(boms):
+                if "\x00" in content.decode(encoding):
+                    raise ValueError("HTML contains an embedded null")
+                break
+        else:
+            encoding = None
+
+        parser = html.HTMLParser()
+        root = html.fromstring(content, parser=parser, base_url=url)
+        document_encoding = root.getroottree().docinfo.encoding
+        if encoding is None and b"\x00" in content:
+            # libxml can also recognize some wide encodings without a BOM.
+            if (document_encoding or "").lower() not in {"utf-16le", "utf-16be", "utf-32le", "utf-32be"}:
+                raise ValueError("HTML contains an embedded null")
+            encoding = document_encoding
+            if "\x00" in content.decode(encoding):
+                raise ValueError("HTML contains an embedded null")
+        if encoding is None:
+            headers = requests.structures.CaseInsensitiveDict(getattr(response, "headers", None) or {})
+            declared = {
+                charset
+                for value in requests.utils.parse_list_header(headers.get("Content-Type", ""))
+                for charset in _mime_charsets(value)
+            }
+            document_charset = _document_charset(root)
+            if document_charset is None:
+                if len(declared) > 1:
+                    raise ValueError("Conflicting HTTP charset declarations without a usable document charset")
+                if declared == {"utf-8"}:
+                    return _parse_utf8_listing(content, url)
+            elif "utf-8" in declared and document_charset != "utf-8":
+                try:
+                    transport_text = content.decode("utf-8")
+                except UnicodeDecodeError:
+                    # The legacy document declaration can still be valid.
+                    pass
+                else:
+                    if transport_text != content.decode(document_encoding):
+                        raise ValueError("HTTP and document charsets disagree on valid UTF-8 bytes")
+        if parser.error_log.filter_types((etree.ErrorTypes.ERR_INVALID_ENCODING,)):
+            raise ValueError("Invalid bytes for the document charset")
+        return root
+    except (ValueError, TypeError, LookupError, etree.ParserError) as exc:
+        raise AdapterError(f"Static HTML malformed HTTP 200 response: {exc}") from exc
+
+
+def _parse_utf8_listing(content: bytes, url: str | None) -> Any:
+    if "\x00" in content.decode("utf-8"):
+        raise ValueError("HTML contains an embedded null")
+    return html.fromstring(content, parser=html.HTMLParser(encoding="utf-8"), base_url=url)
+
+
+def _damaged_listing_markup(root: Any) -> bool:
+    return any(
+        "\ufffd" in str(node.tag)
+        or any("\ufffd" in name for name in node.attrib)
+        or any("\ufffd" in node.get(name, "") for name in ("id", "class", "rel"))
+        for node in root.iter()
+    )
+
+
+def _damaged_reference(value: str) -> bool:
+    decoded = unquote(value, errors="surrogateescape")
+    return "\ufffd" in decoded or "\x00" in decoded
+
+
 def _reject_non_listing(
     root: Any,
     content: bytes,
@@ -950,6 +1076,8 @@ def _normalize_json_ld(
     raw_url = item.get("url")
     if not isinstance(raw_url, str) or not raw_url.strip():
         raise _failure("identity_missing", "JSON-LD JobPosting has no canonical URL")
+    if _damaged_reference(raw_url):
+        raise _failure("identity_missing", "JSON-LD JobPosting URL contains a damaged character")
     url = _official_url(urljoin(page_url, raw_url), target)
 
     structured_ids = _json_ld_identifier_values(item.get("identifier"))
@@ -1308,6 +1436,8 @@ def _normalize(record: Any, target: CompanyTarget, page_url: str) -> JobRecord:
         "listing_container_selector": str(target.listing_selector),
     }
     try:
+        if any(_damaged_reference(_link_reference(node, target)) for node in record.links):
+            raise _failure("identity_missing", "job URL contains a damaged character")
         link_urls = _unique(
             _canonical_job_url(
                 _official_url(urljoin(page_url, _link_reference(node, target)), target)
@@ -1383,6 +1513,12 @@ def _normalize(record: Any, target: CompanyTarget, page_url: str) -> JobRecord:
         if generic_url_id:
             identities.append(generic_url_id)
     diagnostic["stable_identity_candidates"] = identities[:MAX_DIAGNOSTIC_CANDIDATES]
+    if any("\ufffd" in value for value in identities):
+        raise _ListingRecordError(
+            "Static source identity_missing: stable identifier contains a replacement character",
+            diagnostic,
+            identity_known=False,
+        )
     if len(identities) > 1:
         diagnostic["reason"] = "conflicting_stable_identity_candidates"
         raise _ListingRecordError(
@@ -1579,7 +1715,11 @@ def _require_card_attribution(card: Any, target: CompanyTarget) -> None:
         _safe_regex(str(target.job_attribution_exclude_regex))
         if target.job_attribution_exclude_regex else None
     )
-    if not include.fullmatch(values[0]) or (exclude and exclude.search(values[0])):
+    if (
+        "\ufffd" in values[0]
+        or not include.fullmatch(values[0])
+        or (exclude and exclude.search(values[0]))
+    ):
         raise AdapterError("Static HTML job failed exact per-card attribution")
 
 

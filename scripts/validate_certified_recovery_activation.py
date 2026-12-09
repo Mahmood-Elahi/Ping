@@ -16,13 +16,16 @@ PROOF_SHA256 = "e2731d8efe19a6286684dd909f7a667a59e115fd513e1386efe8464476ed68f2
 PORTFOLIO_ROLLBACK = ROOT / "reports/sustained-coverage-recovery/portfolio/activation-rollback.json"
 PORTFOLIO_ROLLBACK_SHA256 = "cf8afb6225c8d77fd366777826cf3b5c1d915ca3ee8c10160a47a47b57817dc6"
 
+CHARSET_REVISION = ROOT / "reports/active-coverage-phase1/charset-runtime-reversal.json"
+CHARSET_REVISION_SHA256 = "d0d57596c443e7c0e24e8f2a46c5f4672e8b76d4ad30f363b41841deb5287ab1"
+
 FRESHNESS_REVISION = ROOT / "reports/posting-freshness/runtime-reversal.json"
 FRESHNESS_REVISION_SHA256 = "86717075ba800f91099696d78c8c73a76a9c41380f71e758795e30ff7ba841f3"
 RETENTION_REVISION = ROOT / "reports/posting-freshness/retention-runtime-reversal.json"
 RETENTION_REVISION_SHA256 = "862c72e9411b4d2a92c99688c7db20a2957055ed4bd985fe8e8b03086da02d76"
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def runtime_revision(record, expected_hash):
     raw = record.read_bytes()
     if digest(raw) != expected_hash:
@@ -69,6 +72,7 @@ def before_activation(path, raw):
     """Recover historical input bytes only from an exact recognized revision."""
     raw = before_portfolio_activation(path, raw)
     for revision, expected_hash in (
+        (CHARSET_REVISION, CHARSET_REVISION_SHA256),
         (RETENTION_REVISION, RETENTION_REVISION_SHA256),
         (FRESHNESS_REVISION, FRESHNESS_REVISION_SHA256),
     ):
