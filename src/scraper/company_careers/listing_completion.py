@@ -241,7 +241,7 @@ class PaginationEvidence:
         return self.status(prior_pagination=prior_pagination) == "terminal"
 
 
-def html_pagination_evidence(root: Any) -> PaginationEvidence:
+def html_pagination_evidence(root: Any, *, check_replacement: bool = False) -> PaginationEvidence:
     """Extract only conventional, source-visible HTML terminal contracts."""
     has_more = html_page_has_more(root)
     pagination_nodes = root.xpath(
@@ -319,33 +319,39 @@ def html_pagination_evidence(root: Any) -> PaginationEvidence:
         fields.append("page_count")
     if has_more is not None:
         fields.append("next_control")
-    active_next = bool(
-        root.xpath(
-            "//a[@href and not(@aria-disabled='true') and "
-            "not(contains(concat(' ', translate(normalize-space(@class), "
-            "'DISABLED', 'disabled'), ' '), ' disabled ')) and "
-            "(translate(@rel, 'NEXT', 'next')='next' or "
-            "contains(concat(' ', translate(normalize-space(@class), 'NEXT', 'next'), ' '), ' next ') or "
-            "contains(translate(@class, 'LOADMORE', 'loadmore'), 'load-more') or "
-            "contains(translate(@aria-label, 'NEXT', 'next'), 'next') or "
-            "contains(translate(@aria-label, 'LOADMORE', 'loadmore'), 'load more') or "
-            "normalize-space(translate(string(.), 'NEXT', 'next'))='next' or "
-            "normalize-space(translate(string(.), 'LOADMORE', 'loadmore'))='load more')]"
-        )
+    active_next = root.xpath(
+        "//a[@href and not(@aria-disabled='true') and "
+        "not(contains(concat(' ', translate(normalize-space(@class), "
+        "'DISABLED', 'disabled'), ' '), ' disabled ')) and "
+        "(translate(@rel, 'NEXT', 'next')='next' or "
+        "contains(concat(' ', translate(normalize-space(@class), 'NEXT', 'next'), ' '), ' next ') or "
+        "contains(translate(@class, 'LOADMORE', 'loadmore'), 'load-more') or "
+        "contains(translate(@aria-label, 'NEXT', 'next'), 'next') or "
+        "contains(translate(@aria-label, 'LOADMORE', 'loadmore'), 'load more') or "
+        "normalize-space(translate(string(.), 'NEXT', 'next'))='next' or "
+        "normalize-space(translate(string(.), 'LOADMORE', 'loadmore'))='load more')]"
     )
-    disabled = bool(
-        root.xpath(
-            "//*[@disabled or @aria-disabled='true' or "
-            "contains(concat(' ', translate(normalize-space(@class), "
-            "'DISABLED', 'disabled'), ' '), ' disabled ')]"
-            "[contains(translate(@class, 'NEXTLOADMOR', 'nextloadmor'), 'next') or "
-            "contains(translate(@class, 'NEXTLOADMOR', 'nextloadmor'), 'load-more') or "
-            "contains(translate(@aria-label, 'NEXTLOADMOR', 'nextloadmor'), 'next') or "
-            "contains(translate(@aria-label, 'NEXTLOADMOR', 'nextloadmor'), 'load more') or "
-            "normalize-space(translate(string(.), 'NEXTLOADMOR', 'nextloadmor'))='next' or "
-            "normalize-space(translate(string(.), 'NEXTLOADMOR', 'nextloadmor'))='load more']"
-        )
+    disabled = root.xpath(
+        "//*[@disabled or @aria-disabled='true' or "
+        "contains(concat(' ', translate(normalize-space(@class), "
+        "'DISABLED', 'disabled'), ' '), ' disabled ')]"
+        "[contains(translate(@class, 'NEXTLOADMOR', 'nextloadmor'), 'next') or "
+        "contains(translate(@class, 'NEXTLOADMOR', 'nextloadmor'), 'load-more') or "
+        "contains(translate(@aria-label, 'NEXTLOADMOR', 'nextloadmor'), 'next') or "
+        "contains(translate(@aria-label, 'NEXTLOADMOR', 'nextloadmor'), 'load more') or "
+        "normalize-space(translate(string(.), 'NEXTLOADMOR', 'nextloadmor'))='next' or "
+        "normalize-space(translate(string(.), 'NEXTLOADMOR', 'nextloadmor'))='load more']"
     )
+    if check_replacement and (
+        "\ufffd" in text
+        or any(
+            "\ufffd" in " ".join(node.itertext())
+            or any("\ufffd" in node.get(name, "") for name in ("href", "rel", "aria-label", "aria-disabled"))
+            for node in (*active_next, *disabled)
+        )
+        or root.xpath("//*[contains(@aria-disabled, '\ufffd')]")
+    ):
+        malformed.append("replacement_character")
     if active_next:
         has_more = True
     elif disabled:
@@ -363,7 +369,7 @@ def html_pagination_evidence(root: Any) -> PaginationEvidence:
         page_count=page_count,
         current_page=current_page,
         end_index=end_index,
-        disabled_next_control=disabled,
+        disabled_next_control=bool(disabled),
         explicit_final_page=bool(
             current_page is not None
             and page_count is not None
