@@ -64,7 +64,7 @@ class RegistryContractTests(unittest.TestCase):
         expected = {
             "Sanctuary AI": "javascript_embedded_data",
             "General Motors": "static_html",
-            "Imperial Oil": "static_html",
+            "Imperial Oil": "manual_review",
             "Snap": "javascript_embedded_data",
             "Unitree Robotics": "static_html",
             "Valve": "public_json",
