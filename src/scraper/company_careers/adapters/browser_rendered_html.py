@@ -14,6 +14,8 @@ from dataclasses import replace
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
+from lxml import html
+
 from src.scraper.company_careers.adapters import static_html
 from src.scraper.company_careers.models import (
     AdapterError,
@@ -66,8 +68,6 @@ class _ActionBudget:
 
 
 class _RenderedResponse:
-    _job_radar_rendered_html = True
-
     def __init__(self, body: bytes, url: str) -> None:
         self.content = body
         self.text = body.decode("utf-8", errors="replace")
@@ -136,8 +136,7 @@ def _static_target(target: CompanyTarget) -> CompanyTarget:
     )
 
 
-def _validate_document(response: _RenderedResponse, target: CompanyTarget) -> None:
-    content, url = response.content, response.url
+def _validate_document(content: bytes, url: str, target: CompanyTarget) -> None:
     if not content or len(content) > min(int(target.max_response_bytes), MAX_RENDERED_HTML_BYTES):
         raise AdapterError("Browser-rendered HTML is empty or exceeded the 3 MB limit")
     stripped = content.lstrip().lower()
@@ -147,8 +146,8 @@ def _validate_document(response: _RenderedResponse, target: CompanyTarget) -> No
     if any(part in parsed_url.path.casefold() for part in _REJECTED_URL_PARTS):
         raise AdapterError("Browser-rendered login, CAPTCHA, or session page rejected")
     try:
-        root = static_html._parse_listing_html(content, response)
-    except AdapterError as exc:
+        root = html.fromstring(content, base_url=url)
+    except (TypeError, ValueError) as exc:
         raise AdapterError(f"Browser-rendered HTML is malformed: {exc}") from exc
     for node in root.xpath("//script|//style|//noscript"):
         node.drop_tree()
@@ -165,10 +164,7 @@ def _validate_document(response: _RenderedResponse, target: CompanyTarget) -> No
         raise AdapterError("Browser-rendered login page rejected")
     identity_nodes = static_html.select(root, str(target.browser_identity_selector))
     identities = [" ".join(node.text_content().split()) for node in identity_nodes]
-    matches = [
-        value for value in identities
-        if "\ufffd" not in value and re.search(str(target.browser_identity_regex), value, re.IGNORECASE)
-    ]
+    matches = [value for value in identities if re.search(str(target.browser_identity_regex), value, re.IGNORECASE)]
     if not identities or len(matches) != len(identities):
         raise AdapterError("Browser-rendered company identity is missing, mixed, or ambiguous")
 
@@ -259,8 +255,7 @@ class _RenderedSession:
         _validate_navigation(url, final_url, self.target)
         if final_url.rstrip("/") != url.rstrip("/"):
             self.redirect_count += 1
-        response = _RenderedResponse(body, final_url)
-        _validate_document(response, self.target)
+        _validate_document(body, final_url, self.target)
         self.identity_validated = True
         if self.rendered_bytes + len(body) > min(
             int(self.target.max_response_bytes), MAX_RENDERED_HTML_BYTES
@@ -269,7 +264,7 @@ class _RenderedSession:
         self.pages_rendered += 1
         self.rendered_urls.append(final_url)
         self.rendered_bytes += len(body)
-        return response
+        return _RenderedResponse(body, final_url)
 
 
 class BrowserBatch:
