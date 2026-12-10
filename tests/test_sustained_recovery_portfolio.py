@@ -157,7 +157,7 @@ def test_applied_activation_matches_reviews_and_leaves_other_sources_intact(tmp_
         previous = activation.before_portfolio_activation(relative_path, raw)
         assert previous != raw
         assert activation.before_portfolio_activation(relative_path, raw + b"\n") == raw + b"\n"
-        active_files[copy] = raw
+        active_files[copy] = activation.before_manual_review(relative_path, raw)
         copy.write_bytes(previous)
     monkeypatch.setattr(registry, "DEFAULT_REGISTRY_PATH", str(registry_path))
     monkeypatch.setattr(registry, "DEFAULT_RELIABILITY_REPAIRS_PATH", str(overlay_path))
@@ -173,7 +173,9 @@ def test_applied_activation_matches_reviews_and_leaves_other_sources_intact(tmp_
         patch = REPORTS / f"portfolio/{name}-activation.patch"
         subprocess.run(["git", "apply", str(patch)], cwd=tmp_path, check=True)
     patched = roster()
-    assert patched == applied
+    assert {key for key in patched if patched[key] != applied[key]} == {"imperial oil::default"}
+    assert patched["imperial oil::default"].platform == "static_html"
+    assert applied["imperial oil::default"].platform == "manual_review"
     assert all(path.read_bytes() == raw for path, raw in active_files.items())
     assert len(baseline) == len(patched) == 533
     assert {key for key in baseline if baseline[key] != patched[key]} == {f"{name}::default" for name in staged}

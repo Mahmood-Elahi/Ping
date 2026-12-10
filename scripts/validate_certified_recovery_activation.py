@@ -16,6 +16,18 @@ PROOF_SHA256 = "e2731d8efe19a6286684dd909f7a667a59e115fd513e1386efe8464476ed68f2
 PORTFOLIO_ROLLBACK = ROOT / "reports/sustained-coverage-recovery/portfolio/activation-rollback.json"
 PORTFOLIO_ROLLBACK_SHA256 = "cf8afb6225c8d77fd366777826cf3b5c1d915ca3ee8c10160a47a47b57817dc6"
 
+# PR #32 parked Imperial Oil after the portfolio activation. The historical
+# projection accepts only the two exact deployed YAML revisions.
+MANUAL_REVIEW_FILE_SHA256 = {
+    REGISTRY: "6698ae77ac8d931a492c94d9f3107c417d05ae8d598da65d56e67d81fd3d9820",
+    "config/company_careers_reliability_repairs_v1.yaml":
+        "c1f42a61db3f58f2a4ae4397f5fe5bbd584ee627810a53339676d0b774665dfb",
+}
+MANUAL_REVIEW_ROW_SHA256 = "abdf86c0c70ba5c483fb9e1f32cb8a3500d56f4427d2fb7b6bcd076a653a187c"
+SOURCE_INTEGRITY = "src/scraper/company_careers/source_integrity.py"
+SOURCE_INTEGRITY_BEFORE_SHA256 = "73c5076675a39ecda3e0271a54a32674d9ee78567dfed438c9bc7aa70c87ce36"
+SOURCE_INTEGRITY_MANUAL_REVIEW_SHA256 = "535257c52f26db8fc061c2787369465dc22fbc843060e148d2481d3a102ff507"
+
 CHARSET_REVISION = ROOT / "reports/active-coverage-phase1/charset-runtime-reversal.json"
 CHARSET_REVISION_SHA256 = "d0d57596c443e7c0e24e8f2a46c5f4672e8b76d4ad30f363b41841deb5287ab1"
 
@@ -53,8 +65,24 @@ def portfolio_rollback():
     return json.loads(raw)["files"]
 
 
+def before_manual_review(path, raw):
+    """Project the exact PR #32 quarantine edit into the historical input."""
+    expected = MANUAL_REVIEW_FILE_SHA256.get(path)
+    if expected is None or digest(raw) != expected:
+        return raw
+    raw = raw.replace(
+        b"  - name: Imperial Oil\n    platform: manual_review\n",
+        b"  - name: Imperial Oil\n    platform: static_html\n",
+        1,
+    )
+    if digest(raw) != portfolio_rollback()[path]["after_sha256"]:
+        raise ValueError(f"Imperial Oil quarantine reversal hash mismatch: {path}")
+    return raw
+
+
 def before_portfolio_activation(path, raw):
     """Reverse the four-source activation only from its exact reviewed files."""
+    raw = before_manual_review(path, raw)
     record = portfolio_rollback().get(path)
     if record is None or digest(raw) != record["after_sha256"]:
         return raw
@@ -70,6 +98,12 @@ def before_portfolio_activation(path, raw):
 
 def before_activation(path, raw):
     """Recover historical input bytes only from an exact recognized revision."""
+    if path == SOURCE_INTEGRITY and digest(raw) == SOURCE_INTEGRITY_MANUAL_REVIEW_SHA256:
+        start = raw.index(b'    if platform == "manual_review":\n')
+        end = raw.index(b"    if contract is None:\n", start)
+        raw = raw[:start] + raw[end:]
+        if digest(raw) != SOURCE_INTEGRITY_BEFORE_SHA256:
+            raise ValueError("Manual review contract reversal hash mismatch")
     raw = before_portfolio_activation(path, raw)
     for revision, expected_hash in (
         (CHARSET_REVISION, CHARSET_REVISION_SHA256),
@@ -123,6 +157,10 @@ def predecessor_registry(payload):
     }
     rows = []
     for row in payload["target_companies"]:
+        if row["name"] == "Imperial Oil" and row.get("platform") == "manual_review":
+            row_bytes = json.dumps(row, sort_keys=True, separators=(",", ":")).encode()
+            if digest(row_bytes) == MANUAL_REVIEW_ROW_SHA256:
+                row = {**row, "platform": "static_html"}
         if row["name"] in changes:
             before, after = changes[row["name"]]
             if row not in (before, after):

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from scripts.validate_source_integrity import main as validate_source_integrity_cli
 from scripts.validate_source_integrity import validate_source_integrity
 from scripts.validate_source_integrity_canaries import (
     CanaryBudgetReached,
@@ -35,6 +37,7 @@ from src.scraper.company_careers.source_integrity import (
     SourceActivationState,
     assess_registry,
     assess_registry_entry,
+    blocking_onboarding_issues,
     load_registry_entries,
 )
 
@@ -335,9 +338,42 @@ class RegistryIntegrityGateTests(unittest.TestCase):
             [item for item in assessments if item.action is IntegrityAction.ARCHITECTURAL],
             [],
         )
-        self.assertTrue(
-            all(item.activation_state is SourceActivationState.ACTIVE for item in assessments)
+        self.assertEqual(
+            [(item.company, item.platform, item.activation_state) for item in assessments
+             if item.activation_state is not SourceActivationState.ACTIVE],
+            [("Imperial Oil", "manual_review", SourceActivationState.QUARANTINED)],
         )
+
+    def test_manual_review_passes_registry_validation_but_blocks_activation(self):
+        assessment = assess_registry_entry(
+            {"name": "Parked Co", "platform": "manual_review"},
+            retained={"scan_state": "complete", "terminal_evidence_type": "authoritative_total"},
+        )
+        self.assertEqual(assessment.action, IntegrityAction.REVIEW_CONFIG)
+        self.assertEqual(assessment.activation_state, SourceActivationState.QUARANTINED)
+        self.assertEqual(assessment.terminal_strategy, "none")
+        self.assertFalse(assessment.to_dict()["known_complete_capability"])
+        self.assertTrue(blocking_onboarding_issues(assessment))
+        self.assertEqual(
+            assess_registry_entry({"platform": "manual_review"}).action,
+            IntegrityAction.ARCHITECTURAL,
+        )
+
+    def test_strict_onboarding_does_not_accept_unknown_or_malformed_entries(self):
+        with TemporaryDirectory() as directory:
+            registry = Path(directory) / "registry.yaml"
+            for platform, expected in (
+                ("manual_review", 0),
+                ("new_unreviewed_ats", 2),
+                ("manual_review_typo", 2),
+                ("static_html", 2),
+            ):
+                with self.subTest(platform=platform):
+                    registry.write_text(f"target_companies:\n- name: Fixture\n  platform: {platform}\n")
+                    self.assertEqual(validate_source_integrity_cli([
+                        "--registry", str(registry), "--strict-onboarding",
+                        "--retained-pattern", "__no_source_integrity_fixture__",
+                    ]), expected)
 
     def test_registry_activation_does_not_claim_runtime_health(self):
         payload = validate_source_integrity(

@@ -19,6 +19,15 @@ def test_all_approved_targets_are_exact_and_rollback_changes_only_four_sources()
     assert activation.before_activation(activation.REGISTRY, raw + b"\n") == raw + b"\n"
 
 
+def test_historical_projection_preserves_unreviewed_imperial_edits():
+    current = yaml.safe_load((activation.ROOT / activation.REGISTRY).read_bytes())
+    imperial = next(row for row in current["target_companies"] if row["name"] == "Imperial Oil")
+    imperial["source_scope"] = "unreviewed"
+    expected = imperial.copy()
+    prior = activation.predecessor_registry(current)
+    assert next(row for row in prior["target_companies"] if row["name"] == "Imperial Oil") == expected
+
+
 def test_hoopp_production_student_board_preserves_exact_bounds_and_proves_zero(monkeypatch):
     target, = (target for target in load_target_companies(apply_reliability_repairs=True)
                if target.name == "HOOPP")

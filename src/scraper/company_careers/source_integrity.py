@@ -206,6 +206,13 @@ def assess_registry_entry(
 
     if not company:
         reasons.append("company identity is missing")
+    if platform == "manual_review":
+        return _assessment(
+            company, platform, SourceActivationState.QUARANTINED,
+            IntegrityAction.ARCHITECTURAL if reasons else IntegrityAction.REVIEW_CONFIG,
+            "none", [*reasons, "source is parked for manual review"], entry,
+            max_pages, max_jobs, retained_total, retained_state, retained_code,
+        )
     if contract is None:
         reasons.append("platform has no reviewed source-completeness contract")
         return _assessment(
