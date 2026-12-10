@@ -1116,7 +1116,7 @@ company_careers_reliability_repairs:
     evidence_confidence: high
     evidence_timestamp: '2026-09-29T00:00:00-06:00'
   - name: Imperial Oil
-    platform: static_html
+    platform: manual_review
     careers_url: https://www.imperialoil.ca/careers/careers
     source_identity_regex: Jobs in Canada \(Imperial\)|Imperial
     listing_url: https://jobs.exxonmobil.com/Imperial/go/Jobs-in-Canada-%28Imperial%29/3271200/
