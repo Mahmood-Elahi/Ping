@@ -1,0 +1,46 @@
+{
+  "base": "23e1bf6bf799b98420057710294cf3018aff8612",
+  "files": {
+    "src/scraper/company_careers/adapters/shopify.py": {
+      "original_sha256": "86f7ffcb0da53fae39eb76ea2138558956cb081c29aad48089d206a3458b631c",
+      "patched_sha256": "d24c0e256939bb928341ac8b41463ea1d1ae92c4a5d4ed2897552a1f1750d6f7",
+      "reverse_edits": [
+        [
+          2,
+          5,
+          "Shopify's public careers page embeds job postings in React Router stream data.\nThe old `/api/jobs/search` endpoint no longer returns jobs.\n"
+        ],
+        [
+          39,
+          44,
+          ""
+        ],
+        [
+          168,
+          180,
+          "    route, roles = _extract_atomic_collection(document, ROLE_COLLECTION_KEY)\n    _validate_route_identity(route)\n    if route.get(\"isCareersUplift\") is not True or not 0 < len(roles) <= MAX_RAW_JOBS_PER_SOURCE:\n"
+        ],
+        [
+          210,
+          211,
+          "    _validate_rendered_role_count(document, paths)\n"
+        ],
+        [
+          228,
+          229,
+          "def _validate_rendered_role_count(document: str, paths: list[str]) -> None:\n"
+        ],
+        [
+          234,
+          235,
+          "    scope = root.xpath('//section[@id=\"find-your-quest\"]')\n"
+        ],
+        [
+          239,
+          288,
+          "    listing = scope[0]\n"
+        ]
+      ]
+    }
+  }
+}

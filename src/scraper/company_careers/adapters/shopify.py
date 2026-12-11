@@ -1,7 +1,8 @@
 """Shopify careers adapter.
 
-Shopify's public careers page embeds job postings in React Router stream data.
-The old `/api/jobs/search` endpoint no longer returns jobs.
+Shopify embeds careers inventory in React Router stream data or in its
+server-rendered RoleBrowser component. Both counted layouts reconcile the
+embedded inventory against the visible listing.
 """
 
 from __future__ import annotations
@@ -36,6 +37,11 @@ ROUTE_KEY = "($locale)/careers"
 COLLECTION_KEY = "jobPostingsWithJobs"
 ROLE_COLLECTION_KEY = "roles"
 ROLE_VARIANT = "react_router_careers_roles_v1"
+ROLE_SECTION = "find-your-quest"
+ROLE_BROWSER_MODULE = re.compile(
+    r"https://shopify-assets\.shopifycdn\.com/shopifycloud/world/brochure/"
+    r"shopify-dotcom-production/assets/remix3/RoleBrowser\.island-[A-Za-z0-9_-]+\.js"
+)
 ROLE_HREF = re.compile(r"/careers/[a-z0-9]+(?:-[a-z0-9]+)*_([a-f0-9-]{36})")
 UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
@@ -160,9 +166,18 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
 
 
 def _fetch_counted_roles(session: requests.Session, target: CompanyTarget, document: str) -> List[JobRecord]:
-    route, roles = _extract_atomic_collection(document, ROLE_COLLECTION_KEY)
-    _validate_route_identity(route)
-    if route.get("isCareersUplift") is not True or not 0 < len(roles) <= MAX_RAW_JOBS_PER_SOURCE:
+    root, listing = _counted_role_listing(document)
+    hydration = root.xpath('//*[@id="rmx-data"]')
+    if hydration:
+        if STREAM_RE.search(document):
+            raise AdapterError("Shopify careers page exposed competing inventory formats")
+        route, roles = _extract_role_browser(hydration, listing)
+    else:
+        route, roles = _extract_atomic_collection(document, ROLE_COLLECTION_KEY)
+        _validate_route_identity(route)
+        if route.get("isCareersUplift") is not True:
+            raise AdapterError("Shopify careers stream did not identify the reviewed role layout")
+    if not 0 < len(roles) <= MAX_RAW_JOBS_PER_SOURCE:
         raise AdapterError("Shopify counted roles did not match the reviewed nonempty careers layout")
     evidence = json_pagination_evidence(route)
     if (
@@ -193,7 +208,7 @@ def _fetch_counted_roles(session: requests.Session, target: CompanyTarget, docum
             departments=[department] if department else [], offices=[location],
             raw_metadata={"platform": "shopify", "endpoint_variant": ROLE_VARIANT, "posting_id": stable_id},
         ))
-    _validate_rendered_role_count(document, paths)
+    _validate_rendered_role_count(listing, paths)
     metadata = SourceScanMetadata(
         endpoint_variant=ROLE_VARIANT, request_method="GET", total_available=len(jobs),
         pages_requested=1, pages_completed=1, jobs_normalized=len(jobs),
@@ -211,18 +226,66 @@ def _fetch_counted_roles(session: requests.Session, target: CompanyTarget, docum
     return jobs
 
 
-def _validate_rendered_role_count(document: str, paths: list[str]) -> None:
+def _counted_role_listing(document: str) -> tuple[Any, Any]:
     try:
         root = html.fromstring(document)
     except (ValueError, etree.ParserError) as exc:
         raise AdapterError("Shopify counted roles document could not be parsed") from exc
     canonical = root.xpath('//link[@rel="canonical"]/@href')
-    scope = root.xpath('//section[@id="find-your-quest"]')
+    scope = root.xpath("//section[@id=$section]", section=ROLE_SECTION)
     if canonical != [CAREERS_URL] or len(scope) != 1 or root.xpath(
         '//*[contains(concat(" ", normalize-space(@rel), " "), " next ")]'
     ):
         raise AdapterError("Shopify counted roles lacked one canonical listing without server continuation")
-    listing = scope[0]
+    return root, scope[0]
+
+
+def _extract_role_browser(scripts: list[Any], listing: Any) -> tuple[Mapping[str, Any], list[Any]]:
+    if len(scripts) != 1:
+        raise AdapterError("Shopify careers page exposed ambiguous hydration data")
+    script = scripts[0]
+    if script.tag != "script" or script.get("type") != "application/json" or script.get("src") is not None:
+        raise AdapterError("Shopify careers hydration did not supply inline JSON")
+    try:
+        payload = json.loads(script.text or "", object_pairs_hook=_unique_json_object)
+    except (ValueError, RecursionError) as exc:
+        raise AdapterError("Shopify careers hydration was not unambiguous JSON") from exc
+    components = payload.get("h") if isinstance(payload, Mapping) else None
+    if not isinstance(components, Mapping):
+        raise AdapterError("Shopify careers hydration lacked its component registry")
+    browsers = [
+        (key, component) for key, component in components.items()
+        if isinstance(component, Mapping) and component.get("exportName") == "RoleBrowser"
+    ]
+    if len(browsers) != 1:
+        raise AdapterError("Shopify careers hydration lacked one exact RoleBrowser component")
+    key, component = browsers[0]
+    module = component.get("moduleUrl")
+    props = component.get("props")
+    mounts = [(node.text or "").strip() for node in listing.xpath(".//comment()")]
+    if (
+        not re.fullmatch(r"h[0-9a-f]{8}", key)
+        or mounts.count(f"rmx:h:{key}") != 1
+        or not isinstance(module, str)
+        or not ROLE_BROWSER_MODULE.fullmatch(module)
+        or not isinstance(props, Mapping)
+        or props.get("id") != ROLE_SECTION
+    ):
+        raise AdapterError("Shopify RoleBrowser was not bound to the canonical careers listing")
+    roles = props.get(ROLE_COLLECTION_KEY)
+    if not isinstance(roles, list):
+        raise AdapterError("Shopify RoleBrowser lacked the role inventory array")
+    return props, roles
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate object field in Shopify careers hydration")
+    return result
+
+
+def _validate_rendered_role_count(listing: Any, paths: list[str]) -> None:
     totals = listing.xpath('.//p[@role="status" and @aria-atomic="true"]')
     expected_label = f"{len(paths)} {'role' if len(paths) == 1 else 'roles'}"
     if len(totals) != 1 or ' '.join(totals[0].text_content().split()) != expected_label:
