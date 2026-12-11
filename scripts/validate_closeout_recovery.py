@@ -26,6 +26,8 @@ A2_REVISION = ROOT / "reports/a2-acquisition-reporting/runtime-reversal.json"
 A2_REVISION_SHA256 = "1a10e727559e41aa3bb2e5405b077ff89d20881856bcfe911b30cba7120d98f1"
 SUSTAINED_COVERAGE_REVISION = ROOT / "reports/sustained-coverage-recovery/adapter-runtime-reversal.json"
 SUSTAINED_COVERAGE_REVISION_SHA256 = "903ee90b8902cc4106c3c24d11706e63c24d9d6edbba1f02282dfdf472302899"
+SHOPIFY_ROLE_BROWSER_REVISION = ROOT / "reports/canada-first-recovery/standalone/shopify-role-browser-reversal.json"
+SHOPIFY_ROLE_BROWSER_REVISION_SHA256 = "9ef2593d0b5e9fe3687e567f9ea5a30725f1eec6ed72147c10ee4cf574d4cb8e"
 RECOVERY_PORTFOLIO_REVISION = ROOT / "reports/sustained-coverage-recovery/portfolio/runtime-reversal.json"
 RECOVERY_PORTFOLIO_SHA256 = "acc5217f1ffb391bec9696d1d8ba162e435c9870f5567bffcd9027527ff54072"
 WORKDAY_PILOT_REVISION = ROOT / "reports/sustained-coverage-recovery/workday-runtime-reversal.json"
@@ -55,7 +57,7 @@ def certificate():
     return json.loads(raw)
 
 
-@lru_cache(maxsize=13)
+@lru_cache(maxsize=14)
 def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_SHA256):
     evidence = path.read_bytes()
     if digest(evidence) != expected_sha256:
@@ -65,6 +67,8 @@ def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_
 
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
+    shopify = recovery_revision(SHOPIFY_ROLE_BROWSER_REVISION, SHOPIFY_ROLE_BROWSER_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, shopify)
     eightfold = recovery_revision(EIGHTFOLD_REVISION, EIGHTFOLD_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, eightfold)
     d1 = recovery_revision(D1_REVISION, D1_REVISION_SHA256)
