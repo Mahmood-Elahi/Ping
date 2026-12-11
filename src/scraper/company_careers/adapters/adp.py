@@ -753,13 +753,13 @@ def _matching_wfn_locations(
         detail_locations = _location_values(detail.get("requisitionLocations"))
     except _MissingStableLocationError:
         detail_locations = None
-    if listing_locations != detail_locations:
-        raise AdapterError("ADP Workforce Now detail locations did not match the listing")
-    if listing_locations is None:
-        if listing.get("requisitionLocations") != detail.get("requisitionLocations"):
-            raise AdapterError("ADP Workforce Now detail locations did not match the listing")
-        raise _WfnIdentityValidatedMissingLocationError(item_id)
-    return listing_locations
+    if listing_locations is not None and detail_locations is not None:
+        if set(listing_locations) == set(detail_locations):
+            return listing_locations
+    elif listing_locations is None and detail_locations is None:
+        if listing.get("requisitionLocations") == detail.get("requisitionLocations"):
+            raise _WfnIdentityValidatedMissingLocationError(item_id)
+    raise AdapterError("ADP Workforce Now detail locations did not match the listing")
 
 
 def _structured_adp_location(value: Mapping[str, Any], label: str) -> str:

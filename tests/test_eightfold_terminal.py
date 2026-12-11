@@ -490,10 +490,14 @@ def test_eightfold_reversal_is_exact_and_sealed(tmp_path):
     from scripts import validate_closeout_recovery as proof
 
     record = proof.recovery_revision(proof.EIGHTFOLD_REVISION, proof.EIGHTFOLD_REVISION_SHA256)
+    diagnostics = proof.recovery_revision(
+        proof.FAILURE_DIAGNOSTICS_REVISION, proof.FAILURE_DIAGNOSTICS_REVISION_SHA256
+    )
     for path, change in record.items():
         current = (proof.ROOT / path).read_bytes()
-        assert proof.digest(current) == change["patched_sha256"]
-        predecessor = proof.restore_runtime_revision(path, current, record)
+        eightfold = proof.restore_runtime_revision(path, current, diagnostics)
+        assert proof.digest(eightfold) == change["patched_sha256"]
+        predecessor = proof.restore_runtime_revision(path, eightfold, record)
         assert proof.digest(predecessor) == change["original_sha256"]
         if path in {"scripts/public_ci_report.py", "src/scraper/company_careers/scanner.py"}:
             assert proof.digest(predecessor) == proof.recovery_revision(

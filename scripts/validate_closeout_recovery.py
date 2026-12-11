@@ -16,6 +16,8 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+ADP_LOCATIONS_REVISION = ROOT / "reports/adp-location-order/runtime-reversal.json"
+ADP_LOCATIONS_REVISION_SHA256 = "1ac5a0b9b8ffbd0d3f6a8336e0ddd7546214631bc4c0b524f11ca2a48446a22d"
 EIGHTFOLD_REVISION = ROOT / "reports/eightfold-terminal/runtime-reversal.json"
 EIGHTFOLD_REVISION_SHA256 = "5fd33610db41d4df0f1a0a0dec6a9654c51ce8f177cd4fd27b6ca53798e77b4f"
 D1_REVISION = ROOT / "reports/workday-post-pause-trial/runtime-reversal.json"
@@ -59,7 +61,7 @@ def certificate():
     return json.loads(raw)
 
 
-@lru_cache(maxsize=14)
+@lru_cache(maxsize=16)
 def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_SHA256):
     evidence = path.read_bytes()
     if digest(evidence) != expected_sha256:
@@ -69,10 +71,12 @@ def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_
 
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
-    shopify = recovery_revision(SHOPIFY_ROLE_BROWSER_REVISION, SHOPIFY_ROLE_BROWSER_REVISION_SHA256)
-    raw = restore_runtime_revision(path, raw, shopify)
+    adp = recovery_revision(ADP_LOCATIONS_REVISION, ADP_LOCATIONS_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, adp)
     diagnostics = recovery_revision(FAILURE_DIAGNOSTICS_REVISION, FAILURE_DIAGNOSTICS_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, diagnostics)
+    shopify = recovery_revision(SHOPIFY_ROLE_BROWSER_REVISION, SHOPIFY_ROLE_BROWSER_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, shopify)
     eightfold = recovery_revision(EIGHTFOLD_REVISION, EIGHTFOLD_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, eightfold)
     d1 = recovery_revision(D1_REVISION, D1_REVISION_SHA256)
@@ -99,6 +103,10 @@ def before_recovery_revision(path, raw):
     )
     for revision in revisions:
         raw = restore_runtime_revision(path, raw, revision)
+    if path == "src/scraper/company_careers/adapters/adp.py":
+        # The historical freshness edit predates sustained ADP changes.
+        freshness = activation.runtime_revision(activation.FRESHNESS_REVISION, activation.FRESHNESS_REVISION_SHA256)
+        raw = restore_runtime_revision(path, raw, freshness)
     return raw
 
 
