@@ -1,0 +1,125 @@
+{
+  "base": "c625179b3d3dc6144bd9c7126ff0c0b587ead90a",
+  "files": {
+    "scripts/public_ci_report.py": {
+      "original_sha256": "458e59b34dac7dbe7fff52ac5433c44e74af3f55a6acf3afd1966ea505ac1feb",
+      "patched_sha256": "a9a5505ace92cf27eccadea8fab7e8cab431c2df27adfc47daef697e7d6b01b6",
+      "reverse_edits": [
+        [
+          26,
+          27,
+          ""
+        ],
+        [
+          774,
+          779,
+          ""
+        ],
+        [
+          1076,
+          1079,
+          ""
+        ]
+      ]
+    },
+    "scripts/run_public_ci_step.py": {
+      "original_sha256": "318e0c5097fde3d3ecf63dd3a7e451f5cfbca160a606b1882f4d7b183b52fc23",
+      "patched_sha256": "f00fed2f990f0578dd904ebd8583584d9e9616f6f9cbbd9cfbca8299d2a33bbf",
+      "reverse_edits": [
+        [
+          33,
+          34,
+          ""
+        ],
+        [
+          168,
+          170,
+          ""
+        ],
+        [
+          313,
+          319,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/adapters/phenom.py": {
+      "original_sha256": "048d07e254940cacc2564bb158e936160246ff4c8dbb4879eef456e386bdbfe1",
+      "patched_sha256": "1a3326c7e550c9df7d4cd1a3b2a772d462980b9e0187bc1ca84e4720e4f7880c",
+      "reverse_edits": [
+        [
+          146,
+          147,
+          ""
+        ],
+        [
+          148,
+          149,
+          "            metadata[\"total_available\"] = total\n"
+        ],
+        [
+          150,
+          151,
+          "            metadata[\"total_count_changed\"] = True\n            metadata[\"final_total_observed\"] = total\n"
+        ]
+      ]
+    },
+    "src/scraper/company_careers/models.py": {
+      "original_sha256": "f324390887d20d6fd09cbc7959d1bc8cd57a78b028cf2f3fd1d3c264e6c25ec7",
+      "patched_sha256": "de94e0ff6f36c3ebd3618b47444853ade0447e7e184335c07a4c946fd4e693b2",
+      "reverse_edits": [
+        [
+          737,
+          738,
+          ""
+        ]
+      ]
+    },
+    "src/scraper/company_careers/scanner.py": {
+      "original_sha256": "7d0fc4a6fa8d924365998280534ec662e9e689e2c7a4dfe07bba791352b6201c",
+      "patched_sha256": "c48fbdd54b692d385d2c493b5ad282281ab1bd780f676c096f12ab00162358bb",
+      "reverse_edits": [
+        [
+          77,
+          79,
+          ""
+        ],
+        [
+          691,
+          695,
+          ""
+        ],
+        [
+          721,
+          725,
+          ""
+        ],
+        [
+          742,
+          747,
+          "            adapter_output = adapter(adapter_session, target, self.timeout)\n"
+        ],
+        [
+          917,
+          918,
+          ""
+        ],
+        [
+          942,
+          943,
+          ""
+        ],
+        [
+          996,
+          1000,
+          ""
+        ],
+        [
+          1027,
+          1028,
+          ""
+        ]
+      ]
+    }
+  }
+}
