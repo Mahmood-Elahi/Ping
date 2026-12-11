@@ -460,6 +460,49 @@ class AdpAdapterTests(unittest.TestCase):
                     wfn_target(),
                 )
 
+    def test_workforce_now_location_permutations_preserve_listing_order(self):
+        locations = [
+            {"nameCode": {"shortName": "Calgary, AB, Canada"}},
+            {"nameCode": {"shortName": "Burnaby, BC, Canada"}},
+        ]
+        listing = wfn_item(requisitionLocations=locations)
+        detail = wfn_item(requisitionLocations=locations[::-1])
+        targets = {
+            target.name: target for target in load_target_companies(apply_reliability_repairs=True)
+        }
+        for employer, identity in (
+            ("Diodes Incorporated", "Diodes Incorporated"),
+            ("Novarc Technologies", "WNVPD0000191809"),
+            ("Paramount Resources", "Paramount Resources"),
+            ("Vector Institute", "Vector Institute"),
+        ):
+            with self.subTest(employer=employer):
+                target = targets[employer]
+                session = wfn_session([listing], details=[detail], identity=identity)
+                jobs = adp.fetch_jobs(session, target)
+                self.assertEqual(jobs[0].offices, ["Calgary, AB, Canada", "Burnaby, BC, Canada"])
+                self.assertIn("jobId=42001", jobs[0].url)
+                self.assertEqual(len(session.calls), 3)
+                session = wfn_session([listing], details=[detail], identity=identity)
+                result = scanner.CompanyCareersScanner(
+                    targets=[target], session=session, parent_source_mappings=[],
+                ).scan().results[0]
+                self.assertTrue(result.authoritative_for_absence, result.error)
+                self.assertEqual(result.fetched_count, 1)
+                self.assertEqual(len(session.calls), 3)
+
+    def test_workforce_now_different_stable_location_membership_stays_fatal(self):
+        calgary = {"nameCode": {"shortName": "Calgary, AB, Canada"}}
+        burnaby = {"nameCode": {"shortName": "Burnaby, BC, Canada"}}
+        listing = wfn_item(requisitionLocations=[calgary, burnaby])
+        for detail_locations in ([burnaby], [burnaby, {"nameCode": {"shortName": "Toronto, ON, Canada"}}]):
+            with self.subTest(detail_locations=detail_locations):
+                detail = wfn_item(requisitionLocations=detail_locations)
+                session = wfn_session([listing], details=[detail])
+                with self.assertRaisesRegex(AdapterError, "detail locations"):
+                    adp.fetch_jobs(session, wfn_target())
+                self.assertFalse(session.adp_pagination["scan_complete"])
+
     def test_workforce_now_location_disagreement_is_not_isolated(self):
         listing = wfn_item(requisitionLocations=[{}])
         detail = wfn_item(

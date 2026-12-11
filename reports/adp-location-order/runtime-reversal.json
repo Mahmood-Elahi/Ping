@@ -1,0 +1,16 @@
+{
+  "base": "ee1fe8e09ea0659454408e89f93a6bc2be43f682",
+  "files": {
+    "src/scraper/company_careers/adapters/adp.py": {
+      "original_sha256": "2c9239202902594db71a665b21637acf1142199574d9b8adcd1da1b2da7426e1",
+      "patched_sha256": "a66c4039ebd68cb015935bd0b9204ea3ca5b650d34672ef35840fb9669673313",
+      "reverse_edits": [
+        [
+          755,
+          762,
+          "    if listing_locations != detail_locations:\n        raise AdapterError(\"ADP Workforce Now detail locations did not match the listing\")\n    if listing_locations is None:\n        if listing.get(\"requisitionLocations\") != detail.get(\"requisitionLocations\"):\n            raise AdapterError(\"ADP Workforce Now detail locations did not match the listing\")\n        raise _WfnIdentityValidatedMissingLocationError(item_id)\n    return listing_locations\n"
+        ]
+      ]
+    }
+  }
+}
