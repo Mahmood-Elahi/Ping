@@ -31,6 +31,7 @@ from scripts.public_ci_report import (
     read_public_event_line,
 )
 from src.acquisition_report_schema import ACQUISITION_IDENTITY_VERSION
+from src.source_failure_schema import DETAIL_MESSAGES
 
 
 STAGE_LABELS = {
@@ -165,6 +166,8 @@ class _PublicReportRenderer:
             None,
         )
         self.companies = [event for event in events if event["type"] == "company"]
+        self.failed_companies = {event["name"] for event in self.companies if event["status"] != "complete"}
+        self.reported_failures: set[str] = set()
         self.scan_summary = next(
             (event for event in reversed(events) if event["type"] == "scan_summary"),
             None,
@@ -308,6 +311,12 @@ class _PublicReportRenderer:
             print(f"Ping report: Acquisition {json.dumps(event, separators=(',', ':'))}", flush=True)
         elif event_type == "eightfold_terminal":
             print(f"Ping report: Eightfold terminal {json.dumps(event, separators=(',', ':'))}", flush=True)
+        elif event_type == "source_failure":
+            name = event["name"]
+            if name in self.failed_companies and name not in self.reported_failures:
+                self.reported_failures.add(name)
+                payload = {"name": name, **event["evidence"], "message": DETAIL_MESSAGES[event["evidence"]["detail"]]}
+                print(f"Ping report: Source failure {json.dumps(payload, separators=(',', ':'))}", flush=True)
         elif event_type == "authoritative_coverage":
             print(f"Ping report: Authoritative coverage: {self._authoritative_totals()}.", flush=True)
         elif event_type == "run_start":

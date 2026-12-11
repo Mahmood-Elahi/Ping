@@ -144,11 +144,11 @@ def _fetch_jobs_once(
             metadata["scan_completeness_reason"] = metadata["stop_reason"]
             raise
 
+        metadata["final_total_observed"] = total
         if metadata["total_available"] is None:
-            metadata["total_available"] = total
+            metadata.update(total_available=total, initial_total_available=total)
         elif total != metadata["total_available"]:
-            metadata["total_count_changed"] = True
-            metadata["final_total_observed"] = total
+            metadata.update(total_count_changed=True, first_collection_mutation_offset=offset)
             finish_changed(metadata, terminal_evidence="inconsistent_total")
             break
         listing_budget.record_decision(

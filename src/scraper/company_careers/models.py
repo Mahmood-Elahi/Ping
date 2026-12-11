@@ -735,6 +735,7 @@ class CompanyScanResult:
     provider_retry_at: Optional[str] = None
     transport_failure: Optional[str] = None
     eightfold_terminal: Optional[Dict[str, Any]] = field(default=None, repr=False, compare=False)
+    failure_diagnostic: Optional[Dict[str, Any]] = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         self.crawl_mode = CrawlMode(self.crawl_mode)

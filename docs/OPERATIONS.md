@@ -160,11 +160,26 @@ boundary. Ordinary stdout, stderr, descendant-process output, traceback text,
 raw job records, integration responses, and local paths remain in
 runner-temporary private logs. The dashboard has a separate versioned JSON-lines
 channel containing only validated company names, bounded counts, canonical scan
-states, allowlisted reason categories, stage states, and durations. The wrapper
+states, allowlisted reason categories, stage states, durations and sanitized
+source failure receipts. The wrapper
 validates every event again before writing readable Actions output or the job
 summary; malformed, multiline, oversized, unknown, or control-character-bearing
 events are rejected without echoing their content. The operational child cannot
 write GitHub command files directly.
+
+Search the ordinary Actions log for `Ping report: Source failure`. The
+Workday, SuccessFactors, Phenom, ADP, PeopleSoft, static HTML and browser
+collectors can emit one receipt per failed or incomplete company. The receipt
+contains the adapter, stage, exception class, fixed message, last observed HTTP
+status and numeric position when available, inventory counts, rejection
+categories, and mutation counters for the original and replacement traversal
+when available. A missing HTTP status means the observer had no status for
+that request. Browser outcomes are available where the collector supplies a
+known HTTP failure message. Response structure evidence comes from a media
+type, size header, body shape and allowlisted schema keys when Requests has
+already read the body. No additional provider request or body read is needed.
+URLs, identifiers, arbitrary field names and values, and exception text stay
+outside the receipt.
 
 Company events are flushed as each contained source result finishes. A later
 ranking, Supabase, source-health, dashboard-read, or Sheets failure therefore

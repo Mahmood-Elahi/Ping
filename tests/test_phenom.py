@@ -458,6 +458,29 @@ class PhenomAdapterTests(unittest.TestCase):
         self.assertEqual(result.normalized_jobs[0].title, clean_first[0]["title"])
         self.assertEqual(len(session.calls), 4)
 
+    def test_total_changes_keep_both_attempts_numeric_boundary(self):
+        jobs = [job(index) for index in range(1, 11)]
+        session = FakeSession([
+            html_response(page(jobs, total=total)) for total in (20, 21, 30, 31)
+        ])
+        with patch.object(phenom.time, "sleep", return_value=None):
+            result, = CompanyCareersScanner(
+                targets=[target(max_pages=2, max_jobs=20)],
+                session=session,
+                parent_source_mappings=[],
+                result_observer=lambda _result: None,
+            ).scan().results
+        self.assertFalse(result.authoritative_for_absence)
+        self.assertEqual(len(session.calls), 4)
+        evidence = result.failure_diagnostic
+        self.assertEqual(evidence["restart_count"], 1)
+        self.assertEqual(evidence["mutation"]["first_changed_offset"], 10)
+        self.assertEqual(evidence["mutation"]["initial_total"], 20)
+        self.assertEqual(evidence["mutation"]["last_total"], 21)
+        self.assertEqual(evidence["replacement_mutation"]["first_changed_offset"], 10)
+        self.assertEqual(evidence["replacement_mutation"]["initial_total"], 30)
+        self.assertEqual(evidence["replacement_mutation"]["last_total"], 31)
+
     def test_maximum_pages_results_and_configuration_are_enforced(self):
         responses = [
             html_response(
