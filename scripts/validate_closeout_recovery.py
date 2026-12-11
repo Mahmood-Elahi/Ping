@@ -46,6 +46,8 @@ WORKDAY_COOLDOWN_REVISION = ROOT / "reports/recovery-2026-11-26/workday-cooldown
 WORKDAY_COOLDOWN_REVISION_SHA256 = "eee44ced54307498019585ac4d8e983934b23aec914899eb8ddcfb3a52e349c4"
 RECOVERY_REVISION = ROOT / "reports/recovery-2026-11-25/historical-reversal.json"
 RECOVERY_REVISION_SHA256 = "8e5954951b8dd0100e3fb170f0c094798aa095faf479465ef71c1c02728b96bc"
+FAILURE_DIAGNOSTICS_REVISION = ROOT / "reports/source-failure-diagnostics/runtime-reversal.json"
+FAILURE_DIAGNOSTICS_REVISION_SHA256 = "c9797675a56a5decee74ba148958bdb8f2187ac4d8777ca713556af95e048231"
 
 
 def digest(raw):
@@ -59,7 +61,7 @@ def certificate():
     return json.loads(raw)
 
 
-@lru_cache(maxsize=15)
+@lru_cache(maxsize=16)
 def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_SHA256):
     evidence = path.read_bytes()
     if digest(evidence) != expected_sha256:
@@ -71,6 +73,8 @@ def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
     adp = recovery_revision(ADP_LOCATIONS_REVISION, ADP_LOCATIONS_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, adp)
+    diagnostics = recovery_revision(FAILURE_DIAGNOSTICS_REVISION, FAILURE_DIAGNOSTICS_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, diagnostics)
     shopify = recovery_revision(SHOPIFY_ROLE_BROWSER_REVISION, SHOPIFY_ROLE_BROWSER_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, shopify)
     eightfold = recovery_revision(EIGHTFOLD_REVISION, EIGHTFOLD_REVISION_SHA256)
@@ -122,8 +126,10 @@ def restore_runtime_revision(path, raw, revision):
 def validate_eightfold_revision(root):
     """Verify the current receipt runtime before composing historical reversals."""
     revision = recovery_revision(EIGHTFOLD_REVISION, EIGHTFOLD_REVISION_SHA256)
+    diagnostics = recovery_revision(FAILURE_DIAGNOSTICS_REVISION, FAILURE_DIAGNOSTICS_REVISION_SHA256)
     for path, change in revision.items():
         raw = (root / path).read_bytes()
+        raw = restore_runtime_revision(path, raw, diagnostics)
         if digest(raw) != change["patched_sha256"]:
             raise ValueError("Unexpected Eightfold terminal runtime: " + path)
         restore_runtime_revision(path, raw, revision)

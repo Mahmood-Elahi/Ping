@@ -24,6 +24,7 @@ from src.acquisition_report_schema import (
     ACQUISITION_IDENTITY_VERSION, ACQUISITION_VERSION, POST_COUNTS, SOURCE_COUNTS,
     WORKDAY_RECOVERY_COUNTS,
 )
+from src.source_failure_schema import valid_failure
 
 
 PUBLIC_REPORT_PATH_VARIABLE = "PING_PUBLIC_REPORT_PATH"
@@ -771,6 +772,11 @@ def validate_public_event(value: Any) -> dict[str, Any] | None:
         return event if _valid_acquisition_summary(event) else None
     if event_type == "eightfold_terminal":
         return _validate_eightfold_terminal(value)
+    if event_type == "source_failure":
+        if frozenset(value) != {"v", "type", "name", "evidence"} or not valid_failure(value["evidence"]):
+            return None
+        name = _safe_company_name(value["name"])
+        return {**value, "name": name} if name is not None else None
     expected_fields = _EVENT_FIELDS.get(event_type)
     if expected_fields is None or frozenset(value) != expected_fields:
         return None
@@ -1068,6 +1074,9 @@ class PublicCIReporter:
             jobs_retained=max(0, int(getattr(result, "matched_count", 0) or 0)),
             reason=classify_scan_reason(result),
         )
+        evidence = getattr(result, "failure_diagnostic", None)
+        if status != "complete" and evidence is not None:
+            self.emit("source_failure", name=name, evidence=evidence)
         if getattr(getattr(result, "target", None), "platform", None) == "eightfold":
             evidence = getattr(result, "eightfold_terminal", None)
             if evidence is None and result.stop_reason != "cooldown_active":

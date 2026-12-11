@@ -75,6 +75,8 @@ from src.scraper.company_careers.models import (
 )
 from src.scraper.company_careers.incremental import CrawlMode, ResultAuthority
 from src.scraper.company_careers.acquisition_reporting import enumeration_completed
+from src.scraper.company_careers.failure_diagnostics import AcquisitionFailureObservation
+from src.source_failure_schema import DIAGNOSTIC_ADAPTERS
 from src.scraper.company_careers.registry import DEFAULT_REGISTRY_PATH, load_target_companies
 from src.scraper.company_careers.relevance import is_relevant_job
 from src.scraper.company_careers.parent_sources import (
@@ -687,6 +689,10 @@ class CompanyCareersScanner:
                 scan_state="failed",
                 source_health_code="source_unreachable",
                 source_activation_state=target.source_activation,
+                failure_diagnostic=(
+                    AcquisitionFailureObservation(target.platform).failure({}, exc=browser_batch_error)
+                    if self.result_observer is not None else None
+                ),
             )
         if target.platform in {"manual", "manual_review"}:
             return CompanyScanResult(
@@ -713,6 +719,10 @@ class CompanyCareersScanner:
 
         adapter_session: Optional[requests.Session] = None
         close_adapter_session = self.session is None
+        observation = (
+            AcquisitionFailureObservation(target.platform)
+            if self.result_observer is not None and target.platform in DIAGNOSTIC_ADAPTERS else None
+        )
         try:
             adapter_session = (
                 self.session if self.session is not None else self._session_factory()
@@ -730,7 +740,11 @@ class CompanyCareersScanner:
                         self.workday_telemetry.observe_acquisition(kind, target, *facts)
                     )
                 self.workday_telemetry.observe_acquisition("invocation", target, metered)
-            adapter_output = adapter(adapter_session, target, self.timeout)
+            if observation is None:
+                adapter_output = adapter(adapter_session, target, self.timeout)
+            else:
+                with observation.watch(adapter_session):
+                    adapter_output = adapter(adapter_session, target, self.timeout)
             if isinstance(adapter_output, AdapterResult):
                 for job in adapter_output.jobs:
                     job.source_scope = target.source_scope
@@ -901,6 +915,7 @@ class CompanyCareersScanner:
                 **_completion_result_fields(scan_metadata),
                 exclusion_counts=exclusion_counts,
                 mapped_child_brand_counts=mapped_child_brand_counts,
+                failure_diagnostic=observation.failure(scan_metadata, item_failures) if observation else None,
             )
         except AdapterError as exc:
             scan_metadata = (
@@ -925,6 +940,7 @@ class CompanyCareersScanner:
                 error=str(exc),
                 error_type=error_type,
                 remediation=remediation,
+                failure_diagnostic=observation.failure(scan_metadata, exc=exc) if observation else None,
                 **_completion_result_fields(scan_metadata),
             )
         except requests.RequestException as exc:
@@ -978,6 +994,10 @@ class CompanyCareersScanner:
                 error=str(exc),
                 error_type=error_type,
                 remediation=remediation,
+                failure_diagnostic=(
+                    observation.failure(scan_metadata, exc=exc, classification=error_type)
+                    if observation else None
+                ),
                 **_completion_result_fields(scan_metadata),
             )
         except Exception as exc:
@@ -1005,6 +1025,7 @@ class CompanyCareersScanner:
                     "Inspect the adapter stack locally; the scanner contained "
                     "the failure to this company."
                 ),
+                failure_diagnostic=observation.failure(scan_metadata, exc=exc) if observation else None,
                 **_completion_result_fields(scan_metadata),
             )
         finally:
