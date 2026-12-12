@@ -1,0 +1,20 @@
+{
+  "base": "23e1bf6bf799b98420057710294cf3018aff8612",
+  "files": {
+    "config/target_companies.yaml": {
+      "original_sha256": "6698ae77ac8d931a492c94d9f3107c417d05ae8d598da65d56e67d81fd3d9820",
+      "patched_sha256": "6c6ea34b841d825e9420873f7f853d7a195cf94b5f8d3d85fd0462bcb3d34d98",
+      "reverse_edits": [
+        [
+          4093,
+          4094,
+          ""
+        ]
+      ],
+      "row": {
+        "before": "  - name: Scotiabank\n    inventory_authority: discovery_only\n    platform: sap_successfactors\n    careers_url: https://jobs.scotiabank.com/\n    source_identity_regex: Scotiabank|Scotia\n    allowed_apply_hosts:\n    - jobs.scotiabank.com\n    original_workbook_rank: null\n    max_pages: 1\n    max_jobs: 20\n    max_response_bytes: 3000000\n    identity_url: https://jobs.scotiabank.com/search/\n    search_url: https://jobs.scotiabank.com/search/\n    endpoint_variant: rmk_table\n",
+        "after": "  - name: Scotiabank\n    inventory_authority: discovery_only\n    platform: sap_successfactors\n    careers_url: https://jobs.scotiabank.com/\n    source_identity_regex: Scotiabank|Scotia\n    identity_regex: '<title>\\s*Scotiabank\\ Jobs\\s*</title>'\n    allowed_apply_hosts:\n    - jobs.scotiabank.com\n    original_workbook_rank: null\n    max_pages: 1\n    max_jobs: 20\n    max_response_bytes: 3000000\n    identity_url: https://jobs.scotiabank.com/search/\n    search_url: https://jobs.scotiabank.com/search/\n    endpoint_variant: rmk_table\n"
+      }
+    }
+  }
+}

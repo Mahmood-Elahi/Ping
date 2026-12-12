@@ -142,7 +142,6 @@ def test_deliveroo_receipt_covers_exact_candidate():
 
 
 def test_applied_activation_matches_reviews_and_leaves_other_sources_intact(tmp_path, monkeypatch, candidate):
-    applied = {target.source_scope_key: target for target in load_target_companies(apply_reliability_repairs=True)}
     config = tmp_path / "config"
     config.mkdir()
     registry_path, overlay_path = (config / Path(path).name for path in (
@@ -157,8 +156,9 @@ def test_applied_activation_matches_reviews_and_leaves_other_sources_intact(tmp_
         previous = activation.before_portfolio_activation(relative_path, raw)
         assert previous != raw
         assert activation.before_portfolio_activation(relative_path, raw + b"\n") == raw + b"\n"
-        active_files[copy] = activation.before_manual_review(relative_path, raw)
-        copy.write_bytes(previous)
+        active = activation.before_canada_revision(relative_path, raw)
+        active_files[copy] = (active, previous)
+        copy.write_bytes(active)
     monkeypatch.setattr(registry, "DEFAULT_REGISTRY_PATH", str(registry_path))
     monkeypatch.setattr(registry, "DEFAULT_RELIABILITY_REPAIRS_PATH", str(overlay_path))
 
@@ -167,6 +167,9 @@ def test_applied_activation_matches_reviews_and_leaves_other_sources_intact(tmp_
             str(registry_path), apply_reliability_repairs=True,
         )}
 
+    applied = roster()
+    for path, (_, previous) in active_files.items():
+        path.write_bytes(previous)
     baseline = roster()
     staged = ("deliveroo", "twilio", "spacex", "shopify")
     for name in staged:
@@ -176,7 +179,13 @@ def test_applied_activation_matches_reviews_and_leaves_other_sources_intact(tmp_
     assert {key for key in patched if patched[key] != applied[key]} == {"imperial oil::default"}
     assert patched["imperial oil::default"].platform == "static_html"
     assert applied["imperial oil::default"].platform == "manual_review"
-    assert all(path.read_bytes() == raw for path, raw in active_files.items())
+    assert all(
+        path.read_bytes() == activation.before_manual_review(relative_path, active_files[path][0])
+        for path, relative_path in (
+            (registry_path, activation.REGISTRY),
+            (overlay_path, "config/company_careers_reliability_repairs_v1.yaml"),
+        )
+    )
     assert len(baseline) == len(patched) == 533
     assert {key for key in baseline if baseline[key] != patched[key]} == {f"{name}::default" for name in staged}
 

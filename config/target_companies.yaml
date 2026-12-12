@@ -4091,6 +4091,7 @@ target_companies:
     platform: sap_successfactors
     careers_url: https://jobs.scotiabank.com/
     source_identity_regex: Scotiabank|Scotia
+    identity_regex: '<title>\s*Scotiabank\ Jobs\s*</title>'
     allowed_apply_hosts:
     - jobs.scotiabank.com
     original_workbook_rank: null
