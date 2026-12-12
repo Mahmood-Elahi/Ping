@@ -42,6 +42,9 @@ TIMEOUT_60_SHA256 = '7a468eb1ba9480f51cf675c9ee41fd72c92fb725207cf4474653762f0f3
 STUDENT_PREPROCESSING = 'src/scraper/company_careers/student_roles.py'
 STUDENT_BEFORE_SHA256 = '7c2162cd5ae9fbd8bf40aee8d4f3728f3a3a115489a7aed2b5d6044907340a76'
 STUDENT_FIXED_SHA256 = '5b9f85cf78eb0884ae5e32b00afda614376375e869b46a0db44f3b65abb8cea1'
+EXALEAD_ADAPTER = 'src/scraper/company_careers/adapters/exalead.py'
+EXALEAD_BEFORE_SHA256 = 'be913da9375e7e7ed051e6ae1bf274d8c0eb25a5a31ab836e4ebfaace7005121'
+EXALEAD_ZERO_GUARD_SHA256 = '50f613570ccdc8a89f5ffef2c594d27ca76e4f521f4d5fd73b321b59ef7ab060'
 
 
 def _artifact_matches(name, raw, expected):
@@ -54,6 +57,9 @@ def _artifact_matches(name, raw, expected):
     ) or (
         name == STUDENT_PREPROCESSING and expected == STUDENT_BEFORE_SHA256
         and actual == STUDENT_FIXED_SHA256
+    ) or (
+        name == EXALEAD_ADAPTER and expected == EXALEAD_BEFORE_SHA256
+        and actual == EXALEAD_ZERO_GUARD_SHA256
     )
 
 
