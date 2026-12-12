@@ -1,0 +1,41 @@
+{
+  "base": "aa56d88e9324ae13ff7456cf35a4044baffacfda",
+  "files": {
+    "src/scraper/company_careers/adapters/workday.py": {
+      "original_sha256": "4fd0e56d629f1e62c70091797243357b5f6e3467c4774717408f9ea0dc2078ad",
+      "patched_sha256": "3bd94d19c33cb9cc939043a73835e516bef77b4ec95c870d78eb66b393e8c96b",
+      "reverse_edits": [
+        [
+          57,
+          58,
+          ""
+        ],
+        [
+          350,
+          358,
+          ""
+        ],
+        [
+          696,
+          708,
+          "    expected_binding_url = f\"https://{hostname}/{site_id}\"\n"
+        ],
+        [
+          734,
+          735,
+          "        and binding_target.path.rstrip(\"/\").casefold()\n        == f\"/{site_id}\".casefold()\n"
+        ],
+        [
+          1176,
+          1177,
+          "                url=f\"{base_url}/en-US/{site_id}{external_path}\",\n"
+        ],
+        [
+          1747,
+          1748,
+          "                url=f\"{base_url}/en-US/{site_id}{external_path}\",\n"
+        ]
+      ]
+    }
+  }
+}

@@ -55,6 +55,7 @@ MAX_DISCOVERY_CANDIDATES = 3
 MAX_DISCOVERY_BYTES = 3_000_000
 SITE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 WORKDAY_LOCALE_RE = re.compile(r"^[a-z]{2}-[A-Z]{2}$")
+PUBLIC_APPLY_LOCALE = "en-US"
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,127}$")
 WD_SUBDOMAIN_RE = re.compile(r"^wd[0-9]{1,4}$", re.IGNORECASE)
 
@@ -347,6 +348,14 @@ def _try_site(
             ):
                 raise
             if source_scan_metadata(session)["pages_completed"]:
+                raise
+            if target.workday_identity and (
+                not isinstance(exc, _FirstPageHttpError)
+                or exc.status_code not in {400, 404, 422}
+            ):
+                # A reviewed route can retry a first-page request-shape
+                # rejection. A deterministic response-contract failure on
+                # that route supplies no reason to send alternate bodies.
                 raise
             if not isinstance(exc, _FirstPageHttpError) or exc.status_code not in {404, 422}:
                 discovery_allowed = False
@@ -685,7 +694,18 @@ def _configured_identity_evidence(
     official = urlparse(evidence.get("official_source_url", ""))
     expected_host = evidence.get("expected_workday_hostname", hostname).casefold()
     binding_target = urlparse(evidence.get("official_binding_target_url", ""))
-    expected_binding_url = f"https://{hostname}/{site_id}"
+    binding_path = binding_target.path.rstrip("/")
+    expected_path = f"/{site_id}"
+    path_matches = binding_path.casefold() == expected_path.casefold()
+    locale = evidence.get("expected_workday_locale", "")
+    if locale:
+        expected_path = f"/{locale}{expected_path}"
+        path_matches = (
+            locale == PUBLIC_APPLY_LOCALE
+            and binding_target.netloc.casefold() == hostname.casefold()
+            and binding_path == expected_path
+        )
+    expected_binding_url = f"https://{hostname}{expected_path}"
     binding_type = evidence.get("official_binding_type", "").casefold()
     allowed_binding_types = {
         "direct_link",
@@ -712,8 +732,7 @@ def _configured_identity_evidence(
         and binding_type in allowed_binding_types
         and binding_target.scheme == "https"
         and (binding_target.hostname or "").casefold() == hostname.casefold()
-        and binding_target.path.rstrip("/").casefold()
-        == f"/{site_id}".casefold()
+        and path_matches
         and not binding_target.query
         and not binding_target.fragment
     )
@@ -1155,7 +1174,7 @@ def _fetch_pages(
                 title=item.get("title", ""),
                 company=target.name,
                 location=location,
-                url=f"{base_url}/en-US/{site_id}{external_path}",
+                url=f"{base_url}/{PUBLIC_APPLY_LOCALE}/{site_id}{external_path}",
                 updated_at=item.get("postedOn", ""),
                 source=f"workday:{target.tenant}",
                 departments=[],
@@ -1726,7 +1745,7 @@ def _jobs_from_items(
                 title=str(item.get("title") or ""),
                 company=target.name,
                 location=location,
-                url=f"{base_url}/en-US/{site_id}{external_path}",
+                url=f"{base_url}/{PUBLIC_APPLY_LOCALE}/{site_id}{external_path}",
                 updated_at=str(item.get("postedOn") or ""),
                 source=f"workday:{target.tenant}",
                 departments=[],

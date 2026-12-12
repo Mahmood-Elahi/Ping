@@ -8,6 +8,7 @@ import yaml
 
 from src.scraper.company_careers.adapters import workday
 from src.scraper.company_careers.models import (
+    AdapterError,
     CompanyScanResult,
     CompanyTarget,
     source_scan_metadata,
@@ -169,6 +170,33 @@ class TotalLessSession(DatasetSession):
 
 
 class WorkdayPhase4ProtocolTests(unittest.TestCase):
+    def test_reviewed_board_does_not_retry_a_malformed_success_response(self):
+        class MalformedSession(DatasetSession):
+            def post(self, url, **kwargs):
+                self.post_calls.append((url, kwargs))
+                return Response({"total": 1, "jobPostings": {}})
+
+        session = MalformedSession(1)
+        with self.assertRaisesRegex(AdapterError, "jobPostings list"):
+            workday.fetch_jobs(session, target())
+        self.assertEqual(len(session.post_calls), 1)
+        self.assertEqual(session.get_calls, [])
+
+    def test_reviewed_board_keeps_first_page_request_shape_fallback(self):
+        class RejectCanonicalShape(DatasetSession):
+            def post(self, url, **kwargs):
+                if "appliedFacets" in kwargs["json"]:
+                    self.post_calls.append((url, kwargs))
+                    return Response({}, status_code=422)
+                return super().post(url, **kwargs)
+
+        session = RejectCanonicalShape(1)
+        result = workday.fetch_jobs(session, target())
+        self.assertEqual(len(session.post_calls), 2)
+        self.assertEqual(session.get_calls, [])
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result.scan["scan_complete"])
+
     def test_1999_root_is_below_cap_and_completes(self):
         session = DatasetSession(1_999)
         result = workday.fetch_jobs(session, target())

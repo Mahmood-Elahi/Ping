@@ -16,6 +16,8 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+WORKDAY_INPUT_REVISION = ROOT / "reports/workday-input-validation/runtime-reversal.json"
+WORKDAY_INPUT_REVISION_SHA256 = "167531f98b69501fea32bcff283c61bbddd0329a98303e9cbb2f09756140df9a"
 ADP_LOCATIONS_REVISION = ROOT / "reports/adp-location-order/runtime-reversal.json"
 ADP_LOCATIONS_REVISION_SHA256 = "1ac5a0b9b8ffbd0d3f6a8336e0ddd7546214631bc4c0b524f11ca2a48446a22d"
 EIGHTFOLD_REVISION = ROOT / "reports/eightfold-terminal/runtime-reversal.json"
@@ -61,7 +63,7 @@ def certificate():
     return json.loads(raw)
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=17)
 def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_SHA256):
     evidence = path.read_bytes()
     if digest(evidence) != expected_sha256:
@@ -71,6 +73,8 @@ def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_
 
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
+    workday_input = recovery_revision(WORKDAY_INPUT_REVISION, WORKDAY_INPUT_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, workday_input)
     adp = recovery_revision(ADP_LOCATIONS_REVISION, ADP_LOCATIONS_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, adp)
     diagnostics = recovery_revision(FAILURE_DIAGNOSTICS_REVISION, FAILURE_DIAGNOSTICS_REVISION_SHA256)

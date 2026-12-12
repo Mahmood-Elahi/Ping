@@ -1,0 +1,22 @@
+target_companies:
+  - name: PSP Investments
+    platform: workday
+    careers_url: https://www.investpsp.com/en/careers/
+    tenant: investpsp
+    wd_subdomain: wd3
+    site_id: psp_careers
+    allowed_apply_hosts: [investpsp.wd3.myworkdayjobs.com]
+    max_pages: 1
+    max_jobs: 20
+    workday_identity:
+      evidence_source: PSP Candidate Cookie Notice, section 1, July 2026
+      official_source_url: https://www.investpsp.com/media/filer_public/09-footer/privacy/PSP-Candidate-Cookie-Notice.pdf
+      official_binding_type: retained_first_party_artifact
+      official_binding_target_url: https://investpsp.wd3.myworkdayjobs.com/en-US/psp_careers
+      expected_employer_name: PSP Investments
+      expected_source_scope: default
+      expected_workday_tenant: investpsp
+      expected_workday_site: psp_careers
+      expected_workday_locale: en-US
+      expected_workday_hostname: investpsp.wd3.myworkdayjobs.com
+      expected_apply_hostname: investpsp.wd3.myworkdayjobs.com
