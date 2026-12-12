@@ -230,10 +230,15 @@ _TRIAL_STOPS = (
     "worker_dispatch_expired", "additional_http_429", "stronger_provider_restriction",
     "authoritative_completion", "partial_inventory", "worker_result", "worker_result_unavailable",
 )
+_WORKDAY_TRAVERSAL_POSTS = ("root_posts", "listing_posts", "partition_posts", "validation_posts")
 _WORKDAY_FIELDS = {
     "workday_queue": {"source", "name", "queue", "position"},
     "workday_identity_exclusion": {"source", "name"},
     "workday_result": {"source", "outcome", "reason", "cooldown_until"},
+    "workday_traversal": {
+        "source", "traversal", *_WORKDAY_TRAVERSAL_POSTS, "physical_posts",
+        "duplicate_rows", "mutation_restart", "collection_changed",
+    },
     "workday_post": {
         "source", "host_id", "sequence", "start_seconds", "gap_seconds", "host_gap_seconds",
         "latency_seconds", "status", "retry_after", "retry_after_seconds", "cooldown_until",
@@ -560,6 +565,21 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
         return _validate_workday_trial(event)
     if not _safe_count(event["source"]):
         return None
+    if event_type == "workday_traversal":
+        counts = (*_WORKDAY_TRAVERSAL_POSTS, "traversal", "physical_posts", "duplicate_rows")
+        if any(_safe_count(event[field]) is None for field in counts):
+            return None
+        if not all(isinstance(event[field], bool) for field in ("mutation_restart", "collection_changed")):
+            return None
+        if (
+            event["traversal"] < 1
+            or event["mutation_restart"] and event["traversal"] < 2
+            or event["root_posts"] > 1
+            or event["validation_posts"] > 1
+            or event["physical_posts"] != sum(event[field] for field in _WORKDAY_TRAVERSAL_POSTS)
+        ):
+            return None
+        return event
     if event_type == "workday_identity_exclusion":
         name = _safe_company_name(event["name"])
         return {**event, "name": name} if name is not None else None

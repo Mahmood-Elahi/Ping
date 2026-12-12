@@ -16,6 +16,8 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+WORKDAY_COST_REVISION = ROOT / "reports/workday-partition-cost/runtime-reversal.json"
+WORKDAY_COST_REVISION_SHA256 = "3ccf18cc21bb3bf50d7159405e6aa04bfdaa282faa37085eab48c37d33890bca"
 WORKDAY_INPUT_REVISION = ROOT / "reports/workday-input-validation/runtime-reversal.json"
 WORKDAY_INPUT_REVISION_SHA256 = "167531f98b69501fea32bcff283c61bbddd0329a98303e9cbb2f09756140df9a"
 ADP_LOCATIONS_REVISION = ROOT / "reports/adp-location-order/runtime-reversal.json"
@@ -73,6 +75,8 @@ def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_
 
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
+    cost_planner = recovery_revision(WORKDAY_COST_REVISION, WORKDAY_COST_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, cost_planner)
     workday_input = recovery_revision(WORKDAY_INPUT_REVISION, WORKDAY_INPUT_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, workday_input)
     adp = recovery_revision(ADP_LOCATIONS_REVISION, ADP_LOCATIONS_REVISION_SHA256)
@@ -130,9 +134,11 @@ def restore_runtime_revision(path, raw, revision):
 def validate_eightfold_revision(root):
     """Verify the current receipt runtime before composing historical reversals."""
     revision = recovery_revision(EIGHTFOLD_REVISION, EIGHTFOLD_REVISION_SHA256)
+    cost_planner = recovery_revision(WORKDAY_COST_REVISION, WORKDAY_COST_REVISION_SHA256)
     diagnostics = recovery_revision(FAILURE_DIAGNOSTICS_REVISION, FAILURE_DIAGNOSTICS_REVISION_SHA256)
     for path, change in revision.items():
         raw = (root / path).read_bytes()
+        raw = restore_runtime_revision(path, raw, cost_planner)
         raw = restore_runtime_revision(path, raw, diagnostics)
         if digest(raw) != change["patched_sha256"]:
             raise ValueError("Unexpected Eightfold terminal runtime: " + path)

@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from math import ceil
 from typing import Any, Dict, List, Mapping
 from urllib.parse import urlparse
 
 import requests
 
-from src.scraper.company_careers.workday_throttle import WorkdayRateLimit, WorkdayRedirect
+from src.scraper.company_careers.workday_throttle import (
+    WorkdayListingSession,
+    WorkdayRateLimit,
+    WorkdayRedirect,
+)
 
 from src.scraper.company_careers.models import (
     AdapterError,
@@ -77,12 +82,32 @@ class _RequestBudget:
     limit: int
     used: int = 0
     categories: dict[str, int] = field(default_factory=dict)
+    traversal_posts: dict[str, int] = field(default_factory=dict)
+    traversals: list[dict[str, Any]] = field(default_factory=list)
 
     def consume(self, category: str) -> None:
         if self.used >= self.limit:
             raise _RequestBudgetExceeded("Workday source request budget exhausted")
         self.used += 1
         self.categories[category] = self.categories.get(category, 0) + 1
+
+    def post(
+        self, session: requests.Session, url: str, body: dict[str, Any],
+        timeout: int, phase: str, *, budget_category: str | None = None,
+    ) -> requests.Response:
+        self.consume(budget_category or phase)
+        metered = isinstance(session, WorkdayListingSession)
+        start = session.listing_posts_dispatched if metered else 0
+        dispatched = 1
+        try:
+            return session.post(url, json=body, headers=HEADERS, timeout=timeout)
+        except WorkdayRateLimit as exc:
+            dispatched = int(exc.physical)
+            raise
+        finally:
+            if metered:
+                dispatched = session.listing_posts_dispatched - start
+            self.traversal_posts[phase] = self.traversal_posts.get(phase, 0) + dispatched
 
     def record(self, metadata: SourceScanMetadata) -> None:
         metadata["request_budget"] = self.limit
@@ -100,6 +125,7 @@ class _RequestBudget:
             )
         }
         metadata["request_counts"] = counts
+        metadata["workday_traversals"] = list(self.traversals)
 
 
 @dataclass(frozen=True)
@@ -126,6 +152,7 @@ class _PartitionContext:
     partition_count: int = 0
     raw_rows: int = 0
     cross_partition_duplicates: int = 0
+    within_leaf_duplicates: int = 0
     jobs_by_identity: dict[str, JobRecord] = field(default_factory=dict)
     partial_jobs_by_identity: dict[str, JobRecord] = field(default_factory=dict)
     failed: bool = False
@@ -287,7 +314,7 @@ def _try_site(
     discovery_allowed = True
     for body_index in range(body_count):
         try:
-            jobs = _fetch_pages(
+            jobs = _run_traversal(
                 session,
                 target,
                 api_url,
@@ -304,7 +331,7 @@ def _try_site(
                 first_ids = {job.job_id for job in jobs}
                 first_requests = int(first.get("pages_requested") or 0)
                 retry_request_start = budget.used
-                jobs = _fetch_pages(
+                jobs = _run_traversal(
                     session,
                     target,
                     api_url,
@@ -313,6 +340,7 @@ def _try_site(
                     timeout,
                     base_url=f"https://{hostname}",
                     budget=budget,
+                    mutation_restart=True,
                 )
                 mutation_retry_requests = budget.used - retry_request_start
                 budget.categories["retry"] = (
@@ -974,6 +1002,53 @@ def _location(
     return ""
 
 
+def _run_traversal(
+    session: requests.Session,
+    target: CompanyTarget,
+    api_url: str,
+    site_id: str,
+    body_index: int,
+    timeout: int,
+    *,
+    base_url: str,
+    budget: _RequestBudget,
+    mutation_restart: bool = False,
+) -> List[JobRecord]:
+    budget.traversal_posts.clear()
+    try:
+        return _fetch_pages(
+            session, target, api_url, site_id, body_index, timeout,
+            base_url=base_url, budget=budget,
+        )
+    finally:
+        metadata = source_scan_metadata(session)
+        posts = budget.traversal_posts
+        traversal = {
+            "traversal": len(budget.traversals) + 1,
+            "root_posts": posts.get("root_facet_discovery", 0),
+            "listing_posts": posts.get("listing", 0),
+            "partition_posts": posts.get("partition_listing", 0),
+            "validation_posts": posts.get("root_validation", 0),
+            "physical_posts": sum(posts.values()),
+            "duplicate_rows": (
+                metadata.get("duplicate_rows_across_partitions", 0)
+                + metadata.get("duplicate_rows_within_partition", 0)
+                if metadata.get("workday_partitioned")
+                else metadata.get("overlapping_jobs_skipped", 0)
+            ),
+            "mutation_restart": mutation_restart,
+            "collection_changed": bool(metadata.get("collection_changed_during_scan")),
+        }
+        budget.traversals.append(traversal)
+        budget.record(metadata)
+        publish_source_scan_metadata(session, metadata)
+        if (isinstance(session, WorkdayListingSession) and session.telemetry is not None
+                and session.telemetry_source is not None):
+            session.telemetry.emit(
+                "workday_traversal", source=session.telemetry_source, **traversal,
+            )
+
+
 def _fetch_pages(
     session: requests.Session,
     target: CompanyTarget,
@@ -1022,13 +1097,10 @@ def _fetch_pages(
         body = _body_variants(offset, target.applied_facets)[body_index]
         metadata["pages_requested"] += 1
         try:
-            budget.consume(
-                "retry"
-                if offset == 0 and body_index > 0
-                else ("root_facet_discovery" if offset == 0 else "listing")
-            )
-            response = session.post(
-                api_url, json=body, headers=HEADERS, timeout=timeout
+            response = budget.post(
+                session, api_url, body, timeout,
+                "root_facet_discovery" if page == 0 else "listing",
+                budget_category="retry" if page == 0 and body_index > 0 else None,
             )
         except _RequestBudgetExceeded:
             metadata["stop_reason"] = "workday_request_budget_exhausted"
@@ -1305,23 +1377,12 @@ def _fetch_partitioned_inventory(
     for job in root_jobs:
         context.partial_jobs_by_identity.setdefault(job.job_id.casefold(), job)
 
-    options = _partition_dimensions(
-        root_payload, root_total, excluded=set(target.applied_facets)
-    )
     if root_total > int(target.workday_max_jobs):
         metadata["safety_limit_reached"] = True
         _fail_partition(context, "workday_max_jobs_reached")
-    elif not options:
-        _fail_partition(context, "workday_unsplittable_partition")
     else:
-        facet, values = _fitting_dimension(options, context)
         _traverse_partition_children(
-            session,
-            context,
-            dict(target.applied_facets),
-            facet,
-            values,
-            depth=1,
+            session, context, dict(target.applied_facets), root_payload, root_total, depth=1,
         )
 
     if not context.failed:
@@ -1360,6 +1421,7 @@ def _fetch_partitioned_inventory(
         partition_states_seen=len(context.partitions_seen),
         raw_rows_fetched=context.raw_rows,
         duplicate_rows_across_partitions=context.cross_partition_duplicates,
+        duplicate_rows_within_partition=context.within_leaf_duplicates,
         unique_inventory_ids=len(context.jobs_by_identity),
         reported_partition_totals=metadata.get("reported_partition_totals", []),
     )
@@ -1388,27 +1450,26 @@ def _traverse_partition_children(
     session: requests.Session,
     context: _PartitionContext,
     parent_facets: Dict[str, List[str]],
-    facet: str,
-    values: List[_FacetValue],
+    parent_payload: Mapping[str, Any],
+    parent_total: int,
     *,
     depth: int,
-    pending_sibling_states: int = 0,
+    pending_requests: int = 0,
+    pending_states: int = 0,
 ) -> None:
-    if context.failed:
+    split = _choose_partition(
+        _partition_dimensions(parent_payload, parent_total, excluded=set(parent_facets)),
+        context, depth=depth, pending_requests=pending_requests, pending_states=pending_states,
+    )
+    if split is None:
         return
-    if depth > int(context.target.workday_max_partition_depth):
-        context.metadata["safety_limit_reached"] = True
-        _fail_partition(context, "workday_partition_depth_limit")
-        return
-    if context.partition_count + len(values) + pending_sibling_states > int(
-        context.target.workday_max_partitions
-    ):
-        context.metadata["safety_limit_reached"] = True
-        _fail_partition(context, "workday_partition_count_limit")
-        return
-
-    for index, value in enumerate(values):
-        remaining_siblings = pending_sibling_states + len(values) - index - 1
+    facet, values = split
+    sibling_costs = [_branch_cost(value.count) for value in values]
+    remaining_requests = pending_requests + sum(cost.minimum_requests for cost in sibling_costs)
+    remaining_states = pending_states + sum(cost.minimum_states for cost in sibling_costs)
+    for value, cost in zip(values, sibling_costs):
+        remaining_requests -= cost.minimum_requests
+        remaining_states -= cost.minimum_states
         facets = {key: list(items) for key, items in parent_facets.items()}
         facets[facet] = [value.value]
         state = _partition_state(facets)
@@ -1436,23 +1497,9 @@ def _traverse_partition_children(
             _fail_partition(context, "workday_partition_contradiction")
             return
         if total >= SAFE_QUERY_CAPACITY:
-            options = _partition_dimensions(
-                payload, total, excluded=set(facets)
-            )
-            if not options:
-                _fail_partition(context, "workday_unsplittable_partition")
-                return
-            next_facet, next_values = _fitting_dimension(
-                options, context, pending_sibling_states=remaining_siblings
-            )
             _traverse_partition_children(
-                session,
-                context,
-                facets,
-                next_facet,
-                next_values,
-                depth=depth + 1,
-                pending_sibling_states=remaining_siblings,
+                session, context, facets, payload, total, depth=depth + 1,
+                pending_requests=remaining_requests, pending_states=remaining_states,
             )
         else:
             _traverse_leaf(session, context, facets, payload, total)
@@ -1484,6 +1531,8 @@ def _traverse_leaf(
             key = job.job_id.casefold()
             existing = local.get(key)
             if existing is not None:
+                context.within_leaf_duplicates += 1
+                context.metadata["duplicate_rows_within_partition"] = context.within_leaf_duplicates
                 if immutable_job_fingerprint(existing) != immutable_job_fingerprint(job):
                     mark_collection_changed(context.metadata)
                     _fail_partition(context, "workday_partition_contradiction")
@@ -1519,11 +1568,12 @@ def _traverse_leaf(
     for key, job in local.items():
         existing = context.jobs_by_identity.get(key)
         if existing is not None:
+            context.cross_partition_duplicates += 1
+            context.metadata["duplicate_rows_across_partitions"] = context.cross_partition_duplicates
             if immutable_job_fingerprint(existing) != immutable_job_fingerprint(job):
                 mark_collection_changed(context.metadata)
                 _fail_partition(context, "workday_partition_contradiction")
                 return
-            context.cross_partition_duplicates += 1
             continue
         context.jobs_by_identity[key] = job
 
@@ -1541,12 +1591,8 @@ def _partition_payload(
     body = _body_variants(offset, facets)[0]
     context.metadata["pages_requested"] += 1
     try:
-        context.budget.consume(category)
-        response = session.post(
-            context.api_url,
-            json=body,
-            headers=HEADERS,
-            timeout=context.timeout,
+        response = context.budget.post(
+            session, context.api_url, body, context.timeout, category,
         )
     except _RequestBudgetExceeded:
         context.metadata["safety_limit_reached"] = True
@@ -1609,10 +1655,77 @@ def _safe_partition_total(
     return total
 
 
-def _fitting_dimension(options, context, *, pending_sibling_states=0):
-    """Choose a split that leaves capacity for the already-advertised siblings."""
-    remaining = int(context.target.workday_max_partitions) - context.partition_count - pending_sibling_states
-    return next((option for option in options if len(option[1]) <= remaining), options[0])
+@dataclass(frozen=True)
+class _BranchCost:
+    minimum_requests: int
+    minimum_states: int
+    estimated_requests: int
+
+
+def _branch_cost(total: int) -> _BranchCost:
+    pages = ceil(total / PAGE_SIZE)
+    if total < SAFE_QUERY_CAPACITY:
+        return _BranchCost(pages, 1, pages)
+
+    # A cap-bound probe needs at least two subpartitions. Each terminal leaf
+    # holds at most CAP - 1 rows. Advertised membership must be traced through
+    # the leaves, so their sum requires at least this many listing pages.
+    leaves = max(2, ceil(total / (SAFE_QUERY_CAPACITY - 1)))
+    minimum = 1 + max(pages, leaves)
+    # Unknown splits may add partial pages, overlap or further internal nodes.
+    # Model possible page rounding for ranking only.
+    return _BranchCost(minimum, 1 + leaves, minimum + leaves - 1)
+
+
+def _choose_partition(
+    options: List[tuple[str, List[_FacetValue]]],
+    context: _PartitionContext,
+    *,
+    depth: int,
+    pending_requests: int,
+    pending_states: int,
+) -> tuple[str, List[_FacetValue]] | None:
+    if not options:
+        _fail_partition(context, "workday_unsplittable_partition")
+        return None
+
+    # One fresh root POST is mandatory after enumerating every leaf.
+    available_requests = context.budget.limit - context.budget.used - pending_requests - 1
+    available_states = int(context.target.workday_max_partitions) - context.partition_count - pending_states
+    max_depth = int(context.target.workday_max_partition_depth)
+    depth_fits = capacity_fits = False
+    ranked = []
+    for facet, values in options:
+        recursive_children = sum(value.count >= SAFE_QUERY_CAPACITY for value in values)
+        if depth + bool(recursive_children) > max_depth:
+            continue
+        depth_fits = True
+        costs = [_branch_cost(value.count) for value in values]
+        states = sum(cost.minimum_states for cost in costs)
+        if states > available_states:
+            continue
+        capacity_fits = True
+        minimum = sum(cost.minimum_requests for cost in costs)
+        if minimum > available_requests:
+            continue
+        estimate = sum(cost.estimated_requests for cost in costs)
+        # Sum all advertised memberships, including overlaps. An equal sum
+        # and parent total still supplies no proof of disjointness or coverage.
+        score = (estimate, recursive_children, sum(value.count for value in values),
+                 states, facet.casefold(), facet)
+        ranked.append((score, facet, values))
+
+    if ranked:
+        _, facet, values = min(ranked, key=lambda option: option[0])
+        return facet, values
+    context.metadata["safety_limit_reached"] = True
+    if not depth_fits:
+        _fail_partition(context, "workday_partition_depth_limit")
+    elif not capacity_fits:
+        _fail_partition(context, "workday_partition_count_limit")
+    else:
+        _fail_partition(context, "workday_request_budget_exhausted")
+    return None
 
 
 def _partition_dimensions(
@@ -1630,13 +1743,6 @@ def _partition_dimensions(
         if len(usable) < 2 or sum(value.count for value in usable) < parent_total:
             continue
         candidates.append((facet, usable))
-    candidates.sort(
-        key=lambda item: (
-            max(value.count for value in item[1]),
-            len(item[1]),
-            item[0].casefold(),
-        )
-    )
     return candidates
 
 
