@@ -85,6 +85,12 @@ def fetch_jobs(
             metadata["scan_completeness_reason"] = "inconsistent_total"
             raise AdapterError("Exalead Careers nhits changed during pagination")
         metadata["total_available"] = total
+        if total == 0:
+            # A zero nhits response has no career cards to corroborate the
+            # recruiting inventory, and this contract has no explicit empty proof.
+            metadata["scan_completeness_reason"] = "unproven_empty"
+            metadata["stop_reason"] = "unproven_empty"
+            return jobs
         listing_budget.record_decision(
             metadata,
             total,

@@ -352,6 +352,25 @@ class CompanyCareersReliabilityRepairV1Tests(unittest.TestCase):
         self.assertEqual(jobs[0].job_id, "exalead:549407")
         self.assertEqual(jobs[0].departments, ["Sales"])
         self.assertEqual(jobs[0].raw_metadata["external_job_id"], "549407")
+        self.assertTrue(jobs.scan["scan_complete"])
+
+    def test_exalead_zero_total_does_not_reconcile_absence(self):
+        target = next(
+            entry for entry in load_target_companies(apply_reliability_repairs=True)
+            if entry.name == "Dassault Systèmes"
+        )
+        response = Response({"nhits": 0, "hits": []}, url=target.endpoint_url)
+        session = Session(gets=[response])
+        report = CompanyCareersScanner(
+            targets=[target], session=session, parent_source_mappings=[],
+        ).scan()
+        result = report.results[0]
+        self.assertEqual(len(session.get_calls), 1)
+        self.assertEqual(result.fetched_count, 0)
+        self.assertEqual(result.source_health_code, "unproven_empty")
+        self.assertFalse(result.scan_complete)
+        self.assertFalse(result.authoritative_for_absence)
+        self.assertEqual(report.authoritative_source_scopes(), ())
 
     def test_production_registry_contains_current_contracts_and_baselines(self):
         entries = load_target_companies(apply_reliability_repairs=True)
