@@ -114,16 +114,26 @@ class WorkdayListingSession(requests.Session):
         self.telemetry = None
         self.telemetry_source = None
         self.acquisition_observer = None
+        self.listing_posts_dispatched = 0
+
+    @staticmethod
+    def _listing_host(request):
+        url = urlsplit(request.url)
+        host = url.hostname or ""
+        if (request.method == "POST" and url.scheme == "https" and HOST.fullmatch(host)
+                and LISTING.fullmatch(url.path)):
+            return host
+        return None
 
     def send_admitted(self, request, **kwargs):
         """Dispatch one admitted request, including redirect hops re-entering send()."""
+        if self._listing_host(request) is not None:
+            self.listing_posts_dispatched += 1
         return super().send(request, **kwargs)
 
     def send(self, request, **kwargs):
-        url = urlsplit(request.url)
-        host = url.hostname or ""
-        if not (request.method == "POST" and url.scheme == "https" and HOST.fullmatch(host)
-                and LISTING.fullmatch(url.path)):
+        host = self._listing_host(request)
+        if host is None:
             return self.send_admitted(request, **kwargs)
         if self.rejection_deadline is not None:
             limit = WorkdayRateLimit("Workday HTTP 429 on this source", retry_at=self.rejection_deadline)
