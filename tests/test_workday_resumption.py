@@ -653,6 +653,7 @@ def test_d1_reversal_is_exact_and_precedes_existing_reversals(tmp_path):
 
     record = proof.recovery_revision(proof.D1_REVISION, proof.D1_REVISION_SHA256)
     later_revisions = (
+        (proof.WORKDAY_COST_REVISION, proof.WORKDAY_COST_REVISION_SHA256),
         (proof.ADP_LOCATIONS_REVISION, proof.ADP_LOCATIONS_REVISION_SHA256),
         (proof.FAILURE_DIAGNOSTICS_REVISION, proof.FAILURE_DIAGNOSTICS_REVISION_SHA256),
         (proof.SHOPIFY_ROLE_BROWSER_REVISION, proof.SHOPIFY_ROLE_BROWSER_REVISION_SHA256),

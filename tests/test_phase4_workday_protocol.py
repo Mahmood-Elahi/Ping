@@ -307,7 +307,9 @@ class WorkdayPhase4ProtocolTests(unittest.TestCase):
         session = DatasetSession(2_001, partitions)
         workday.fetch_jobs(session, target(workday_request_budget=3))
         metadata = source_scan_metadata(session)
-        self.assertEqual(metadata["requests_used"], 3)
+        self.assertEqual(metadata["requests_used"], 1)
+        self.assertEqual(len(session.post_calls), 1)
+        self.assertFalse(metadata["scan_complete"])
         self.assertEqual(metadata["stop_reason"], "workday_request_budget_exhausted")
 
     def test_contradictory_partition_total_restarts_once_then_fails(self):
