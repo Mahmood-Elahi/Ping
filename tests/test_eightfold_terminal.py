@@ -493,9 +493,11 @@ def test_eightfold_reversal_is_exact_and_sealed(tmp_path):
     diagnostics = proof.recovery_revision(
         proof.FAILURE_DIAGNOSTICS_REVISION, proof.FAILURE_DIAGNOSTICS_REVISION_SHA256
     )
+    cost_planner = proof.recovery_revision(proof.WORKDAY_COST_REVISION, proof.WORKDAY_COST_REVISION_SHA256)
     for path, change in record.items():
         current = (proof.ROOT / path).read_bytes()
-        eightfold = proof.restore_runtime_revision(path, current, diagnostics)
+        eightfold = proof.restore_runtime_revision(path, current, cost_planner)
+        eightfold = proof.restore_runtime_revision(path, eightfold, diagnostics)
         assert proof.digest(eightfold) == change["patched_sha256"]
         predecessor = proof.restore_runtime_revision(path, eightfold, record)
         assert proof.digest(predecessor) == change["original_sha256"]
