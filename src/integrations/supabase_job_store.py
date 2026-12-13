@@ -649,6 +649,7 @@ class SupabaseJobStore:
             Mapping[str, IncrementalCheckpoint]
         ] = None,
         discovery_window_days: Optional[int] = None,
+        freeze: Optional[Callable[[dict[str, Any]], None]] = None,
     ) -> SyncResult:
         """Synchronize each source atomically, then record the successful scan.
 
@@ -797,11 +798,7 @@ class SupabaseJobStore:
             | set(normalized_authorities)
             | set(checkpoint_by_scope)
         )
-        scan_id = str(uuid.uuid5(SYNC_SCAN_NAMESPACE, scan["started_at"]))
-        totals = SyncResult(0, 0, 0, 0, 0)
-        total_bytes = 0
-        heartbeat_writes: int | None = 0
-        sync_started = time.perf_counter()
+        scopes = []
         for logical_scope in logical_scopes:
             company, scope = scope_labels.get(logical_scope, ("", ""))
             if not company:
@@ -810,23 +807,93 @@ class SupabaseJobStore:
                 (_stage_job_payload(row) for row in rows_by_scope.get(logical_scope, ())),
                 key=lambda row: str(row["source_key"]),
             )
+            authority = normalized_authorities.get(logical_scope)
+            checkpoint = checkpoint_by_scope.get(logical_scope)
+            scopes.append({
+                "company": company,
+                "source_scope": scope,
+                "source_scope_key": logical_scope,
+                "rows": source_rows,
+                "authority": authority.value if authority is not None else None,
+                "protected_source_keys": sorted(protected_by_scope.get(logical_scope, ())),
+                "checkpoint": checkpoint.to_persistence_dict() if checkpoint is not None else None,
+            })
+        plan = {
+            "scan_id": str(uuid.uuid5(SYNC_SCAN_NAMESPACE, scan["started_at"])),
+            "scan": scan,
+            "scopes": scopes,
+            "close_after_missing_runs": self.close_after_missing_runs,
+            "sync_chunk_rows": self.sync_chunk_rows,
+            "sync_chunk_bytes": self.sync_chunk_bytes,
+            "retention_managed": self.retention_policy is not None,
+            "normalized_jobs": int(normalized_jobs),
+            "source_summary": _json_safe(dict(source_summary or {})),
+            "scan_runtime_seconds": (
+                round(float(scan_runtime_seconds), 3)
+                if scan_runtime_seconds is not None else None
+            ),
+            "over_age_correction_rows": over_age_corrections,
+        }
+        if freeze is not None:
+            freeze(plan)
+        return self.execute_sync_plan(plan, durable_session_ids=freeze is not None)
+
+    def execute_sync_plan(
+        self, plan: Mapping[str, Any], *, reconcile_receipts: bool = False,
+        durable_session_ids: bool = False,
+    ) -> SyncResult:
+        """Execute a normalized plan. On resume, consult the committed ledger first."""
+        from src.scraper.company_careers.incremental import IncrementalCheckpoint, ResultAuthority
+
+        scan_id = plan["scan_id"]
+        scan = plan["scan"]
+        seen_at = datetime.fromisoformat(scan["completed_at"])
+        if plan["close_after_missing_runs"] != self.close_after_missing_runs:
+            raise ValueError("Frozen synchronization lifecycle threshold differs")
+        durable_session_ids = durable_session_ids or reconcile_receipts
+        if durable_session_ids and (
+            plan["sync_chunk_rows"] != self.sync_chunk_rows
+            or plan["sync_chunk_bytes"] != self.sync_chunk_bytes
+        ):
+            raise ValueError("Frozen synchronization chunk settings differ")
+        scopes = plan["scopes"]
+        receipts = self._read_sync_receipts(scan_id) if reconcile_receipts else {}
+        expected = {(scope["company"], scope["source_scope"]) for scope in scopes}
+        if not receipts.keys() <= expected:
+            raise SupabaseAccessError("Unexpected scope receipt for frozen scan")
+        totals = SyncResult(0, 0, 0, 0, 0)
+        total_bytes = 0
+        total_rows = 0
+        heartbeat_writes: int | None = 0
+        sync_started = time.perf_counter()
+        for scope in scopes:
+            company = scope["company"]
+            source_scope = scope["source_scope"]
+            source_rows = scope["rows"]
             payload_bytes = _serialized_bytes(source_rows)
             total_bytes += payload_bytes
-            data = self._execute_source_sync(
-                scan_id=scan_id,
-                company=company,
-                source_scope=scope,
-                source_scope_key_value=logical_scope,
-                rows=source_rows,
-                reconcile_absence=(
-                    normalized_authorities.get(logical_scope)
-                    is ResultAuthority.AUTHORITATIVE_INVENTORY
-                ),
-                protected_source_keys=sorted(protected_by_scope.get(logical_scope, ())),
-                checkpoint_candidate=checkpoint_by_scope.get(logical_scope),
-                seen_at=seen_at,
-                payload_bytes=payload_bytes,
-            )
+            total_rows += len(source_rows)
+            data = receipts.get((company, source_scope))
+            if data is None:
+                checkpoint = scope["checkpoint"]
+                session_options = {}
+                if durable_session_ids:
+                    session_options["sync_id"] = str(uuid.uuid5(uuid.UUID(scan_id), scope["source_scope_key"]))
+                data = self._execute_source_sync(
+                    scan_id=scan_id,
+                    company=company,
+                    source_scope=source_scope,
+                    source_scope_key_value=scope["source_scope_key"],
+                    rows=source_rows,
+                    reconcile_absence=scope["authority"] == ResultAuthority.AUTHORITATIVE_INVENTORY.value,
+                    protected_source_keys=scope["protected_source_keys"],
+                    checkpoint_candidate=(
+                        IncrementalCheckpoint.from_mapping(checkpoint) if checkpoint is not None else None
+                    ),
+                    seen_at=seen_at,
+                    payload_bytes=payload_bytes,
+                    **session_options,
+                )
             if heartbeat_writes is not None:
                 writes = data.get("heartbeat_writes")
                 heartbeat_writes = heartbeat_writes + int(writes) if writes is not None else None
@@ -838,15 +905,15 @@ class SupabaseJobStore:
                 totals.closed + int(data.get("closed", 0)),
             )
 
-        if self.retention_policy is not None:
+        if plan["retention_managed"]:
             self.last_retention_report = {"status": "operator_managed"}
 
         elapsed = time.perf_counter() - sync_started
         self.last_sync_diagnostics = SyncDiagnostics(
             scan_id=scan_id,
             operation="source-scoped job synchronization",
-            source_count=len(logical_scopes),
-            payload_rows=len(jobs_by_key),
+            source_count=len(scopes),
+            payload_rows=total_rows,
             payload_bytes=total_bytes,
             elapsed_seconds=round(elapsed, 3),
             request_timeout_seconds=self.request_timeout_seconds,
@@ -854,20 +921,17 @@ class SupabaseJobStore:
         run_diagnostics = {
             "scan_success": True,
             "publication_status": "pending",
-            "normalized_jobs": int(normalized_jobs),
-            "ranked_jobs": int(ranked_count),
-            "source_summary": _json_safe(dict(source_summary or {})),
-            "scan_runtime_seconds": (
-                round(float(scan_runtime_seconds), 3)
-                if scan_runtime_seconds is not None else None
-            ),
+            "normalized_jobs": plan["normalized_jobs"],
+            "ranked_jobs": scan["jobs_retained"],
+            "source_summary": plan["source_summary"],
+            "scan_runtime_seconds": plan["scan_runtime_seconds"],
             "missing_incremented": totals.missing_incremented,
             "closed": totals.closed,
             "source_sync": {
-                "source_count": len(logical_scopes),
-                "payload_rows": len(jobs_by_key),
+                "source_count": len(scopes),
+                "payload_rows": total_rows,
                 "payload_bytes": total_bytes,
-                "over_age_correction_rows": over_age_corrections,
+                "over_age_correction_rows": plan["over_age_correction_rows"],
                 "heartbeat_writes": heartbeat_writes,
                 "chunk_row_limit": self.sync_chunk_rows,
                 "chunk_byte_limit": self.sync_chunk_bytes,
@@ -885,6 +949,37 @@ class SupabaseJobStore:
         self._last_scan_id = scan_id
         self._last_scan_diagnostics = run_diagnostics
         return totals
+
+    def _read_sync_receipts(self, scan_id: str) -> dict[tuple[str, str], dict[str, Any]]:
+        receipts = {}
+        start = 0
+        try:
+            while True:
+                rows = (
+                    self.client.table("scan_source_syncs")
+                    .select("company,source_scope,result").eq("scan_id", scan_id)
+                    .order("company").order("source_scope").range(start, start + 199).execute().data
+                )
+                if not isinstance(rows, list):
+                    raise ValueError("Invalid receipt page")
+                if not rows:
+                    return receipts
+                for row in rows:
+                    identity = (row["company"], row["source_scope"])
+                    result = row["result"]
+                    if identity in receipts or not all(isinstance(item, str) for item in identity):
+                        raise ValueError("Invalid or duplicate receipt identity")
+                    if not isinstance(result, dict) or any(
+                        type(result.get(field)) is not int or result[field] < 0
+                        for field in ("inserted", "updated", "unchanged", "missing_incremented", "closed")
+                    ) or ("heartbeat_writes" in result and (
+                        type(result["heartbeat_writes"]) is not int or result["heartbeat_writes"] < 0
+                    )):
+                        raise ValueError("Invalid source synchronization receipt")
+                    receipts[identity] = result
+                start += len(rows)
+        except Exception:
+            raise SupabaseAccessError("Cannot reconcile frozen synchronization receipts") from None
 
     def maintain_retention(
         self,
@@ -983,9 +1078,10 @@ class SupabaseJobStore:
         checkpoint_candidate: Optional[IncrementalCheckpoint],
         seen_at: datetime,
         payload_bytes: int,
+        sync_id: str | None = None,
     ) -> Mapping[str, Any]:
         """Stage bounded chunks, then atomically finalize one logical scope."""
-        sync_id = str(uuid.uuid4())
+        sync_id = sync_id or str(uuid.uuid4())
         chunks = _bounded_payload_chunks(
             rows,
             max_rows=self.sync_chunk_rows,

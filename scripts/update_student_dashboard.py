@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sys
 import time
+import uuid
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
@@ -17,6 +19,12 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
+from src.integrations.dashboard_sync_recovery import (
+    FORMAT_VERSION,
+    STAGE_SCHEMA_VERSION,
+    DashboardSyncRecovery,
+    SyncRecoveryError,
+)
 from src.integrations.google_sheets_publisher import GoogleSheetsPublisher
 from src.integrations.supabase_job_store import SupabaseJobStore
 from src.scraper.company_careers.freshness import (
@@ -140,7 +148,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Update Supabase without publishing Google Sheets",
     )
-    return parser.parse_args(argv)
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument("--durable-sync", action="store_true",
+                          help="Freeze synchronization inputs in the private recovery journal")
+    recovery.add_argument("--resume-sync", type=uuid.UUID, metavar="SCAN_ID",
+                          help="Resume a sealed synchronization and publication without acquisition")
+    args = parser.parse_args(argv)
+    if (args.durable_sync or args.resume_sync) and (args.audit or args.dry_run):
+        parser.error("Synchronization recovery requires a persistence run")
+    if args.resume_sync and args.as_of:
+        parser.error("Synchronization recovery uses the original observation time")
+    return args
 
 
 def print_plan(args: argparse.Namespace, company_count: int) -> None:
@@ -262,12 +280,62 @@ def build_pipeline(
     )
 
 
+def _recovery_identity(args: argparse.Namespace) -> dict[str, Any]:
+    revision = os.environ.get("GITHUB_SHA", "")
+    if len(revision) != 40 or any(char not in "0123456789abcdef" for char in revision):
+        raise SyncRecoveryError("Private synchronization recovery requires the exact checkout revision")
+    paths = [
+        REPOSITORY_ROOT / "config" / name for name in (
+            "target_companies.yaml", "company_careers_reliability_repairs_v1.yaml",
+            "company_parent_source_mappings.yaml", "company_industries.yaml",
+        )
+    ]
+    configuration = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+    for name in ("candidate_profile", "freshness_config"):
+        if path := getattr(args, name):
+            configuration[name] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return {
+        "revision": revision,
+        "config_sha256": configuration,
+        "candidate_profile": bool(args.candidate_profile),
+        "freshness": bool(args.freshness_config),
+        "locations": args.locations,
+        "include_new_grad": args.include_new_grad,
+        "max_jobs": args.max_jobs,
+        "skip_sheets": args.skip_sheets,
+        "new_job_window_days": os.environ.get("NEW_JOB_WINDOW_DAYS"),
+        "workday_flags": {
+            name: os.environ.get(name) for name in (
+                "PING_WORKDAY_ADAPTIVE_SCHEDULER", "PING_WORKDAY_RECOVERY_IDENTITY_GATE",
+            )
+        },
+        "sheet_sha256": (
+            hashlib.sha256(os.environ.get("GOOGLE_SHEET_ID", "").encode()).hexdigest()
+            if not args.skip_sheets else None
+        ),
+    }
+
+
+def _publication_inputs(report: Any, updated_health: list[dict[str, Any]]) -> dict[str, Any]:
+    columns = {"name", "company", "platform", "enabled", "status",
+               "coverage_relationship", "canonical_parent", "mapped_jobs"}
+    return {
+        "source_health": updated_health,
+        "companies": [{key: value for key, value in item.items() if key in columns}
+                      for item in report.coverage()],
+        "statuses": {result.target.name: result.status for result in report.results},
+        "coverage": {key: report.original_coverage.get(key) for key in (
+            "mapped_child_brands_covered", "total_original_companies_covered",
+        )},
+    }
+
+
 def run_update(args: argparse.Namespace) -> int:
     run_started = time.monotonic()
     reporter = PublicCIReporter.from_environment()
     with reporter.stage("configuration"):
         workday_lane = None
-        if not (args.audit or args.dry_run) and os.environ.get("PING_WORKDAY_ADAPTIVE_SCHEDULER") == "true":
+        if not (args.audit or args.dry_run or args.resume_sync) and os.environ.get("PING_WORKDAY_ADAPTIVE_SCHEDULER") == "true":
             path = os.environ.get("PING_WORKDAY_REVIEWED_PROFILE")
             if not path:
                 raise ValueError("The adaptive Workday lane requires a reviewed telemetry profile")
@@ -333,6 +401,33 @@ def run_update(args: argparse.Namespace) -> int:
             retention_policy=(freshness_config.retention if freshness_config else None),
         )
         job_store.validate_setup()
+    journal = None
+    if args.durable_sync or args.resume_sync:
+        identity = _recovery_identity(args)
+        journal = DashboardSyncRecovery(job_store.client)
+        if args.resume_sync:
+            scan_id = str(args.resume_sync)
+            snapshot = journal.load(scan_id, identity=identity)
+            try:
+                as_of = datetime.fromisoformat(snapshot["plan"]["scan"]["completed_at"])
+                publisher = _initialize_publisher(args, reporter, as_of)
+                with reporter.stage("supabase_synchronization"):
+                    result = job_store.execute_sync_plan(snapshot["plan"], reconcile_receipts=True)
+                _emit_sync_summary(reporter, result)
+                publication = snapshot["publication"]
+                with reporter.stage("source_health_persistence"):
+                    job_store.persist_source_health(publication["source_health"])
+                _publish_dashboard(
+                    publisher, job_store, reporter, freshness_config, run_started,
+                    datetime.fromisoformat(snapshot["plan"]["scan"]["started_at"]), publication,
+                )
+                journal.complete(scan_id)
+            except Exception as exc:
+                journal.release_after_error(scan_id, exc)
+                raise
+            reporter.emit("run_summary", runtime_seconds=round(time.monotonic() - run_started, 3))
+            return 0
+        journal.ensure_idle()
     with reporter.stage("lifecycle_state_retrieval"):
         source_health = job_store.fetch_source_health()
         previous_state = (
@@ -347,12 +442,7 @@ def run_update(args: argparse.Namespace) -> int:
         )
         if freshness_config is not None else None
     )
-    if args.skip_sheets:
-        publisher = None
-        reporter.skipped_stage("google_sheets_initialization")
-    else:
-        with reporter.stage("google_sheets_initialization"):
-            publisher = GoogleSheetsPublisher.from_env(now_factory=lambda: as_of)
+    publisher = _initialize_publisher(args, reporter, as_of)
     telemetry = WorkdayTelemetry(reporter.emit) if reporter.enabled else None
     pipeline = build_pipeline(
         args,
@@ -368,6 +458,20 @@ def run_update(args: argparse.Namespace) -> int:
     )
 
     discovery_window_days = publisher.new_job_window_days if publisher is not None else None
+    sealed_scan_id = None
+    publication = None
+
+    def freeze(plan: dict[str, Any]) -> None:
+        nonlocal sealed_scan_id
+        journal.freeze({
+            "format_version": FORMAT_VERSION,
+            "stage_schema_version": STAGE_SCHEMA_VERSION,
+            "identity": identity,
+            "plan": plan,
+            "publication": publication,
+        }, workflow_run=os.environ.get("GITHUB_RUN_ID", ""))
+        sealed_scan_id = plan["scan_id"]
+
     try:
         scan_started = time.monotonic()
         report = None
@@ -438,6 +542,9 @@ def run_update(args: argparse.Namespace) -> int:
             for result in report.results
             if result.authoritative_for_absence and result.target.source_scope == "default"
         ]
+        if journal is not None:
+            updated_health = reconcile_source_health(report.results, source_health, as_of=as_of)
+            publication = _publication_inputs(report, updated_health)
         with reporter.stage("supabase_synchronization"):
             sync_result = job_store.sync_student_jobs(
                 ranked_jobs,
@@ -458,17 +565,12 @@ def run_update(args: argparse.Namespace) -> int:
                 normalized_jobs=summary.get("normalized_jobs", len(report.normalized_jobs)),
                 source_summary=summary.get("scan_health_counts", {}),
                 scan_runtime_seconds=summary.get("scan_runtime_seconds"),
+                **({"freeze": freeze} if journal is not None else {}),
             )
-        reporter.emit(
-            "sync_summary",
-            inserted=int(sync_result.inserted),
-            updated=int(sync_result.updated),
-            unchanged=int(sync_result.unchanged),
-            missing_incremented=int(sync_result.missing_incremented),
-            closed=int(sync_result.closed),
-        )
+        _emit_sync_summary(reporter, sync_result)
         with reporter.stage("source_health_persistence"):
-            updated_health = reconcile_source_health(report.results, source_health, as_of=as_of)
+            if publication is None:
+                updated_health = reconcile_source_health(report.results, source_health, as_of=as_of)
             job_store.persist_source_health(updated_health)
         if reporter.enabled:
             effective_health = {**source_health, **{row["source_key"]: row for row in updated_health}}
@@ -481,12 +583,65 @@ def run_update(args: argparse.Namespace) -> int:
                         consecutive_transient_failures=state["consecutive_transient_failures"],
                     )
     except Exception as exc:
-        _record_failed_scan(job_store, pipeline, started_at, exc)
+        if sealed_scan_id:
+            journal.release_after_error(sealed_scan_id, exc)
+        else:
+            _record_failed_scan(job_store, pipeline, started_at, exc)
         raise
 
-    company_statuses = {
-        result.target.name: result.status for result in report.results
-    }
+    if publication is None:
+        publication = {
+            "companies": report.coverage(),
+            "statuses": {result.target.name: result.status for result in report.results},
+            "coverage": report.original_coverage,
+        }
+    try:
+        sheet_counts = _publish_dashboard(
+            publisher, job_store, reporter, freshness_config, run_started, started_at, publication,
+        )
+        if sealed_scan_id:
+            journal.complete(sealed_scan_id)
+    except Exception as exc:
+        if sealed_scan_id:
+            journal.release_after_error(sealed_scan_id, exc)
+        raise
+
+    runtime_seconds = round(time.monotonic() - run_started, 3)
+    reporter.emit("run_summary", runtime_seconds=runtime_seconds)
+    print_summary(
+        summary,
+        sync_result,
+        sheet_counts,
+        skip_sheets=args.skip_sheets,
+        runtime_seconds=runtime_seconds,
+    )
+    return 0
+
+
+def _initialize_publisher(args: argparse.Namespace, reporter: PublicCIReporter,
+                          as_of: datetime) -> GoogleSheetsPublisher | None:
+    if args.skip_sheets:
+        reporter.skipped_stage("google_sheets_initialization")
+        return None
+    with reporter.stage("google_sheets_initialization"):
+        return GoogleSheetsPublisher.from_env(now_factory=lambda: as_of)
+
+
+def _emit_sync_summary(reporter: PublicCIReporter, result: Any) -> None:
+    reporter.emit(
+        "sync_summary",
+        inserted=int(result.inserted),
+        updated=int(result.updated),
+        unchanged=int(result.unchanged),
+        missing_incremented=int(result.missing_incremented),
+        closed=int(result.closed),
+    )
+
+
+def _publish_dashboard(publisher: GoogleSheetsPublisher | None, job_store: SupabaseJobStore,
+                       reporter: PublicCIReporter, freshness_config: Any, run_started: float,
+                       started_at: datetime, publication: dict[str, Any]) -> dict[str, int] | None:
+    discovery_window_days = publisher.new_job_window_days if publisher is not None else None
     sheet_counts: dict[str, int] | None = None
     if publisher is not None:
         try:
@@ -504,9 +659,9 @@ def run_update(args: argparse.Namespace) -> int:
                 sheet_counts = publisher.publish(
                     active_jobs=dashboard_data.active_jobs,
                     scan_run=sheet_scan_run,
-                    companies=report.coverage(),
-                    company_statuses=company_statuses,
-                    coverage_summary=report.original_coverage,
+                    companies=publication["companies"],
+                    company_statuses=publication["statuses"],
+                    coverage_summary=publication["coverage"],
                     freshness_config=freshness_config,
                 )
             reporter.emit(
@@ -549,16 +704,7 @@ def run_update(args: argparse.Namespace) -> int:
                 runtime_seconds=time.monotonic() - run_started,
             )
 
-    runtime_seconds = round(time.monotonic() - run_started, 3)
-    reporter.emit("run_summary", runtime_seconds=runtime_seconds)
-    print_summary(
-        summary,
-        sync_result,
-        sheet_counts,
-        skip_sheets=args.skip_sheets,
-        runtime_seconds=runtime_seconds,
-    )
-    return 0
+    return sheet_counts
 
 
 def _publication_preview(

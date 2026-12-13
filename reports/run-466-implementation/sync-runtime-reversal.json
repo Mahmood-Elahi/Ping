@@ -1,0 +1,183 @@
+{
+  "base": "1967940db4664945fe8597268675baf9ef080a0e",
+  "files": {
+    ".github/workflows/hourly-job-radar.yml": {
+      "original_sha256": "286e5d8d2955f6c5371e9ab3d7ebe7bd28f56dd6aa72ed07a5e8f5ea2ba49331",
+      "patched_sha256": "5b108727a971aab9cb1aa708e8d75651376de822ab912cac829e8eb0915568c8",
+      "reverse_edits": [
+        [
+          7,
+          12,
+          ""
+        ],
+        [
+          107,
+          108,
+          ""
+        ],
+        [
+          114,
+          122,
+          "        run: >-\n          python scripts/run_public_ci_step.py\n          --stage dashboard-update\n          -- python scripts/update_student_dashboard.py\n"
+        ]
+      ]
+    },
+    "scripts/update_student_dashboard.py": {
+      "original_sha256": "6baa931e691e47d3632a38857e240f9bb6a6db0074d1273d3724fdf6fc3f2f5f",
+      "patched_sha256": "2eacb4cf410408bb9c20b3bdbafadc4d681a72ebdb929662cb8a89a03757e77c",
+      "reverse_edits": [
+        [
+          6,
+          7,
+          ""
+        ],
+        [
+          10,
+          11,
+          ""
+        ],
+        [
+          21,
+          27,
+          ""
+        ],
+        [
+          150,
+          161,
+          "    return parser.parse_args(argv)\n"
+        ],
+        [
+          282,
+          332,
+          ""
+        ],
+        [
+          337,
+          338,
+          "        if not (args.audit or args.dry_run) and os.environ.get(\"PING_WORKDAY_ADAPTIVE_SCHEDULER\") == \"true\":\n"
+        ],
+        [
+          403,
+          430,
+          ""
+        ],
+        [
+          444,
+          445,
+          "    if args.skip_sheets:\n        publisher = None\n        reporter.skipped_stage(\"google_sheets_initialization\")\n    else:\n        with reporter.stage(\"google_sheets_initialization\"):\n            publisher = GoogleSheetsPublisher.from_env(now_factory=lambda: as_of)\n"
+        ],
+        [
+          460,
+          474,
+          ""
+        ],
+        [
+          544,
+          547,
+          ""
+        ],
+        [
+          567,
+          568,
+          ""
+        ],
+        [
+          569,
+          570,
+          "        reporter.emit(\n            \"sync_summary\",\n            inserted=int(sync_result.inserted),\n            updated=int(sync_result.updated),\n            unchanged=int(sync_result.unchanged),\n            missing_incremented=int(sync_result.missing_incremented),\n            closed=int(sync_result.closed),\n        )\n"
+        ],
+        [
+          571,
+          573,
+          "            updated_health = reconcile_source_health(report.results, source_health, as_of=as_of)\n"
+        ],
+        [
+          585,
+          589,
+          "        _record_failed_scan(job_store, pipeline, started_at, exc)\n"
+        ],
+        [
+          591,
+          644,
+          "    company_statuses = {\n        result.target.name: result.status for result in report.results\n    }\n"
+        ],
+        [
+          661,
+          664,
+          "                    companies=report.coverage(),\n                    company_statuses=company_statuses,\n                    coverage_summary=report.original_coverage,\n"
+        ],
+        [
+          706,
+          707,
+          "    runtime_seconds = round(time.monotonic() - run_started, 3)\n    reporter.emit(\"run_summary\", runtime_seconds=runtime_seconds)\n    print_summary(\n        summary,\n        sync_result,\n        sheet_counts,\n        skip_sheets=args.skip_sheets,\n        runtime_seconds=runtime_seconds,\n    )\n    return 0\n"
+        ]
+      ]
+    },
+    "src/integrations/supabase_job_store.py": {
+      "original_sha256": "387d2826195fb1b825bedf0f3df5fb12013c83b575ba89e42a0dff45accd848f",
+      "patched_sha256": "e2ec529aa0075d244dd9014c06484018d0c788a75a28b907d124c268b8574c71",
+      "reverse_edits": [
+        [
+          651,
+          652,
+          ""
+        ],
+        [
+          800,
+          801,
+          "        scan_id = str(uuid.uuid5(SYNC_SCAN_NAMESPACE, scan[\"started_at\"]))\n        totals = SyncResult(0, 0, 0, 0, 0)\n        total_bytes = 0\n        heartbeat_writes: int | None = 0\n        sync_started = time.perf_counter()\n"
+        ],
+        [
+          809,
+          872,
+          ""
+        ],
+        [
+          874,
+          896,
+          "            data = self._execute_source_sync(\n                scan_id=scan_id,\n                company=company,\n                source_scope=scope,\n                source_scope_key_value=logical_scope,\n                rows=source_rows,\n                reconcile_absence=(\n                    normalized_authorities.get(logical_scope)\n                    is ResultAuthority.AUTHORITATIVE_INVENTORY\n                ),\n                protected_source_keys=sorted(protected_by_scope.get(logical_scope, ())),\n                checkpoint_candidate=checkpoint_by_scope.get(logical_scope),\n                seen_at=seen_at,\n                payload_bytes=payload_bytes,\n            )\n"
+        ],
+        [
+          907,
+          908,
+          "        if self.retention_policy is not None:\n"
+        ],
+        [
+          914,
+          916,
+          "            source_count=len(logical_scopes),\n            payload_rows=len(jobs_by_key),\n"
+        ],
+        [
+          923,
+          927,
+          "            \"normalized_jobs\": int(normalized_jobs),\n            \"ranked_jobs\": int(ranked_count),\n            \"source_summary\": _json_safe(dict(source_summary or {})),\n            \"scan_runtime_seconds\": (\n                round(float(scan_runtime_seconds), 3)\n                if scan_runtime_seconds is not None else None\n            ),\n"
+        ],
+        [
+          930,
+          932,
+          "                \"source_count\": len(logical_scopes),\n                \"payload_rows\": len(jobs_by_key),\n"
+        ],
+        [
+          933,
+          934,
+          "                \"over_age_correction_rows\": over_age_corrections,\n"
+        ],
+        [
+          951,
+          982,
+          ""
+        ],
+        [
+          1080,
+          1081,
+          ""
+        ],
+        [
+          1083,
+          1084,
+          "        sync_id = str(uuid.uuid4())\n"
+        ]
+      ]
+    }
+  }
+}

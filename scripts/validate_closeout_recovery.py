@@ -16,6 +16,10 @@ PACKAGE = ROOT / "reports/recovery-closeout-activation-2026-11-24/certificates.j
 SEAL = "c00334b890658dceb71e964ad6ee47541089274f6a416366c874223def577842"
 REGISTRY = "config/target_companies.yaml"
 OVERLAY = "config/company_careers_reliability_repairs_v1.yaml"
+RUN466_SYNC = ROOT / "reports/run-466-implementation/sync-runtime-reversal.json"
+RUN466_SYNC_SHA256 = "49cc241cc6c100c2f3fcd724e0a81c5cd72eff8639c5eebdd9f6cb4fe6f5a02c"
+RUN466_TELEMETRY = ROOT / "reports/run-466-implementation/telemetry-runtime-reversal.json"
+RUN466_TELEMETRY_SHA256 = "2a1cb5bf31933d52e53d55fd5cafb5650aa0922c3fa8dc75519a4151cfc447c9"
 WORKDAY_COST_REVISION = ROOT / "reports/workday-partition-cost/runtime-reversal.json"
 WORKDAY_COST_REVISION_SHA256 = "3ccf18cc21bb3bf50d7159405e6aa04bfdaa282faa37085eab48c37d33890bca"
 WORKDAY_INPUT_REVISION = ROOT / "reports/workday-input-validation/runtime-reversal.json"
@@ -73,6 +77,16 @@ def recovery_revision(path=RECOVERY_REVISION, expected_sha256=RECOVERY_REVISION_
     return json.loads(evidence)["files"]
 
 
+def before_run466_revisions(path, raw):
+    """Restore only the exact reviewed run #466 release bytes for historical checks."""
+    for revision in (
+        recovery_revision(RUN466_TELEMETRY, RUN466_TELEMETRY_SHA256),
+        recovery_revision(RUN466_SYNC, RUN466_SYNC_SHA256),
+    ):
+        raw = _restore_exact_runtime_revision(path, raw, revision)
+    return raw
+
+
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
     cost_planner = recovery_revision(WORKDAY_COST_REVISION, WORKDAY_COST_REVISION_SHA256)
@@ -119,6 +133,11 @@ def before_recovery_revision(path, raw):
 
 
 def restore_runtime_revision(path, raw, revision):
+    raw = before_run466_revisions(path, raw)
+    return _restore_exact_runtime_revision(path, raw, revision)
+
+
+def _restore_exact_runtime_revision(path, raw, revision):
     change = revision.get(path)
     if change is None or digest(raw) != change["patched_sha256"]:
         return raw
