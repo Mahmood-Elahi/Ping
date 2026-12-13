@@ -413,6 +413,63 @@ path. Review the exact scope gains and losses in each run and compare physical
 POSTs, 429s, provider deadlines, and workflow duration against the reviewed
 baseline. [Offline admission analysis](../reports/workday-adaptive-admission/REPORT.md)
 
+## Resume dashboard synchronization
+
+The hourly workflow seals a versioned journal in Supabase before staging any
+scope. The service role can read the journal and insert immutable input chunks.
+Anonymous and authenticated roles have no table access. The journal holds the
+normalized staged job rows, authority decisions, protected provider keys,
+original observation time and scan ID, settings hashes, source-health rows, and
+the fields used for Sheets publication. GitHub retains the existing public
+reporting boundary. Journal data stays out of Actions artifacts.
+
+Use the approved database connection to query the journal metadata:
+
+```sql
+begin read only;
+select scan_id, status, original_workflow_run, created_at, lease_until,
+       completed_at, format_version, chunk_count
+from public.dashboard_sync_recovery
+order by created_at desc limit 10;
+rollback;
+```
+
+An `uploading` journal stopped before the first staged scope. Confirm that the
+original workflow has ended and that there are zero staging sessions and
+receipts for its scan ID before an operator removes that upload. A `pending`
+journal has sealed inputs. Stop all other dashboard and direct database
+synchronization writers, verify the original GitHub revision, and dispatch
+the same workflow on that revision with `resume_scan_id`:
+
+```bash
+gh workflow run hourly-job-radar.yml --repo Mahmood-Elahi/Ping \
+  --ref "$ORIGINAL_RELEASE_REF" -f resume_scan_id="$SCAN_ID"
+```
+
+Resume requires separate production write and workflow authorization. It
+checks the input and schema versions, original configuration and revision,
+checksums, and scan identity before reading committed scope receipts. It stages
+only scopes without a receipt, using the original authority, observation time,
+chunk settings and deterministic scope session ID. A terminated process can
+leave a staged session. Reusing its ID allows already written chunks to be
+validated and reused. It then persists the frozen source-health rows and retries
+dashboard publication using the current persisted jobs. GitHub serializes
+hourly and recovery jobs in one group. A 75-minute journal lease also excludes
+concurrent recovery writers after an interrupted process. An operator can
+release the matching lease early when every writer has been drained. An upload
+or pending journal stops fresh acquisition at the dashboard entry point.
+
+Resume within four days of the journal's creation. Keep the seven-day
+synchronization receipt retention in force and defer manual receipt retention
+or writer operations while a journal is pending. A missing chunk, checksum
+mismatch, expired journal, incompatible release, or unexpectedly newer
+observation requires operator review. Keep an expired pending journal private
+and preserve its exact input and receipts before any approved discard. A
+successful publication or approved `--skip-sheets` run marks the journal
+complete and deletes the input chunks in the same transaction. Operator
+maintenance can delete completed metadata older than seven days. A database
+backup follows the project's existing backup retention and access controls.
+
 ## Production registry and related configuration
 
 `config/target_companies.yaml` is the normal production registry. Each row has
