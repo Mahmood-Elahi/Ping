@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from hashlib import sha256
 from math import ceil
 from typing import Any, Dict, List, Mapping
 from urllib.parse import urlparse
 
 import requests
 
+from src.acquisition_report_schema import WORKDAY_FACET_LABELS, WORKDAY_MAX_REPORTED_FACETS
 from src.scraper.company_careers.workday_throttle import (
     WorkdayListingSession,
     WorkdayRateLimit,
@@ -153,6 +155,11 @@ class _PartitionContext:
     raw_rows: int = 0
     cross_partition_duplicates: int = 0
     within_leaf_duplicates: int = 0
+    completed_leaves: int = 0
+    completed_leaf_pages: int = 0
+    completed_leaf_rows: int = 0
+    completed_leaf_unique_rows: int = 0
+    single_page_leaves: int = 0
     jobs_by_identity: dict[str, JobRecord] = field(default_factory=dict)
     partial_jobs_by_identity: dict[str, JobRecord] = field(default_factory=dict)
     failed: bool = False
@@ -1410,6 +1417,12 @@ def _fetch_partitioned_inventory(
                 _fail_partition(context, "workday_partition_contradiction")
 
     unique_jobs = list(context.jobs_by_identity.values())
+    _emit_partition_evidence(
+        session, context, "workday_partition_leaves",
+        leaves=context.completed_leaves, pages=context.completed_leaf_pages,
+        rows=context.completed_leaf_rows, single_page_leaves=context.single_page_leaves,
+        unique_rows=context.completed_leaf_unique_rows,
+    )
     if not context.failed and len(unique_jobs) != root_total:
         _fail_partition(context, "workday_partition_contradiction")
     if not context.failed and len(unique_jobs) > int(target.workday_max_jobs):
@@ -1458,53 +1471,69 @@ def _traverse_partition_children(
     pending_states: int = 0,
 ) -> None:
     split = _choose_partition(
+        session,
         _partition_dimensions(parent_payload, parent_total, excluded=set(parent_facets)),
-        context, depth=depth, pending_requests=pending_requests, pending_states=pending_states,
+        context, parent_total=parent_total, depth=depth, pending_requests=pending_requests,
+        pending_states=pending_states,
     )
     if split is None:
         return
     facet, values = split
-    sibling_costs = [_branch_cost(value.count) for value in values]
-    remaining_requests = pending_requests + sum(cost.minimum_requests for cost in sibling_costs)
-    remaining_states = pending_states + sum(cost.minimum_states for cost in sibling_costs)
-    for value, cost in zip(values, sibling_costs):
-        remaining_requests -= cost.minimum_requests
-        remaining_states -= cost.minimum_states
-        facets = {key: list(items) for key, items in parent_facets.items()}
-        facets[facet] = [value.value]
-        state = _partition_state(facets)
-        if state in context.partitions_seen:
-            _fail_partition(context, "workday_duplicate_partition_state")
-            return
-        context.partitions_seen.add(state)
-        context.partition_count += 1
-        payload = _partition_payload(
-            session, context, facets, offset=0, category="partition_listing"
-        )
-        if payload is None:
-            return
-        total = _safe_partition_total(payload, context)
-        if total is None:
-            return
-        context.metadata.setdefault("reported_partition_totals", []).append(
-            {"facets": facets, "total": total}
-        )
-        if total != value.count:
-            mark_collection_changed(context.metadata)
-            _fail_partition(context, "workday_partition_contradiction")
-            return
-        if not _partition_filters_applied(payload, facets, total):
-            _fail_partition(context, "workday_partition_contradiction")
-            return
-        if total >= SAFE_QUERY_CAPACITY:
-            _traverse_partition_children(
-                session, context, facets, payload, total, depth=depth + 1,
-                pending_requests=remaining_requests, pending_states=remaining_states,
+    node = context.partition_count
+    budget_start = context.budget.used
+    physical_start = context.budget.traversal_posts.get("partition_listing", 0)
+    leaves_start = context.completed_leaves
+    try:
+        sibling_costs = [_branch_cost(value.count) for value in values]
+        remaining_requests = pending_requests + sum(cost.minimum_requests for cost in sibling_costs)
+        remaining_states = pending_states + sum(cost.minimum_states for cost in sibling_costs)
+        for value, cost in zip(values, sibling_costs):
+            remaining_requests -= cost.minimum_requests
+            remaining_states -= cost.minimum_states
+            facets = {key: list(items) for key, items in parent_facets.items()}
+            facets[facet] = [value.value]
+            state = _partition_state(facets)
+            if state in context.partitions_seen:
+                _fail_partition(context, "workday_duplicate_partition_state")
+                return
+            context.partitions_seen.add(state)
+            context.partition_count += 1
+            payload = _partition_payload(
+                session, context, facets, offset=0, category="partition_listing"
             )
-        else:
-            _traverse_leaf(session, context, facets, payload, total)
-        if context.failed:
-            return
+            if payload is None:
+                return
+            total = _safe_partition_total(payload, context)
+            if total is None:
+                return
+            context.metadata.setdefault("reported_partition_totals", []).append(
+                {"facets": facets, "total": total}
+            )
+            if total != value.count:
+                mark_collection_changed(context.metadata)
+                _fail_partition(context, "workday_partition_contradiction")
+                return
+            if not _partition_filters_applied(payload, facets, total):
+                _fail_partition(context, "workday_partition_contradiction")
+                return
+            if total >= SAFE_QUERY_CAPACITY:
+                _traverse_partition_children(
+                    session, context, facets, payload, total, depth=depth + 1,
+                    pending_requests=remaining_requests, pending_states=remaining_states,
+                )
+            else:
+                _traverse_leaf(session, context, facets, payload, total)
+            if context.failed:
+                return
+    finally:
+        _emit_partition_evidence(
+            session, context, "workday_partition_cost",
+            node=node, depth=depth,
+            physical_posts=context.budget.traversal_posts.get("partition_listing", 0) - physical_start,
+            budget_used=context.budget.used - budget_start,
+            states=context.partition_count - node,
+            completed_leaves=context.completed_leaves - leaves_start,
+        )
 
 
 def _traverse_leaf(
@@ -1576,6 +1605,24 @@ def _traverse_leaf(
                 return
             continue
         context.jobs_by_identity[key] = job
+
+    pages = offset // PAGE_SIZE + 1
+    context.completed_leaves += 1
+    context.completed_leaf_pages += pages
+    context.completed_leaf_rows += total
+    context.completed_leaf_unique_rows = len(context.jobs_by_identity)
+    context.single_page_leaves += int(pages == 1)
+
+
+def _emit_partition_evidence(
+    session: requests.Session, context: _PartitionContext, event: str, **fields: Any
+) -> None:
+    if (isinstance(session, WorkdayListingSession) and session.telemetry is not None
+            and session.telemetry_source is not None):
+        session.telemetry.emit(
+            event, source=session.telemetry_source,
+            traversal=len(context.budget.traversals) + 1, **fields,
+        )
 
 
 def _partition_payload(
@@ -1678,50 +1725,74 @@ def _branch_cost(total: int) -> _BranchCost:
 
 
 def _choose_partition(
+    session: requests.Session,
     options: List[tuple[str, List[_FacetValue]]],
     context: _PartitionContext,
     *,
+    parent_total: int,
     depth: int,
     pending_requests: int,
     pending_states: int,
 ) -> tuple[str, List[_FacetValue]] | None:
-    if not options:
-        _fail_partition(context, "workday_unsplittable_partition")
-        return None
-
     # One fresh root POST is mandatory after enumerating every leaf.
     available_requests = context.budget.limit - context.budget.used - pending_requests - 1
     available_states = int(context.target.workday_max_partitions) - context.partition_count - pending_states
     max_depth = int(context.target.workday_max_partition_depth)
-    depth_fits = capacity_fits = False
     ranked = []
+    candidates = []
     for facet, values in options:
         recursive_children = sum(value.count >= SAFE_QUERY_CAPACITY for value in values)
-        if depth + bool(recursive_children) > max_depth:
-            continue
-        depth_fits = True
         costs = [_branch_cost(value.count) for value in values]
         states = sum(cost.minimum_states for cost in costs)
-        if states > available_states:
-            continue
-        capacity_fits = True
         minimum = sum(cost.minimum_requests for cost in costs)
-        if minimum > available_requests:
-            continue
         estimate = sum(cost.estimated_requests for cost in costs)
+        memberships = sum(value.count for value in values)
+        rejection = None
+        if depth + bool(recursive_children) > max_depth:
+            rejection = "depth"
+        elif states > available_states:
+            rejection = "states"
+        elif minimum > available_requests:
+            rejection = "requests"
+        label = (
+            facet if facet in WORKDAY_FACET_LABELS
+            else f"sha256:{sha256(facet.encode()).hexdigest()[:16]}"
+        )
+        candidate = {
+            "dimension": label, "values": len(values), "memberships": memberships,
+            "recursive_children": recursive_children, "minimum_posts": minimum,
+            "estimated_posts": estimate, "minimum_states": states, "rejection": rejection,
+            "selected": False,
+        }
+        candidates.append(candidate)
+        if rejection is not None:
+            continue
         # Sum all advertised memberships, including overlaps. An equal sum
         # and parent total still supplies no proof of disjointness or coverage.
-        score = (estimate, recursive_children, sum(value.count for value in values),
-                 states, facet.casefold(), facet)
-        ranked.append((score, facet, values))
+        score = (estimate, recursive_children, memberships, states, facet.casefold(), facet)
+        ranked.append((score, facet, values, candidate))
 
+    chosen = None
     if ranked:
-        _, facet, values = min(ranked, key=lambda option: option[0])
+        _, facet, values, chosen = min(ranked, key=lambda option: option[0])
+        chosen["selected"] = True
+    visible = sorted(candidates, key=lambda item: not item["selected"])[:WORKDAY_MAX_REPORTED_FACETS]
+    _emit_partition_evidence(
+        session, context, "workday_partition_decision", node=context.partition_count,
+        depth=depth, parent_rows=parent_total, available_posts=max(0, available_requests),
+        available_states=max(0, available_states), omitted_candidates=len(candidates) - len(visible),
+        candidates=visible,
+    )
+    if chosen is not None:
         return facet, values
+    if not candidates:
+        _fail_partition(context, "workday_unsplittable_partition")
+        return None
     context.metadata["safety_limit_reached"] = True
-    if not depth_fits:
+    rejections = {candidate["rejection"] for candidate in candidates}
+    if rejections == {"depth"}:
         _fail_partition(context, "workday_partition_depth_limit")
-    elif not capacity_fits:
+    elif "requests" not in rejections:
         _fail_partition(context, "workday_partition_count_limit")
     else:
         _fail_partition(context, "workday_request_budget_exhausted")

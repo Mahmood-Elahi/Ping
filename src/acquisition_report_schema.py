@@ -18,3 +18,9 @@ SOURCE_COUNTS = (
 )
 POST_COUNTS = ("sources", "requests", "http_responses", "http_429", "provider_failures",
                "transport_failures", "unresolved")
+# Common CXS facet keys are public labels. Tenant-specific keys are hashed.
+WORKDAY_FACET_LABELS = frozenset({
+    "locations", "locationCountry", "jobFamily", "jobFamilyGroup", "timeType",
+    "workerType", "workerSubType", "jobType", "jobCategory", "country",
+})
+WORKDAY_MAX_REPORTED_FACETS = 12

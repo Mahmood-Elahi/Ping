@@ -22,7 +22,7 @@ from typing import Any, Iterator, Mapping
 
 from src.acquisition_report_schema import (
     ACQUISITION_IDENTITY_VERSION, ACQUISITION_VERSION, POST_COUNTS, SOURCE_COUNTS,
-    WORKDAY_RECOVERY_COUNTS,
+    WORKDAY_FACET_LABELS, WORKDAY_MAX_REPORTED_FACETS, WORKDAY_RECOVERY_COUNTS,
 )
 from src.source_failure_schema import valid_failure
 
@@ -231,6 +231,11 @@ _TRIAL_STOPS = (
     "authoritative_completion", "partial_inventory", "worker_result", "worker_result_unavailable",
 )
 _WORKDAY_TRAVERSAL_POSTS = ("root_posts", "listing_posts", "partition_posts", "validation_posts")
+_WORKDAY_FACET_COUNTS = (
+    "values", "memberships", "recursive_children", "minimum_posts", "estimated_posts",
+    "minimum_states",
+)
+_WORKDAY_LEAF_COUNTS = ("leaves", "pages", "rows", "single_page_leaves", "unique_rows")
 _WORKDAY_FIELDS = {
     "workday_queue": {"source", "name", "queue", "position"},
     "workday_identity_exclusion": {"source", "name"},
@@ -238,6 +243,14 @@ _WORKDAY_FIELDS = {
     "workday_traversal": {
         "source", "traversal", *_WORKDAY_TRAVERSAL_POSTS, "physical_posts",
         "duplicate_rows", "mutation_restart", "collection_changed",
+    },
+    "workday_partition_decision": {
+        "source", "traversal", "node", "depth", "parent_rows", "available_posts",
+        "available_states", "omitted_candidates", "candidates",
+    },
+    "workday_partition_leaves": {"source", "traversal", *_WORKDAY_LEAF_COUNTS},
+    "workday_partition_cost": {
+        "source", "traversal", "node", "depth", "physical_posts", "budget_used", "states", "completed_leaves",
     },
     "workday_post": {
         "source", "host_id", "sequence", "start_seconds", "gap_seconds", "host_gap_seconds",
@@ -558,6 +571,47 @@ def _safe_timestamp(value: Any) -> str | None:
     return None
 
 
+def _validate_workday_partition_decision(event: dict[str, Any]) -> dict[str, Any] | None:
+    if any(not _safe_count(event[key]) for key in ("traversal", "node", "depth", "parent_rows")):
+        return None
+    if any(_safe_count(event[key]) is None for key in ("available_posts", "available_states", "omitted_candidates")):
+        return None
+    candidates = event["candidates"]
+    if not isinstance(candidates, list) or len(candidates) > WORKDAY_MAX_REPORTED_FACETS:
+        return None
+    selected = 0
+    feasible = 0
+    for candidate in candidates:
+        if not isinstance(candidate, dict) or set(candidate) != {
+            "dimension", "rejection", "selected", *_WORKDAY_FACET_COUNTS,
+        }:
+            return None
+        label = candidate["dimension"]
+        if not isinstance(label, str) or (
+            label not in WORKDAY_FACET_LABELS and not re.fullmatch(r"sha256:[0-9a-f]{16}", label)
+        ):
+            return None
+        rejected = candidate["rejection"]
+        if (
+            rejected not in (None, "depth", "states", "requests")
+            or not isinstance(candidate["selected"], bool)
+            or any(_safe_count(candidate[key]) is None for key in _WORKDAY_FACET_COUNTS)
+            or candidate["values"] < 2
+            or candidate["recursive_children"] > candidate["values"]
+            or candidate["memberships"] < event["parent_rows"]
+            or candidate["estimated_posts"] < candidate["minimum_posts"]
+            or (rejected is None and (
+                candidate["minimum_posts"] > event["available_posts"]
+                or candidate["minimum_states"] > event["available_states"]
+            ))
+            or (candidate["selected"] and rejected is not None)
+        ):
+            return None
+        selected += int(candidate["selected"])
+        feasible += int(rejected is None)
+    return event if selected == bool(feasible) else None
+
+
 def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str, Any] | None:
     if set(event) != _WORKDAY_FIELDS[event_type] | {"v", "type"}:
         return None
@@ -565,6 +619,21 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
         return _validate_workday_trial(event)
     if not _safe_count(event["source"]):
         return None
+    if event_type == "workday_partition_decision":
+        return _validate_workday_partition_decision(event)
+    if event_type == "workday_partition_cost":
+        if not _safe_count(event["traversal"]) or any(_safe_count(event[field]) is None for field in (
+            "node", "depth", "physical_posts", "budget_used", "states", "completed_leaves",
+        )) or event["depth"] < 1 or event["completed_leaves"] > event["states"]:
+            return None
+        return event
+    if event_type == "workday_partition_leaves":
+        if (not _safe_count(event["traversal"])
+                or any(_safe_count(event[field]) is None for field in _WORKDAY_LEAF_COUNTS)
+                or not event["single_page_leaves"] <= event["leaves"] <= event["pages"] <= event["rows"]
+                or event["unique_rows"] > event["rows"]):
+            return None
+        return event
     if event_type == "workday_traversal":
         counts = (*_WORKDAY_TRAVERSAL_POSTS, "traversal", "physical_posts", "duplicate_rows")
         if any(_safe_count(event[field]) is None for field in counts):
