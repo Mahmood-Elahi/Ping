@@ -37,7 +37,11 @@ RETENTION_REVISION = ROOT / "reports/posting-freshness/retention-runtime-reversa
 RETENTION_REVISION_SHA256 = "862c72e9411b4d2a92c99688c7db20a2957055ed4bd985fe8e8b03086da02d76"
 
 
-@lru_cache(maxsize=3)
+CANADA_REVISION = ROOT / "reports/canada-first-recovery/standalone/scotiabank-reversal.json"
+CANADA_REVISION_SHA256 = "be151956303639737bf32eb465f39490833d69c7b0745dd6cce6f3386e20635a"
+
+
+@lru_cache(maxsize=4)
 def runtime_revision(record, expected_hash):
     raw = record.read_bytes()
     if digest(raw) != expected_hash:
@@ -80,9 +84,23 @@ def before_manual_review(path, raw):
     return raw
 
 
+def before_canada_revision(path, raw):
+    """Project exact candidate bytes back to the recorded production revision."""
+    change = runtime_revision(CANADA_REVISION, CANADA_REVISION_SHA256).get(path)
+    if change is None or digest(raw) != change["patched_sha256"]:
+        return raw
+    lines = raw.decode().splitlines(keepends=True)
+    for start, end, previous in reversed(change["reverse_edits"]):
+        lines[start:end] = previous.splitlines(keepends=True)
+    restored = "".join(lines).encode()
+    if digest(restored) != change["original_sha256"]:
+        raise ValueError("Canada candidate rollback hash mismatch: " + path)
+    return restored
+
+
 def before_portfolio_activation(path, raw):
     """Reverse the four-source activation only from its exact reviewed files."""
-    raw = before_manual_review(path, raw)
+    raw = before_manual_review(path, before_canada_revision(path, raw))
     record = portfolio_rollback().get(path)
     if record is None or digest(raw) != record["after_sha256"]:
         return raw
@@ -141,6 +159,11 @@ def before_activation(path, raw):
 
 def predecessor_registry(payload):
     """Accept an exact prior or activated row and preserve unrelated rows."""
+    row = runtime_revision(CANADA_REVISION, CANADA_REVISION_SHA256)[REGISTRY]["row"]
+    before, after = (yaml.safe_load(row[key])[0] for key in ("before", "after"))
+    payload = {**payload, "target_companies": [
+        before if entry == after else entry for entry in payload["target_companies"]
+    ]}
     portfolio = {
         name: (yaml.safe_load(row["before"])[0], yaml.safe_load(row["after"])[0])
         for name, row in portfolio_rollback()[REGISTRY]["rows"].items()
