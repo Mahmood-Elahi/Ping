@@ -255,5 +255,55 @@ def test_meter_excludes_posts_rejected_by_the_outer_budget(monkeypatch):
     assert (traversal["root_posts"], traversal["listing_posts"], traversal["physical_posts"]) == (1, 0, 1)
 
 
+def test_partition_telemetry_reports_costs_and_leaf_utilization_without_provider_values(monkeypatch):
+    class NoWaitThrottle(WorkdayThrottle):
+        def admit(self, host):
+            return None
+
+    board = nested()
+    events = []
+
+    def send(self, request, **kwargs):
+        fixture = board.post(request.url, json=json.loads(request.body), headers={}, timeout=20)
+        response = requests.Response()
+        response.status_code = 200
+        response.url = request.url
+        response._content = json.dumps(fixture.json()).encode()
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    with WorkdayListingSession(NoWaitThrottle()) as session:
+        session.telemetry_source = 1
+        session.telemetry = WorkdayTelemetry(
+            lambda kind, **fields: events.append({"v": 1, "type": kind, **fields})
+        )
+        result = run(session, workday_request_budget=214)
+
+    assert authoritative(result)
+    assert len(board.calls) == 214
+    decisions = [event for event in events if event["type"] == "workday_partition_decision"]
+    assert [event["depth"] for event in decisions] == [1, 2, 2]
+    assert [event["parent_rows"] for event in decisions] == [4200, 2100, 2100]
+    first, = decisions[0]["candidates"]
+    assert first == {
+        "dimension": "sha256:" + hashlib.sha256(b"top").hexdigest()[:16],
+        "values": 2, "memberships": 4200, "recursive_children": 2, "minimum_posts": 212,
+        "estimated_posts": 214, "minimum_states": 6, "rejection": None, "selected": True,
+    }
+    selected, rejected = decisions[1]["candidates"]
+    assert selected["selected"] and rejected["rejection"] == "requests"
+    leaves, = [event for event in events if event["type"] == "workday_partition_leaves"]
+    assert {key: leaves[key] for key in ("leaves", "pages", "rows", "single_page_leaves", "unique_rows")} == {
+        "leaves": 6, "pages": 210, "rows": 4200, "single_page_leaves": 0, "unique_rows": 4200,
+    }
+    cost = {event["node"]: event for event in events if event["type"] == "workday_partition_cost"}
+    assert {node: (row["physical_posts"], row["budget_used"], row["completed_leaves"])
+            for node, row in cost.items()} == {1: (212, 212, 6), 2: (105, 105, 3), 6: (105, 105, 3)}
+    assert all(validate_public_event(event) == event for event in [*decisions, leaves, *cost.values()])
+    assert validate_public_event({**decisions[0], "candidates": [{**first, "dimension": "tenantKey"}]}) is None
+    assert validate_public_event({**decisions[0], "candidates": [{**first, "value": "PrivateID"}]}) is None
+    assert validate_public_event({**leaves, "unique_rows": 4201}) is None
+
+
 if __name__ == "__main__":
     print(json.dumps(benchmark(), indent=2, sort_keys=True))
