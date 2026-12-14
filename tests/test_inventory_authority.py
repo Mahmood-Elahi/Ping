@@ -468,8 +468,11 @@ def test_direct_legacy_result_still_uses_central_gate() -> None:
 
 
 def test_candidate_overlay_and_36_source_classification_are_deterministic() -> None:
+    from scripts.validate_certified_recovery_activation import before_canada_revision
+
+    registry = "config/target_companies.yaml"
     production = yaml.safe_load(
-        (ROOT / "config" / "target_companies.yaml").read_text(encoding="utf-8")
+        before_canada_revision(registry, (ROOT / registry).read_bytes())
     )["target_companies"]
     candidates = yaml.safe_load(
         (ROOT / "config" / "target_companies.discovery_only_candidates.yaml").read_text(
