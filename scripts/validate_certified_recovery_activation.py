@@ -39,9 +39,11 @@ RETENTION_REVISION_SHA256 = "862c72e9411b4d2a92c99688c7db20a2957055ed4bd985fe8e8
 
 CANADA_REVISION = ROOT / "reports/canada-first-recovery/standalone/scotiabank-reversal.json"
 CANADA_REVISION_SHA256 = "be151956303639737bf32eb465f39490833d69c7b0745dd6cce6f3386e20635a"
+YYC_DISCOVERY = ROOT / "reports/recovery-methodology-2026-12-14/yyc-discovery-runtime-reversal.json"
+YYC_DISCOVERY_SHA256 = "072627cfacdf65a83827567a016c7251b5223b513046e8d3f8dba381155a3cfe"
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=5)
 def runtime_revision(record, expected_hash):
     raw = record.read_bytes()
     if digest(raw) != expected_hash:
@@ -86,16 +88,21 @@ def before_manual_review(path, raw):
 
 def before_canada_revision(path, raw):
     """Project exact candidate bytes back to the recorded production revision."""
-    change = runtime_revision(CANADA_REVISION, CANADA_REVISION_SHA256).get(path)
-    if change is None or digest(raw) != change["patched_sha256"]:
-        return raw
-    lines = raw.decode().splitlines(keepends=True)
-    for start, end, previous in reversed(change["reverse_edits"]):
-        lines[start:end] = previous.splitlines(keepends=True)
-    restored = "".join(lines).encode()
-    if digest(restored) != change["original_sha256"]:
-        raise ValueError("Canada candidate rollback hash mismatch: " + path)
-    return restored
+    for revision, expected_hash in (
+        (YYC_DISCOVERY, YYC_DISCOVERY_SHA256),
+        (CANADA_REVISION, CANADA_REVISION_SHA256),
+    ):
+        change = runtime_revision(revision, expected_hash).get(path)
+        if change is None or digest(raw) != change["patched_sha256"]:
+            continue
+        lines = raw.decode().splitlines(keepends=True)
+        for start, end, previous in reversed(change["reverse_edits"]):
+            lines[start:end] = previous.splitlines(keepends=True)
+        raw = "".join(lines).encode()
+        if digest(raw) != change["original_sha256"]:
+            raise ValueError("Canadian source rollback hash mismatch: " + path)
+    return raw
+
 
 
 def before_portfolio_activation(path, raw):
@@ -159,11 +166,15 @@ def before_activation(path, raw):
 
 def predecessor_registry(payload):
     """Accept an exact prior or activated row and preserve unrelated rows."""
-    row = runtime_revision(CANADA_REVISION, CANADA_REVISION_SHA256)[REGISTRY]["row"]
-    before, after = (yaml.safe_load(row[key])[0] for key in ("before", "after"))
-    payload = {**payload, "target_companies": [
-        before if entry == after else entry for entry in payload["target_companies"]
-    ]}
+    for revision, expected_hash in (
+        (YYC_DISCOVERY, YYC_DISCOVERY_SHA256),
+        (CANADA_REVISION, CANADA_REVISION_SHA256),
+    ):
+        row = runtime_revision(revision, expected_hash)[REGISTRY]["row"]
+        before, after = (yaml.safe_load(row[key])[0] for key in ("before", "after"))
+        payload = {**payload, "target_companies": [
+            before if entry == after else entry for entry in payload["target_companies"]
+        ]}
     portfolio = {
         name: (yaml.safe_load(row["before"])[0], yaml.safe_load(row["after"])[0])
         for name, row in portfolio_rollback()[REGISTRY]["rows"].items()
