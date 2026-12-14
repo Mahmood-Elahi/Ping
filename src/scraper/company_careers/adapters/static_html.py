@@ -54,6 +54,8 @@ RETRY_DELAY_SECONDS = 0.1
 TRANSIENT_STATUSES = {202, 408, 425, 500, 502, 503, 504}
 HEADERS = {"Accept": "text/html,application/xhtml+xml", "User-Agent": "job-radar/1.0"}
 SUPPORTED_VARIANTS = {"server_rendered_cards", "server_rendered_links"}
+YYC_OPPORTUNITIES = "https://yyc.careers/Opportunities"
+YYC_OPPORTUNITY_ID = r"^https://yyc\.careers/Opportunity\.aspx\?JobId=([0-9]+)$"
 _TOKEN_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 _ATTR_RE = re.compile(r"^([A-Za-z_:][A-Za-z0-9_.:-]*)(?:([*^$]?=)[\"']?([^\"']*)[\"']?)?$")
 _TRACKING_QUERY_KEYS = {
@@ -90,6 +92,15 @@ def _failure(code: str, message: str) -> AdapterError:
 def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 60) -> list[JobRecord]:
     """Fetch a deterministic HTML listing without browser or session state."""
     validate_target(target)
+    if (
+        target.name == "YYC Calgary Airport Authority"
+        and target.source_scope == "default"
+        and target.inventory_authority.value == "discovery_only"
+        and target.endpoint_variant == "server_rendered_links"
+        and target.listing_url == YYC_OPPORTUNITIES
+        and target.external_id_regex == YYC_OPPORTUNITY_ID
+    ):
+        return _fetch_yyc_current_opportunities(session, target, min(max(int(timeout), 1), MAX_TIMEOUT_SECONDS))
     profile = counted_profile(target)
     if profile:
         return profile.collect(session, target, min(max(int(timeout), 1), MAX_TIMEOUT_SECONDS))
@@ -557,6 +568,57 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
     elif metadata["safety_limit_reached"]:
         metadata["scan_completeness_reason"] = "safety_limit_reached"
     enforce_pagination_fail_closed(metadata)
+    return jobs
+
+
+def _fetch_yyc_current_opportunities(
+    session: requests.Session, target: CompanyTarget, timeout: int,
+) -> list[JobRecord]:
+    """Read the observed Current Opportunities DOM as positive-only evidence."""
+    metadata = SourceScanMetadata(
+        endpoint_variant=target.endpoint_variant, request_method="GET",
+        pages_requested=1, pages_completed=0, scan_complete=False,
+        source_identity_status="unproven", identity_required=True,
+        scan_completeness_reason="no_pagination_configured", stop_reason="no_pagination_configured",
+    )
+    publish_source_scan_metadata(session, metadata)
+    response = session.get(YYC_OPPORTUNITIES, headers=HEADERS, timeout=timeout,
+                           stream=True, allow_redirects=False)
+    status = response.status_code
+    if status in {403, 429, 451}:
+        raise _failure("access_blocked", f"HTTP {status}")
+    if status != 200:
+        raise AdapterError(f"Static HTML HTTP {status}")
+    if response.url != YYC_OPPORTUNITIES or response.history:
+        raise _failure("identity_missing", "Response left the exact YYC Opportunities route")
+    content = _response_bytes(response, target)
+    if getattr(response, "_job_radar_html_truncated", False):
+        raise _failure("html_too_large", "YYC opportunity listing was truncated")
+    root = _parse_html(content, response)
+    if (
+        _normalized_text(root.xpath("string(//title)")) != "opportunitiesyyc careers page"
+        or not any("Calgary Airport Authority" in _text(paragraph)
+                   for paragraph in root.xpath("//section[@id='page']//p"))
+    ):
+        raise _failure("identity_missing", "YYC listing title or employer identity changed")
+    sections = root.xpath("//section[@id='page']//h2[normalize-space(.)='Current Opportunities']/following-sibling::div[1]")
+    if len(sections) != 1:
+        raise AdapterError("YYC listing lacks one reviewed Current Opportunities section")
+    cards = select(sections[0], "a[data-job-id]")
+    jobs = []
+    for card in cards:
+        url = urljoin(YYC_OPPORTUNITIES, card.get("href", ""))
+        match = re.fullmatch(YYC_OPPORTUNITY_ID, url)
+        if match is None or card.get("data-job-id") != f"Req #{match[1]}":
+            raise _failure("identity_missing", "YYC posting link and declared requisition ID did not match")
+        jobs.append(_normalize(_ListingRecord(card, card, (card,)), target, YYC_OPPORTUNITIES))
+    if not jobs or len(jobs) != len({job.job_id for job in jobs}):
+        raise AdapterError("YYC Current Opportunities had no unique attributable inventory")
+    jobs = jobs[:target.max_jobs]
+    metadata.update(
+        source_identity_status="validated", pages_completed=1, pages_fetched=1,
+        jobs_normalized=len(jobs), bytes_inspected=len(content),
+    )
     return jobs
 
 

@@ -1,0 +1,65 @@
+{
+  "files": {
+    "config/target_companies.yaml": {
+      "original_sha256": "6c6ea34b841d825e9420873f7f853d7a195cf94b5f8d3d85fd0462bcb3d34d98",
+      "patched_sha256": "e192c1483bf9e4f5175b93432df22eaf4aafcfde601420c5e91a75d3869a9e69",
+      "reverse_edits": [
+        [
+          2867,
+          2868,
+          ""
+        ],
+        [
+          2884,
+          2885,
+          "    external_id_regex: '[?&]JobId=([0-9]+)'\n"
+        ]
+      ],
+      "row": {
+        "before": "  - name: YYC Calgary Airport Authority\n    platform: static_html\n    careers_url: https://www.yyc.com/careers\n    source_identity_regex: Calgary Airport Authority|YYC\n    allowed_apply_hosts:\n    - yyc.careers\n    original_workbook_rank: null\n    max_pages: 1\n    max_jobs: 20\n    max_response_bytes: 3000000\n    identity_url: https://yyc.careers/Opportunities\n    listing_url: https://yyc.careers/Opportunities\n    endpoint_variant: server_rendered_links\n    listing_selector: body\n    job_card_selector: a[data-job-id]\n    title_selector: :self\n    detail_link_selector: :self\n    external_id_regex: '[?&]JobId=([0-9]+)'\n    evidence_source: https://www.yyc.com/careers\n    evidence_confidence: high\n    evidence_timestamp: '2026-10-01T00:00:00-06:00'\n",
+        "after": "  - name: YYC Calgary Airport Authority\n    inventory_authority: discovery_only\n    platform: static_html\n    careers_url: https://www.yyc.com/careers\n    source_identity_regex: Calgary Airport Authority|YYC\n    allowed_apply_hosts:\n    - yyc.careers\n    original_workbook_rank: null\n    max_pages: 1\n    max_jobs: 20\n    max_response_bytes: 3000000\n    identity_url: https://yyc.careers/Opportunities\n    listing_url: https://yyc.careers/Opportunities\n    endpoint_variant: server_rendered_links\n    listing_selector: body\n    job_card_selector: a[data-job-id]\n    title_selector: :self\n    detail_link_selector: :self\n    external_id_regex: '^https://yyc\\.careers/Opportunity\\.aspx\\?JobId=([0-9]+)$'\n    evidence_source: https://www.yyc.com/careers\n    evidence_confidence: high\n    evidence_timestamp: '2026-10-01T00:00:00-06:00'\n"
+      }
+    },
+    "config/company_careers_reliability_repairs_v1.yaml": {
+      "original_sha256": "c1f42a61db3f58f2a4ae4397f5fe5bbd584ee627810a53339676d0b774665dfb",
+      "patched_sha256": "cf74b67a6a60ae08268dad5e4240a956bd5bf8fc74dc7c786b04ae913db1048d",
+      "reverse_edits": [
+        [
+          888,
+          889,
+          ""
+        ],
+        [
+          905,
+          906,
+          "    external_id_regex: '[?&]JobId=([0-9]+)'\n"
+        ]
+      ],
+      "row": {
+        "before": "  - name: YYC Calgary Airport Authority\n    platform: static_html\n    careers_url: https://www.yyc.com/careers\n    source_identity_regex: Calgary Airport Authority|YYC\n    allowed_apply_hosts:\n    - yyc.careers\n    original_workbook_rank: null\n    max_pages: 1\n    max_jobs: 20\n    max_response_bytes: 3000000\n    identity_url: https://yyc.careers/Opportunities\n    listing_url: https://yyc.careers/Opportunities\n    endpoint_variant: server_rendered_links\n    listing_selector: body\n    job_card_selector: a[data-job-id]\n    title_selector: :self\n    detail_link_selector: :self\n    external_id_regex: '[?&]JobId=([0-9]+)'\n    evidence_source: https://www.yyc.com/careers\n    evidence_confidence: high\n    evidence_timestamp: '2026-10-01T00:00:00-06:00'\n",
+        "after": "  - name: YYC Calgary Airport Authority\n    inventory_authority: discovery_only\n    platform: static_html\n    careers_url: https://www.yyc.com/careers\n    source_identity_regex: Calgary Airport Authority|YYC\n    allowed_apply_hosts:\n    - yyc.careers\n    original_workbook_rank: null\n    max_pages: 1\n    max_jobs: 20\n    max_response_bytes: 3000000\n    identity_url: https://yyc.careers/Opportunities\n    listing_url: https://yyc.careers/Opportunities\n    endpoint_variant: server_rendered_links\n    listing_selector: body\n    job_card_selector: a[data-job-id]\n    title_selector: :self\n    detail_link_selector: :self\n    external_id_regex: '^https://yyc\\.careers/Opportunity\\.aspx\\?JobId=([0-9]+)$'\n    evidence_source: https://www.yyc.com/careers\n    evidence_confidence: high\n    evidence_timestamp: '2026-10-01T00:00:00-06:00'\n"
+      }
+    },
+    "src/scraper/company_careers/adapters/static_html.py": {
+      "original_sha256": "31857ea5a454807decfeb1efb2774d67ccb619493e9aa524c403199cc5122bb5",
+      "patched_sha256": "bad9865e7ce1f948d67a5948d94a88df6bc08819dc2ea904592fb7a3f819ab57",
+      "reverse_edits": [
+        [
+          56,
+          58,
+          ""
+        ],
+        [
+          94,
+          103,
+          ""
+        ],
+        [
+          570,
+          621,
+          ""
+        ]
+      ]
+    }
+  }
+}

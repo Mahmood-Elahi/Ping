@@ -886,6 +886,7 @@ company_careers_reliability_repairs:
     evidence_confidence: high
     evidence_timestamp: '2026-10-01T00:00:00-06:00'
   - name: YYC Calgary Airport Authority
+    inventory_authority: discovery_only
     platform: static_html
     careers_url: https://www.yyc.com/careers
     source_identity_regex: Calgary Airport Authority|YYC
@@ -902,7 +903,7 @@ company_careers_reliability_repairs:
     job_card_selector: a[data-job-id]
     title_selector: :self
     detail_link_selector: :self
-    external_id_regex: '[?&]JobId=([0-9]+)'
+    external_id_regex: '^https://yyc\.careers/Opportunity\.aspx\?JobId=([0-9]+)$'
     evidence_source: https://www.yyc.com/careers
     evidence_confidence: high
     evidence_timestamp: '2026-10-01T00:00:00-06:00'
