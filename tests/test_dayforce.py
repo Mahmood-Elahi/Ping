@@ -837,6 +837,17 @@ class DayforceTests(unittest.TestCase):
         populated = [key for key in source_keys if key]
         self.assertEqual(len(populated), len(set(populated)))
 
+    def test_full_nonempty_inventory_without_employer_identity_cannot_authorize_absence(self):
+        session = Session([page([posting()], total=1)])
+        report = scanner.CompanyCareersScanner(
+            targets=[target(dayforce_identity={})], session=session, parent_source_mappings=[]
+        ).scan()
+        result, = report.results
+        self.assertEqual(result.source_identity_status, "unproven")
+        self.assertFalse(result.authoritative_for_absence)
+        self.assertFalse(report.authoritative_source_scopes())
+        self.assertEqual(len(session.calls), 3)
+
     def test_unproven_identity_never_makes_zero_authoritative(self):
         session = Session([page([], total=0)])
 

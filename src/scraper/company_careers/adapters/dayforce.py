@@ -145,6 +145,7 @@ def _fetch_jobs_once(
         malformed_records=0,
         total_available=None,
         authoritative_total_present=True,
+        identity_required=True,
         detail_requests_coupled=False,
     )
     initialize_mutable_collection(metadata)
