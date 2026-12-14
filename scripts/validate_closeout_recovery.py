@@ -20,6 +20,8 @@ RUN466_SYNC = ROOT / "reports/run-466-implementation/sync-runtime-reversal.json"
 RUN466_SYNC_SHA256 = "49cc241cc6c100c2f3fcd724e0a81c5cd72eff8639c5eebdd9f6cb4fe6f5a02c"
 RUN466_TELEMETRY = ROOT / "reports/run-466-implementation/telemetry-runtime-reversal.json"
 RUN466_TELEMETRY_SHA256 = "2a1cb5bf31933d52e53d55fd5cafb5650aa0922c3fa8dc75519a4151cfc447c9"
+DAYFORCE_IDENTITY_REVISION = ROOT / "reports/accelerated-coverage-recovery-2026-12-13/non-workday/dayforce-identity-reversal.json"
+DAYFORCE_IDENTITY_REVISION_SHA256 = "a0b12abe5393fe3b2aa3101fed7a6d0bad0306ec3f5cb1d028077775906d50fa"
 WORKDAY_COST_REVISION = ROOT / "reports/workday-partition-cost/runtime-reversal.json"
 WORKDAY_COST_REVISION_SHA256 = "3ccf18cc21bb3bf50d7159405e6aa04bfdaa282faa37085eab48c37d33890bca"
 WORKDAY_INPUT_REVISION = ROOT / "reports/workday-input-validation/runtime-reversal.json"
@@ -89,6 +91,8 @@ def before_run466_revisions(path, raw):
 
 def before_recovery_revision(path, raw):
     """Reconstruct certificate-era bytes from the exact offline recovery patch."""
+    identity_patch = recovery_revision(DAYFORCE_IDENTITY_REVISION, DAYFORCE_IDENTITY_REVISION_SHA256)
+    raw = restore_runtime_revision(path, raw, identity_patch)
     cost_planner = recovery_revision(WORKDAY_COST_REVISION, WORKDAY_COST_REVISION_SHA256)
     raw = restore_runtime_revision(path, raw, cost_planner)
     workday_input = recovery_revision(WORKDAY_INPUT_REVISION, WORKDAY_INPUT_REVISION_SHA256)
