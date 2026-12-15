@@ -2,19 +2,35 @@ from __future__ import annotations
 
 import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from scripts import replay_freshness_v1 as replay
 
 
-@unittest.skipUnless(replay.SOURCE_ARTIFACT.exists(), "frozen ranked replay artifact unavailable")
 class FreshnessReplayTests(unittest.TestCase):
     def test_replay_is_deterministic_and_preserves_ranking(self):
-        self.assertEqual(replay.main([]), 0)
-        first_json = replay.JSON_REPORT.read_bytes()
-        first_markdown = replay.MARKDOWN_REPORT.read_bytes()
-        self.assertEqual(replay.main([]), 0)
-        self.assertEqual(replay.JSON_REPORT.read_bytes(), first_json)
-        self.assertEqual(replay.MARKDOWN_REPORT.read_bytes(), first_markdown)
+        rows = [
+            {
+                "source": "greenhouse", "company": "Example", "job_id": str(index),
+                "title": "Software Engineering Intern", "location": "Toronto, ON, Canada",
+                "url": f"https://example.test/jobs/{index}",
+            }
+            for index in range(12)
+        ]
+        with TemporaryDirectory() as directory, patch.object(replay, "REPOSITORY_ROOT", Path(directory)):
+            source = Path(directory) / "ranked.json"
+            output = Path(directory) / "report.json"
+            markdown = Path(directory) / "report.md"
+            source.write_text(json.dumps(rows), encoding="utf-8")
+            args = ["--source", str(source), "--json-output", str(output), "--markdown-output", str(markdown)]
+            self.assertEqual(replay.main(args), 0)
+            first_json = output.read_bytes()
+            first_markdown = markdown.read_bytes()
+            self.assertEqual(replay.main(args), 0)
+            self.assertEqual(output.read_bytes(), first_json)
+            self.assertEqual(markdown.read_bytes(), first_markdown)
 
         report = json.loads(first_json)
         self.assertEqual(report["validation_subset"]["current_fixture_rows"], 10)

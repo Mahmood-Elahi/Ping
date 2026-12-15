@@ -204,9 +204,11 @@ def _shape_previous_state(
     state: dict[str, Any], jobs: list[JobRecord], as_of: datetime
 ) -> None:
     entries = state["jobs"]
+    # In the synthetic history, discovery follows posting. A posting newer
+    # than first_seen_at would require explicit repost evidence.
     for item in jobs[1:10]:
         entry = entries[stable_job_key(item)]
-        entry["first_seen_at"] = _timestamp(as_of - timedelta(days=30))
+        entry["first_seen_at"] = _timestamp(as_of - timedelta(days=1))
         entry["last_seen_at"] = _timestamp(as_of - timedelta(days=1))
         entry["source_posted_at"] = None
     entries[stable_job_key(jobs[5])]["lifecycle_status"] = POSSIBLY_MISSING

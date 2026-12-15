@@ -5,12 +5,12 @@ from __future__ import annotations
 import re
 import time
 from datetime import date, datetime, timezone
-from html import unescape
-from typing import Any, Iterable, List, Mapping, Optional
+from typing import Any, List, Mapping, Optional
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import requests
 
+from src.scraper.company_careers.adapters import clean_text, html_to_text, unique_strings
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -593,11 +593,11 @@ def _parse_page(
 
 
 def _normalize_item(item: Mapping[str, Any], target: CompanyTarget) -> JobRecord:
-    title = _clean_text(item.get("name"))
+    title = clean_text(item.get("name"))
     apply_url, position_id = _official_apply_url(target, item.get("positionUrl"))
     external_id = (
-        _clean_text(item.get("atsJobId"))
-        or _clean_text(item.get("displayJobId"))
+        clean_text(item.get("atsJobId"))
+        or clean_text(item.get("displayJobId"))
         or position_id
     )
     if not title or not external_id:
@@ -608,7 +608,7 @@ def _normalize_item(item: Mapping[str, Any], target: CompanyTarget) -> JobRecord
     location_display = list(locations)
     if work_mode and not any(work_mode.casefold() in value.casefold() for value in location_display):
         location_display.append(work_mode)
-    department = _clean_text(item.get("department"))
+    department = clean_text(item.get("department"))
     description = _description(item)
     host = (urlparse(str(target.endpoint_url)).hostname or "").casefold()
     return JobRecord(
@@ -652,10 +652,10 @@ def _official_apply_url(target: CompanyTarget, value: Any) -> tuple[str, str]:
 
 def _position_identity(item: Mapping[str, Any]) -> str:
     return (
-        _clean_text(item.get("atsJobId"))
-        or _clean_text(item.get("displayJobId"))
-        or _clean_text(item.get("id"))
-        or _clean_text(item.get("positionUrl"))
+        clean_text(item.get("atsJobId"))
+        or clean_text(item.get("displayJobId"))
+        or clean_text(item.get("id"))
+        or clean_text(item.get("positionUrl"))
     )
 
 
@@ -667,12 +667,12 @@ def _location_values(item: Mapping[str, Any]) -> list[str]:
         return []
     if not isinstance(raw_locations, list):
         raw_locations = [raw_locations]
-    return _unique_strings(raw_locations)
+    return unique_strings(raw_locations)
 
 
 def _work_mode(item: Mapping[str, Any]) -> str:
     values = [item.get("workLocationOption"), item.get("locationFlexibility")]
-    cleaned = _unique_strings(values)
+    cleaned = unique_strings(values)
     important = [
         value.replace("_", " ").title()
         for value in cleaned
@@ -684,7 +684,7 @@ def _work_mode(item: Mapping[str, Any]) -> str:
 def _description(item: Mapping[str, Any]) -> str:
     for field in ("jobDescription", "description", "job_description"):
         if item.get(field):
-            return _html_to_text(item[field])
+            return html_to_text(item[field])
     return ""
 
 
@@ -698,7 +698,7 @@ def _normalize_posting_date(value: Any) -> str:
             return datetime.fromtimestamp(float(value), tz=timezone.utc).date().isoformat()
         except (OverflowError, OSError, ValueError):
             return ""
-    text = _clean_text(value)
+    text = clean_text(value)
     try:
         return datetime.fromisoformat(text.replace("Z", "+00:00")).date().isoformat()
     except ValueError:
@@ -706,29 +706,3 @@ def _normalize_posting_date(value: Any) -> str:
             return date.fromisoformat(text).isoformat()
         except ValueError:
             return ""
-
-
-def _html_to_text(value: Any) -> str:
-    text = unescape(str(value or ""))
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
-    text = re.sub(r"</(?:li|p|h[1-6]|div)>", "\n", text, flags=re.I)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s+", "\n", text)
-    return text.strip()
-
-
-def _clean_text(value: Any) -> str:
-    return " ".join(str(value or "").split())
-
-
-def _unique_strings(values: Iterable[Any]) -> list[str]:
-    result: list[str] = []
-    seen: set[str] = set()
-    for value in values:
-        text = _clean_text(value)
-        key = text.casefold()
-        if text and key not in seen:
-            seen.add(key)
-            result.append(text)
-    return result

@@ -1,6 +1,4 @@
 import copy
-import json
-import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -10,7 +8,6 @@ from unittest.mock import Mock, patch
 import yaml
 
 from scripts import validate_company_registry as registry_validation
-from scripts import validate_parent_source_integration as validation
 from src.integrations.google_sheets_publisher import GoogleSheetsPublisher
 from src.integrations.supabase_job_store import (
     SupabaseJobStore,
@@ -20,6 +17,8 @@ from src.integrations.supabase_job_store import (
 from src.scraper.company_careers import scanner as scanner_module
 from src.scraper.company_careers.models import (
     AdapterError,
+    AdapterResult,
+    SourceScanMetadata,
     CompanyTarget,
     CoverageStatus,
     JobRecord,
@@ -29,22 +28,16 @@ from src.scraper.company_careers.parent_sources import (
     annotate_child_brand_metadata,
     canonical_job_key,
     load_parent_source_mappings,
-    original_company_coverage,
 )
 from src.scraper.company_careers.registry import load_target_companies
 from tests.test_google_sheets_publisher import FakeSpreadsheet
 from tests.test_supabase_job_store import FakeSupabaseClient, MutableClock
 from tests.test_update_student_dashboard import FakeDashboardClient
-from tests.company_careers_reliability_assertions import (
-    assert_historical_registry_bytes,
-)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MAPPINGS_PATH = ROOT / "config" / "company_parent_source_mappings.yaml"
 PRODUCTION = ROOT / "config" / "target_companies.yaml"
-CANDIDATES = ROOT / "config" / "target_companies.parent_mappings_candidates.yaml"
-VALIDATED = ROOT / "config" / "target_companies.parent_mappings_validated.yaml"
 
 
 def job(
@@ -270,7 +263,7 @@ class ParentSourceScannerCoverageTests(unittest.TestCase):
 
     def test_16_annotation_occurs_before_job_filter(self):
         observed = []
-        adapter = Mock(return_value=[job(departments=["Instagram"])])
+        adapter = Mock(return_value=AdapterResult(jobs=[job(departments=["Instagram"])], scan=SourceScanMetadata()))
         with patch.dict(scanner_module.ADAPTERS, {"meta": adapter}, clear=False):
             report = scanner_module.CompanyCareersScanner(
                 targets=[self.meta_target], parent_source_mappings=self.mappings
@@ -279,7 +272,7 @@ class ParentSourceScannerCoverageTests(unittest.TestCase):
         self.assertEqual(report.jobs[0].child_brands, ["Instagram"])
 
     def test_17_parent_scan_occurs_once_and_mapped_brands_never_invoke_scanner(self):
-        adapter = Mock(return_value=[job(departments=["Instagram", "WhatsApp"])])
+        adapter = Mock(return_value=AdapterResult(jobs=[job(departments=["Instagram", "WhatsApp"])], scan=SourceScanMetadata()))
         with patch.dict(scanner_module.ADAPTERS, {"meta": adapter}, clear=False):
             report = scanner_module.CompanyCareersScanner(
                 targets=[self.meta_target], parent_source_mappings=self.mappings
@@ -291,7 +284,7 @@ class ParentSourceScannerCoverageTests(unittest.TestCase):
     def test_18_zero_mapped_jobs_is_not_a_technical_failure(self):
         with patch.dict(
             scanner_module.ADAPTERS,
-            {"meta": Mock(return_value=[job(departments=["Infrastructure"])])},
+            {"meta": Mock(return_value=AdapterResult(jobs=[job(departments=["Infrastructure"])], scan=SourceScanMetadata()))},
             clear=False,
         ):
             report = scanner_module.CompanyCareersScanner(
@@ -317,7 +310,7 @@ class ParentSourceScannerCoverageTests(unittest.TestCase):
     def test_20_coverage_credits_children_without_claiming_independent_scans(self):
         with patch.dict(
             scanner_module.ADAPTERS,
-            {"meta": Mock(return_value=[job(departments=["Instagram"])])},
+            {"meta": Mock(return_value=AdapterResult(jobs=[job(departments=["Instagram"])], scan=SourceScanMetadata()))},
             clear=False,
         ):
             report = scanner_module.CompanyCareersScanner(
@@ -327,15 +320,6 @@ class ParentSourceScannerCoverageTests(unittest.TestCase):
         self.assertEqual(instagram["coverage_relationship"], "parent_company_source")
         self.assertEqual(instagram["canonical_parent"], "Meta")
         self.assertEqual(report.to_dict()["canonical_sources_checked"], 1)
-
-    def test_21_candidate_original_coverage_becomes_87_without_live_count_constant(self):
-        targets = load_target_companies(str(CANDIDATES))
-        historical_mappings = [
-            item for item in self.mappings if item.child_company != "Google DeepMind"
-        ]
-        coverage = original_company_coverage(targets, historical_mappings)
-        self.assertEqual(coverage["total_original_companies_covered"], 87)
-        self.assertEqual(coverage["mapped_child_brands_covered"], 3)
 
 
 class ParentSourcePersistenceTests(unittest.TestCase):
@@ -420,7 +404,11 @@ class ParentSourcePersistenceTests(unittest.TestCase):
             call for call in client.queries["tracked_jobs"].calls
             if call[0] == "select"
         )
-        self.assertNotIn("raw_data", select_call[1])
+        self.assertEqual(
+            [column for column in select_call[1].split(",") if "raw_data" in column],
+            ["posting_date_basis:raw_data->>posting_date_basis"],
+        )
+        self.assertNotIn("child_brands", select_call[1])
 
 
 class ParentSourceSheetsAndRegistryTests(unittest.TestCase):
@@ -476,78 +464,10 @@ class ParentSourceSheetsAndRegistryTests(unittest.TestCase):
         self.assertEqual(applications.clear_calls, 0)
         self.assertEqual(applications.update_calls, [])
 
-    def test_30_historical_registries_append_only_reviewed_teradyne_source(self):
-        teradyne_marker = b"  - name: Teradyne"
-        candidate_bytes = CANDIDATES.read_bytes()
-        validated_bytes = VALIDATED.read_bytes()
-
-        self.assertEqual(candidate_bytes.count(teradyne_marker), 1)
-        self.assertEqual(validated_bytes.count(teradyne_marker), 1)
-        candidate_prefix = candidate_bytes[: candidate_bytes.index(teradyne_marker)]
-        validated_prefix = validated_bytes[: validated_bytes.index(teradyne_marker)]
-        self.assertEqual(candidate_prefix, validated_prefix)
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            historical_path = Path(temp_dir) / "historical_parent_source_baseline.yaml"
-            historical_path.write_bytes(candidate_prefix)
-            historical_targets = load_target_companies(str(historical_path))
-
-        self.assertEqual(len(historical_targets), 92)
-        historical_names = [target.name for target in historical_targets]
-        for path, data in (
-            (CANDIDATES, candidate_bytes),
-            (VALIDATED, validated_bytes),
-        ):
-            with self.subTest(registry=path.name):
-                _, entries = registry_validation.load_registry(path)
-                targets = load_target_companies(str(path))
-                self.assertTrue(data.startswith(candidate_prefix))
-                self.assertEqual(
-                    [target.name for target in targets],
-                    [entry["name"] for entry in entries],
-                )
-                self.assertEqual(
-                    [target.name for target in targets[: len(historical_targets)]],
-                    historical_names,
-                )
-
-                appended = entries[len(historical_targets) :]
-                self.assertEqual(len(appended), 1)
-                teradyne = appended[0]
-                self.assertEqual(teradyne["name"], "Teradyne")
-                self.assertEqual(teradyne["platform"], "sap_successfactors")
-                self.assertEqual(
-                    teradyne["search_url"], "https://jobs.teradyne.com/search/"
-                )
-                self.assertEqual(teradyne["allowed_apply_hosts"], ["jobs.teradyne.com"])
-                self.assertEqual(
-                    registry_validation.source_key(teradyne),
-                    "sap_successfactors:jobs.teradyne.com",
-                )
-
-                normalized_names = [
-                    registry_validation._name_key(entry) for entry in entries
-                ]
-                normalized_sources = [
-                    source
-                    for entry in entries
-                    if (source := registry_validation.source_key(entry)) is not None
-                ]
-                self.assertNotIn("Universal Robots", [entry["name"] for entry in entries])
-                self.assertTrue(all(normalized_names))
-                self.assertEqual(len(normalized_names), len(set(normalized_names)))
-                self.assertEqual(len(normalized_sources), len(set(normalized_sources)))
-
-        assert_historical_registry_bytes(
-            self,
-            PRODUCTION.read_bytes(),
-            validated_bytes,
-        )
 
     def test_31_universal_robots_is_never_an_independent_registry_target(self):
-        for path in (PRODUCTION, CANDIDATES, VALIDATED):
-            names = {target.name for target in load_target_companies(str(path))}
-            self.assertNotIn("Universal Robots", names)
+        names = {target.name for target in load_target_companies()}
+        self.assertNotIn("Universal Robots", names)
 
     def test_32_promoted_parent_source_preserves_production_integrity(self):
         _, production = registry_validation.load_registry(PRODUCTION)
@@ -608,63 +528,6 @@ class ParentSourceSheetsAndRegistryTests(unittest.TestCase):
             [target.name for target in loaded_targets],
             production_names,
         )
-
-
-class ParentSourceValidationIsolationTests(unittest.TestCase):
-    def test_33_validation_is_bounded_read_only_and_initializes_no_persistence(self):
-        historical_mappings = [
-            item
-            for item in load_parent_source_mappings(MAPPINGS_PATH)
-            if item.child_company not in {"Google DeepMind", "Weights & Biases"}
-        ]
-        meta_jobs = [job(job_id=f"meta-{index}", departments=["Instagram"]) for index in range(25)]
-        teradyne_jobs = [
-            job(
-                job_id=f"sap_successfactors:jobs.teradyne.com:{index}",
-                company="Teradyne",
-                source="sap_successfactors:jobs.teradyne.com",
-                url=f"https://jobs.teradyne.com/job/Test/Role/{index}/",
-                raw_metadata={"fields": {"Subsidiary": ["Universal-Robots"]}},
-            )
-            for index in range(25)
-        ]
-        with (
-            tempfile.TemporaryDirectory() as temp_dir,
-            patch.object(validation, "OUTPUT_PATH", Path(temp_dir) / "report.json"),
-            patch.object(
-                validation,
-                "load_parent_source_mappings",
-                return_value=historical_mappings,
-            ),
-            patch.object(validation.meta, "fetch_jobs", return_value=meta_jobs),
-            patch.object(
-                validation.sap_successfactors, "fetch_jobs", return_value=teradyne_jobs
-            ),
-            patch.object(
-                SupabaseJobStore,
-                "from_env",
-                side_effect=AssertionError("Supabase initialized"),
-            ) as supabase,
-            patch(
-                "src.integrations.google_sheets_publisher.GoogleSheetsPublisher.from_env",
-                side_effect=AssertionError("Sheets initialized"),
-            ) as sheets,
-            patch.object(
-                sqlite3, "connect", side_effect=AssertionError("SQLite initialized")
-            ) as sqlite,
-        ):
-            report = validation.run_validation(timeout=1)
-        self.assertTrue(all(row["parent_jobs_inspected"] <= 20 for row in report["results"]))
-        self.assertTrue(
-            all(max(row["batch_sizes"] or [0]) <= 5 for row in report["results"])
-        )
-        self.assertEqual(
-            report["persistence_initialized"],
-            {"supabase": False, "google_sheets": False, "sqlite": False},
-        )
-        supabase.assert_not_called()
-        sheets.assert_not_called()
-        sqlite.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -5,9 +5,8 @@ production-preprocessed target except operational limits; limits never prove
 completion. Language selectors and page destinations are bound to reviewed employer contracts.
 """
 from __future__ import annotations
-from dataclasses import asdict
 from functools import lru_cache
-import hashlib
+from .successfactors_recovery_routing import contract_hash
 import json
 from pathlib import Path
 import re
@@ -21,12 +20,6 @@ from src.scraper.company_careers.adapters.sap_successfactors import (
 from src.scraper.company_careers.models import AdapterError
 
 PROFILE_PATH = Path(__file__).with_name('successfactors_stage2_profiles.json')
-OPERATIONAL = frozenset({'max_pages', 'max_jobs', 'max_response_bytes', 'source_activation'})
-
-
-def contract_hash(target):
-    value = {k: v for k, v in asdict(target).items() if k not in OPERATIONAL}
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 @lru_cache(maxsize=1)
@@ -278,7 +271,7 @@ def _validate_table_destination(url: str, search_url: str, offset: int, *, diagn
         allowed.update({"searchby", "d"})
     if (destination.scheme != "https" or destination.hostname != search.hostname
             or destination.netloc != search.netloc or destination.path != search.path
-            or destination.fragment or destination.username or destination.password
+            or destination.params or destination.fragment or destination.username or destination.password
             or len(pairs) != len(values)
             or set(values) - allowed
             or values.get("q", "") or values.get("locationsearch", "")

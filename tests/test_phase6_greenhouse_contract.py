@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 import requests
@@ -26,7 +25,6 @@ from src.scraper.company_careers.registry import load_target_companies
 
 
 NOW = datetime(2026, 10, 10, tzinfo=timezone.utc)
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class Response:
@@ -375,16 +373,6 @@ def test_generic_material_fingerprint_covers_scope_and_equivalence():
     assert original != material_content_fingerprint(changed_equivalence)
 
 
-def test_phase6_runbook_records_verdict_request_model_and_no_fake_canary():
-    runbook = (ROOT / "docs" / "ROADMAP.md").read_text(
-        encoding="utf-8"
-    )
-
-    assert "Greenhouse and SmartRecruiters were explicitly classified full-crawl-only" in runbook
-    assert "102 Greenhouse sources" in runbook
-    assert "Future incremental canary: none" in runbook
-    assert "safe request savings remained zero" in runbook
-    assert "production diff remained empty" in runbook
 
 
 

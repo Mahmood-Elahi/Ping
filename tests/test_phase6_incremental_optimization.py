@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-import hashlib
 from pathlib import Path
 
 import pytest
@@ -24,12 +23,10 @@ from src.scraper.company_careers.incremental import (
     IncrementalPolicy,
     IncrementalResult,
     ResultAuthority,
-    ValidatedSnapshot,
     can_skip_hydration,
     choose_crawl_mode,
     configuration_fingerprint,
     material_content_fingerprint,
-    reuse_validated_snapshot,
     validate_checkpoint_progress,
 )
 from src.scraper.company_careers.models import AdapterResult, SourceScanMetadata
@@ -211,36 +208,6 @@ def test_22_observation_timestamp_does_not_change_material_fingerprint():
     a = _job("1") | {"last_seen_at": "2026-10-09T00:00:00Z"}
     b = _job("1") | {"last_seen_at": "2026-10-10T00:00:00Z"}
     assert material_content_fingerprint(a) == material_content_fingerprint(b)
-
-
-def test_23_valid_reviewed_304_reuses_snapshot():
-    payload = b'[{"id":"1"}]'
-    cached = ValidatedSnapshot(SCOPE, FP, "provider:board", '"etag"', payload)
-    assert reuse_validated_snapshot(
-        response_status=304, source_scope_key_value=SCOPE, config_fingerprint=FP,
-        provider_identity="provider:board", response_validator='"etag"',
-        cached=cached, contract_reviewed=True,
-    ) == payload
-
-
-def test_24_304_without_valid_snapshot_fails_closed():
-    with pytest.raises(ValueError, match="invalid_304_state"):
-        reuse_validated_snapshot(
-            response_status=304, source_scope_key_value=SCOPE,
-            config_fingerprint=FP, provider_identity="provider:board",
-            response_validator='"etag"', cached=None, contract_reviewed=True,
-        )
-
-
-def test_25_cache_corruption_cannot_become_empty_inventory():
-    cached = ValidatedSnapshot(SCOPE, FP, "provider:board", '"etag"', b"[]")
-    object.__setattr__(cached, "payload", b"corrupt")
-    with pytest.raises(ValueError, match="cache_corruption"):
-        reuse_validated_snapshot(
-            response_status=304, source_scope_key_value=SCOPE,
-            config_fingerprint=FP, provider_identity="provider:board",
-            response_validator='"etag"', cached=cached, contract_reviewed=True,
-        )
 
 
 def test_26_checkpoint_state_is_bounded():

@@ -31,6 +31,7 @@ from src.scraper.company_careers.models import (
     CoverageStatus,
     JobRecord,
     SourceScanMetadata,
+    explicit_adapter_result,
     publish_source_scan_metadata,
     source_scan_metadata,
 )
@@ -1736,6 +1737,7 @@ class CompanyCareersTests(unittest.TestCase):
                 self.assertTrue(remediation)
 
     def test_scanner_does_not_infer_completeness_from_a_short_unproven_result(self):
+        @explicit_adapter_result
         def unproven_adapter(session, target, timeout):
             return [self._student_job("Software Engineering Intern")]
 
@@ -1762,6 +1764,7 @@ class CompanyCareersTests(unittest.TestCase):
         self.assertEqual(result.scan_health, "incomplete")
 
     def test_adapter_natural_terminal_evidence_marks_scan_complete(self):
+        @explicit_adapter_result
         def terminal_adapter(session, target, timeout):
             publish_source_scan_metadata(
                 session,
@@ -1808,6 +1811,7 @@ class CompanyCareersTests(unittest.TestCase):
         )
 
     def test_scanner_authoritative_total_wins_at_exact_safety_cap(self):
+        @explicit_adapter_result
         def capped_adapter(session, target, timeout):
             publish_source_scan_metadata(
                 session,
@@ -1844,6 +1848,7 @@ class CompanyCareersTests(unittest.TestCase):
         self.assertTrue(result.authoritative_total_present)
 
     def test_post_filter_limit_overrides_adapter_completion(self):
+        @explicit_adapter_result
         def complete_adapter(session, target, timeout):
             publish_source_scan_metadata(
                 session,
@@ -1978,6 +1983,7 @@ class CompanyCareersTests(unittest.TestCase):
             sessions.append(session)
             return session
 
+        @explicit_adapter_result
         def bounded_adapter(session, target, timeout):
             nonlocal active, maximum_active
             with lock:
@@ -2042,6 +2048,7 @@ class CompanyCareersTests(unittest.TestCase):
         self.assertTrue(all(session.closed for session in sessions))
 
     def test_browser_startup_failure_does_not_abort_http_sources(self):
+        @explicit_adapter_result
         def healthy_adapter(session, target, timeout):
             publish_source_scan_metadata(
                 session,
@@ -2095,7 +2102,6 @@ class CompanyCareersTests(unittest.TestCase):
         class FakeBrowserBatch:
             def __init__(self, timeout=30):
                 self.timeout = timeout
-                self.last_run = {}
 
             def __enter__(self):
                 return self
@@ -2109,17 +2115,18 @@ class CompanyCareersTests(unittest.TestCase):
                     if target.name == "Terminal"
                     else "no_pagination_configured"
                 )
-                self.last_run = {
-                    "static_parser": SourceScanMetadata(
-                        scan_complete=True,
-                        scan_completeness_reason="validated_html_terminal",
-                        total_available=25,
-                        pages_requested=1,
-                        pages_completed=1,
-                        stop_reason=stop,
-                    )
-                }
-                return [
+                scan = SourceScanMetadata(
+                    scan_complete=stop == "no_next_page",
+                    scan_completeness_reason=(
+                        "validated_html_terminal" if stop == "no_next_page"
+                        else "browser_exhaustion_not_proven"
+                    ),
+                    total_available=25,
+                    pages_requested=1,
+                    pages_completed=1,
+                    stop_reason=stop,
+                )
+                return AdapterResult(scan=scan, jobs=[
                     JobRecord(
                         job_id=f"browser:{target.name}",
                         title="Engineer",
@@ -2129,7 +2136,7 @@ class CompanyCareersTests(unittest.TestCase):
                         updated_at="",
                         source="browser:test",
                     )
-                ]
+                ])
 
         with patch.object(
             scanner_module.browser_rendered_html,
@@ -2156,7 +2163,7 @@ class CompanyCareersTests(unittest.TestCase):
     def test_browser_native_terminal_contracts_and_no_growth_fail_closed(self):
         class FakeBrowserBatch:
             def __init__(self, timeout=30):
-                self.last_run = {}
+                self.timeout = timeout
 
             def __enter__(self):
                 return self
@@ -2177,15 +2184,18 @@ class CompanyCareersTests(unittest.TestCase):
                     },
                     "No Growth": {"stop_reason": "no_new_stable_ids"},
                 }[target.name]
-                self.last_run = {
-                    "static_parser": SourceScanMetadata(
-                        pages_requested=1,
-                        pages_completed=1,
-                        stop_reason=values.pop("stop_reason", "not_started"),
-                        **values,
-                    )
-                }
-                return [
+                scan = SourceScanMetadata(
+                    scan_complete=target.name == "Disabled Load More",
+                    scan_completeness_reason=(
+                        "validated_browser_terminal" if values.get("disabled_next_control")
+                        else "browser_exhaustion_not_proven"
+                    ),
+                    pages_requested=1,
+                    pages_completed=1,
+                    stop_reason=values.pop("stop_reason", "not_started"),
+                    **values,
+                )
+                return AdapterResult(scan=scan, jobs=[
                     JobRecord(
                         job_id=f"browser:{target.name}",
                         title="Engineer",
@@ -2195,7 +2205,7 @@ class CompanyCareersTests(unittest.TestCase):
                         updated_at="",
                         source="browser:test",
                     )
-                ]
+                ])
 
         names = [
             "Disabled Load More",
@@ -2394,7 +2404,6 @@ class CompanyCareersTests(unittest.TestCase):
             locations=["Remote"],
             scrapers=["company_careers"],
             use_database=False,
-            async_mode=True,
         )
 
         mapped = pipeline._company_careers_job_to_database_record(
@@ -2470,7 +2479,6 @@ class CompanyCareersTests(unittest.TestCase):
                 scrapers=["company_careers"],
                 output_dir=tmpdir,
                 use_database=False,
-                async_mode=True,
             )
             session = FakeSession(
                 get_responses=[
@@ -2528,7 +2536,6 @@ class CompanyCareersTests(unittest.TestCase):
                 scrapers=["company_careers"],
                 output_dir=tmpdir,
                 use_database=False,
-                async_mode=True,
                 company_careers_ranked_writer=write_student_ranked_jobs_artifacts,
             )
             session = FakeSession(

@@ -1,37 +1,16 @@
 from __future__ import annotations
 
-import inspect
 import json
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-import yaml
 
-from tests.company_careers_reliability_assertions import (
-    assert_historical_prefix,
-    with_reliability_repairs,
-)
-
-from scripts import company_watchlist_common
-from scripts import investigate_remaining_companies
-from scripts import investigate_unknown_companies
-from scripts import validate_company_registry as registry_validator
-from src.scraper.company_careers import scanner
 from src.scraper.company_careers.adapters import hawksearch_v2, smartrecruiters
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
     source_scan_metadata,
 )
-from src.scraper.company_careers.parent_sources import load_parent_source_mappings
-from src.scraper.company_careers.registry import load_target_companies
-
-
-ROOT = Path(__file__).resolve().parents[1]
-VALIDATION = ROOT / "config" / "company_careers_adapter_expansion_v1_batch_b_validation.yaml"
-PRODUCTION = ROOT / "config" / "target_companies.yaml"
-BASELINE_REGISTRY = ROOT / "config" / "target_companies.requested_expansion_v3_batch_f_validated.yaml"
 
 
 class Response:
@@ -457,148 +436,6 @@ class HawkSearchV2AdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(AdapterError, "page_size"):
             hawksearch_v2.fetch_jobs(session, hawk_target(page_size=101))
         self.assertEqual(session.calls, [])
-
-
-class BatchBRecoveryValidationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.data = yaml.safe_load(VALIDATION.read_text(encoding="utf-8"))
-        cls.rows = {row["name"]: row for row in cls.data["recovery_targets"]}
-
-    def test_adapter_decisions_and_recovery_projection(self):
-        statuses = {row["platform"]: row["implementation_status"] for row in self.data["adapters"]}
-        self.assertEqual(
-            statuses,
-            {
-                "smartrecruiters": "implemented",
-                "hawksearch_v2": "implemented",
-                "continental_rest": "rejected",
-            },
-        )
-        ready = {name for name, row in self.rows.items() if row["production_ready"]}
-        self.assertEqual(ready, {"Bosch", "Aptiv"})
-        self.assertEqual(self.data["projection"]["jobs_normalized"], 40)
-        self.assertEqual(self.data["projection"]["current_student_intern_hits"], 0)
-        self.assertEqual(
-            (
-                self.data["projection"]["production_sources"],
-                self.data["projection"]["original_master_coverage"],
-                self.data["projection"]["original_master_total"],
-            ),
-            (257, 188, 246),
-        )
-
-    def test_only_production_ready_adapters_are_registered(self):
-        self.assertIs(scanner.ADAPTERS["smartrecruiters"], smartrecruiters.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["hawksearch_v2"], hawksearch_v2.fetch_jobs)
-        self.assertNotIn("continental_rest", scanner.ADAPTERS)
-        self.assertFalse(
-            (ROOT / "src" / "scraper" / "company_careers" / "adapters" / "continental_rest.py").exists()
-        )
-
-    def test_registry_validator_knows_both_sources_and_contracts(self):
-        expected = {
-            "Bosch": "smartrecruiters:boschgroup",
-            "Aptiv": (
-                "hawksearch_v2:aptivcareers.searchapi-na.hawksearch.com:"
-                "28fad22cfe584b879917858203dd97ce"
-            ),
-        }
-        for name, source in expected.items():
-            with self.subTest(name=name):
-                row = self.rows[name]
-                self.assertIsNone(registry_validator.configuration_error(row))
-                self.assertEqual(registry_validator.source_key(row), source)
-
-    def test_only_ready_targets_are_appended_to_the_exact_255_entry_prefix(self):
-        # The validation artifact remains immutable milestone evidence.
-        self.assertFalse(self.data["production_registry_activated"])
-        self.assertTrue(all(value is False for value in self.data["publication"].values()))
-
-        production_data = yaml.safe_load(PRODUCTION.read_bytes())["target_companies"]
-        baseline_count = self.data["baseline"]["production_sources"]
-        baseline = yaml.safe_load(BASELINE_REGISTRY.read_bytes())["target_companies"]
-        self.assertEqual(len(baseline), baseline_count)
-        assert_historical_prefix(self, production_data, baseline)
-        projection_count = self.data["projection"]["production_sources"]
-        promoted = ["Bosch", "Aptiv"]
-        self.assertGreaterEqual(len(production_data), projection_count)
-        self.assertEqual([row["name"] for row in production_data[baseline_count:projection_count]], promoted)
-        self.assertEqual(
-            len(load_parent_source_mappings()),
-            self.data["baseline"]["parent_mappings"] + 1,
-        )
-
-        runtime_fields = {
-            "smartrecruiters": (
-                "name", "platform", "slug", "careers_url", "endpoint_url",
-                "endpoint_variant", "identity_regex", "allowed_apply_hosts",
-                "page_size", "max_pages", "max_jobs", "max_response_bytes",
-                "selective_detail_enrichment",
-            ),
-            "hawksearch_v2": (
-                "name", "platform", "careers_url", "endpoint_url",
-                "endpoint_variant", "client_guid", "identity_regex", "locale",
-                "allowed_source_hosts", "allowed_apply_hosts", "page_size",
-                "max_pages", "max_jobs",
-            ),
-            "workday": (
-                "name", "platform", "tenant", "wd_subdomain", "site_id",
-                "careers_url", "allowed_apply_hosts", "page_size",
-                "max_pages", "max_jobs", "evidence_source",
-                "evidence_confidence", "evidence_timestamp",
-            ),
-        }
-        for production_row in production_data[baseline_count:projection_count]:
-            validated_row = with_reliability_repairs(
-                [self.rows[production_row["name"]]]
-            )[0]
-            fields = runtime_fields[production_row["platform"]]
-            self.assertEqual(production_row, {field: validated_row[field] for field in fields})
-
-        names = [row["name"] for row in production_data]
-        for name in promoted:
-            self.assertEqual(names.count(name), 1)
-        self.assertEqual(names.count("Continental"), 1)
-        self.assertNotIn("Copperleaf", names)
-        self.assertNotIn("IFS1", {row.get("slug") for row in production_data})
-
-        renesas = next(row for row in production_data if row["name"] == "Renesas Electronics")
-        self.assertEqual(names.count("Renesas Electronics"), 1)
-        self.assertEqual(renesas["platform"], "smartrecruiters")
-        self.assertEqual(renesas["slug"], "RenesasElectronics")
-
-    def test_additional_smartrecruiters_candidates_are_safely_classified(self):
-        rows = {
-            row["name"]: row for row in self.data["additional_smartrecruiters_candidates"]
-        }
-        self.assertTrue(rows["Renesas Electronics"]["production_ready"])
-        self.assertEqual(rows["Renesas Electronics"]["jobs_normalized_each_run"], 20)
-        self.assertEqual(rows["Renesas Electronics"]["current_student_intern_hits_each_run"], 1)
-        self.assertFalse(rows["Copperleaf"]["production_ready"])
-        self.assertIn("mixes", rows["Copperleaf"]["reason"])
-
-    def test_generic_adapters_have_no_company_specific_branches(self):
-        source = (
-            inspect.getsource(smartrecruiters) + inspect.getsource(hawksearch_v2)
-        ).casefold()
-        for company in ("bosch", "aptiv", "continental", "renesas", "copperleaf"):
-            self.assertNotRegex(source, rf"\b{company}\b")
-
-    def test_research_inventory_no_longer_classifies_smartrecruiters_as_future(self):
-        self.assertIn(
-            "smartrecruiters", investigate_remaining_companies.EXISTING_ADAPTER_FAMILIES
-        )
-        self.assertIn("smartrecruiters", investigate_unknown_companies.EXISTING_ADAPTERS)
-        self.assertNotIn(
-            "smartrecruiters", investigate_unknown_companies.KNOWN_FUTURE_FAMILIES
-        )
-        self.assertNotIn(
-            "smartrecruiters", company_watchlist_common.DETECTED_BUT_UNSUPPORTED
-        )
-        self.assertIn(
-            "smartrecruiters", company_watchlist_common.DETECTED_REQUIRES_REVIEW
-        )
 
 
 if __name__ == "__main__":

@@ -486,37 +486,6 @@ def test_malformed_eightfold_receipts_are_rejected_in_both_validators(employers,
     assert read_public_event_line((json.dumps(receipt) + " " * 4096 + "\n").encode()) is None
 
 
-def test_eightfold_reversal_is_exact_and_sealed(tmp_path):
-    from scripts import validate_closeout_recovery as proof
-
-    record = proof.recovery_revision(proof.EIGHTFOLD_REVISION, proof.EIGHTFOLD_REVISION_SHA256)
-    diagnostics = proof.recovery_revision(
-        proof.FAILURE_DIAGNOSTICS_REVISION, proof.FAILURE_DIAGNOSTICS_REVISION_SHA256
-    )
-    cost_planner = proof.recovery_revision(proof.WORKDAY_COST_REVISION, proof.WORKDAY_COST_REVISION_SHA256)
-    for path, change in record.items():
-        current = (proof.ROOT / path).read_bytes()
-        eightfold = proof.restore_runtime_revision(path, current, cost_planner)
-        eightfold = proof.restore_runtime_revision(path, eightfold, diagnostics)
-        assert proof.digest(eightfold) == change["patched_sha256"]
-        predecessor = proof.restore_runtime_revision(path, eightfold, record)
-        assert proof.digest(predecessor) == change["original_sha256"]
-        if path in {"scripts/public_ci_report.py", "src/scraper/company_careers/scanner.py"}:
-            assert proof.digest(predecessor) == proof.recovery_revision(
-                proof.D1_REVISION, proof.D1_REVISION_SHA256
-            )[path]["patched_sha256"]
-        assert proof.before_recovery_revision(path, current) == proof.before_recovery_revision(path, predecessor)
-        duplicate = tmp_path / path
-        duplicate.parent.mkdir(parents=True, exist_ok=True)
-        duplicate.write_bytes(current)
-    proof.validate_eightfold_revision(tmp_path)
-    duplicate.write_bytes(current + b"\n")
-    with pytest.raises(ValueError, match="Unexpected Eightfold terminal runtime"):
-        proof.validate_eightfold_revision(tmp_path)
-    changed_record = tmp_path / "runtime-reversal.json"
-    changed_record.write_bytes(proof.EIGHTFOLD_REVISION.read_bytes() + b"\n")
-    with pytest.raises(ValueError, match="reversal record changed"):
-        proof.recovery_revision(changed_record, proof.EIGHTFOLD_REVISION_SHA256)
 
 
 if __name__ == "__main__":

@@ -1,32 +1,21 @@
 from __future__ import annotations
 
-import inspect
 import json
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import requests
-import yaml
 
-from tests.company_careers_reliability_assertions import assert_historical_prefix
 
-from scripts import validate_company_registry as registry_validator
 from src.scraper.company_careers import scanner
-from src.scraper.company_careers.adapters import dayforce, paycor, peoplesoft, ukg_pro, workable
+from src.scraper.company_careers.adapters import paycor, peoplesoft, ukg_pro, workable
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
     source_scan_metadata,
 )
-from src.scraper.company_careers.parent_sources import load_parent_source_mappings
 from src.scraper.company_careers.source_health import finalize_source_scan
 
-
-ROOT = Path(__file__).resolve().parents[1]
-VALIDATION = ROOT / "config" / "company_careers_adapter_expansion_v1_batch_a_validation.yaml"
-PRODUCTION = ROOT / "config" / "target_companies.yaml"
-HISTORICAL_PRODUCTION = ROOT / "config" / "target_companies.canadian_expansion_v3_batch_c_validated.yaml"
 
 UKG_BOARD = (
     "https://recruiting.ultipro.ca/COO5001COLT/JobBoard/"
@@ -673,110 +662,6 @@ class WorkableFailClosedContractTests(unittest.TestCase):
             workable.fetch_jobs(session, self.target())
         self.assertEqual(len(session.calls), 1)
         self.assertNotIn("workable", scanner.ADAPTERS)
-
-
-class RecoveryTargetValidationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.data = yaml.safe_load(VALIDATION.read_text(encoding="utf-8"))
-        cls.rows = {row["name"]: row for row in cls.data["recovery_targets"]}
-
-    def test_exact_targets_and_repeatable_validation_outcome(self):
-        self.assertEqual(
-            list(self.rows),
-            [
-                "SMART Technologies",
-                "CoolIT Systems",
-                "AltaLink",
-                "Ballard Power Systems",
-                "City of Calgary",
-            ],
-        )
-        ready = [name for name, row in self.rows.items() if row["production_ready"]]
-        self.assertEqual(ready, ["CoolIT Systems", "Ballard Power Systems", "City of Calgary"])
-        self.assertEqual(self.rows["SMART Technologies"]["validation_status"], "session_or_waf_dependency")
-        self.assertEqual(self.rows["AltaLink"]["validation_status"], "captcha_dependency")
-
-    def test_only_repeatably_validated_adapters_are_registered(self):
-        self.assertIs(scanner.ADAPTERS["ukg_pro"], ukg_pro.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["paycor"], paycor.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["peoplesoft"], peoplesoft.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["dayforce"], dayforce.fetch_jobs)
-        self.assertNotIn("workable", scanner.ADAPTERS)
-
-    def test_registered_targets_use_the_shared_registry_validator(self):
-        expected_sources = {
-            "CoolIT Systems": (
-                "ukg_pro:recruiting.ultipro.ca:coo5001colt:"
-                "05857940-9028-4d4a-8544-26bd990d20d6"
-            ),
-            "Ballard Power Systems": f"paycor:{PAYCOR_CLIENT}",
-            "City of Calgary": "peoplesoft:recruiting.calgary.ca:1",
-        }
-        for name, source in expected_sources.items():
-            with self.subTest(name=name):
-                self.assertIsNone(registry_validator.configuration_error(self.rows[name]))
-                self.assertEqual(registry_validator.source_key(self.rows[name]), source)
-
-    def test_only_ready_targets_are_appended_to_the_unchanged_baseline(self):
-        # The validation artifact remains immutable milestone evidence.
-        self.assertFalse(self.data["production_registry_activated"])
-        self.assertTrue(all(not row["activated"] for row in self.rows.values()))
-
-        production_data = yaml.safe_load(PRODUCTION.read_text(encoding="utf-8"))["target_companies"]
-        historical_data = yaml.safe_load(HISTORICAL_PRODUCTION.read_text(encoding="utf-8"))["target_companies"]
-        baseline_count = self.data["baseline"]["production_sources"]
-        promoted = ["CoolIT Systems", "Ballard Power Systems", "City of Calgary"]
-
-        self.assertGreaterEqual(len(production_data), baseline_count + len(promoted))
-        assert_historical_prefix(self, production_data, historical_data)
-        self.assertEqual(
-            [row["name"] for row in production_data[baseline_count:baseline_count + len(promoted)]],
-            promoted,
-        )
-        self.assertEqual(
-            len(load_parent_source_mappings()),
-            self.data["baseline"]["parent_mappings"] + 1,
-        )
-        self.assertEqual(
-            (
-                self.data["baseline"]["original_master_coverage"],
-                self.data["baseline"]["original_master_total"],
-            ),
-            (186, 246),
-        )
-        production_names = [row["name"] for row in production_data]
-        for name in promoted:
-            self.assertEqual(production_names.count(name), 1)
-        historical_names = production_names[:baseline_count + len(promoted)]
-        self.assertNotIn("SMART Technologies", historical_names)
-        self.assertEqual(production_names.count("SMART Technologies"), 1)
-        self.assertNotIn("AltaLink", production_names)
-
-        runtime_fields = {
-            "ukg_pro": ("name", "platform", "careers_url", "identity_regex", "max_pages", "max_jobs"),
-            "paycor": (
-                "name", "platform", "careers_url", "endpoint_url", "identity_regex", "max_pages", "max_jobs",
-            ),
-            "peoplesoft": (
-                "name", "platform", "careers_url", "listing_url", "identity_regex",
-                "allowed_apply_hosts", "site_id", "max_pages", "max_jobs",
-            ),
-        }
-        for production_row in production_data[baseline_count:baseline_count + len(promoted)]:
-            validated_row = self.rows[production_row["name"]]
-            fields = runtime_fields[production_row["platform"]]
-            self.assertEqual(production_row, {field: validated_row[field] for field in fields})
-
-    def test_generic_adapters_have_no_company_specific_branches(self):
-        source = "\n".join(inspect.getsource(module).casefold() for module in (ukg_pro, paycor, peoplesoft, workable))
-        for company in self.rows:
-            self.assertNotIn(company.casefold(), source)
-
-    def test_pason_attribution_remains_separate(self):
-        source = inspect.getsource(ukg_pro).casefold()
-        self.assertNotIn("pason", source)
-        self.assertNotIn("iws", source)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import sys
 from datetime import datetime, timezone
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -30,17 +29,12 @@ from src.scraper.company_careers.scanner import CompanyCareersScanner
 from src.scraper.company_careers.workday_throttle import WorkdayThrottle
 from src.scraper.company_careers.source_cooldown import reconcile_source_health
 from src.scraper.company_careers.student_roles import (
-    build_student_job_filter,
-    build_student_search_diagnostics,
-    build_student_location_filter,
     configure_student_targets,
     rank_student_jobs,
-    student_search_query,
     student_search_terms,
-    write_student_ranked_jobs_artifacts,
 )
 from src.integrations.supabase_job_store import SupabaseAccessError, SupabaseJobStore
-from src.utils.job_search_pipeline import JobSearchPipeline
+from src.utils.job_search_pipeline import build_student_pipeline
 
 
 DEFAULT_LOCATIONS = ["Canada", "United States", "Remote"]
@@ -238,44 +232,8 @@ def main(argv: list[str] | None = None) -> int:
         cooldown_states=source_health,
         as_of=started_at,
     )
-    pipeline = JobSearchPipeline(
-        keywords=student_search_query(args.include_new_grad),
-        locations=args.locations,
-        job_type="internship",
-        experience_level="entry",
-        max_jobs_per_site=args.max_jobs,
-        scrapers=["company_careers"],
-        use_database=True,
-        company_careers_scanner=scanner,
-        company_careers_job_filter=build_student_job_filter(
-            include_new_grad=args.include_new_grad,
-            candidate_profile=candidate_profile,
-        ),
-        company_careers_location_filter=build_student_location_filter(
-            locations=args.locations,
-            allow_international=bool(
-                candidate_profile and candidate_profile.allows_international
-            ),
-        ),
-        company_careers_ranked_writer=partial(
-            write_student_ranked_jobs_artifacts,
-            include_new_grad=args.include_new_grad,
-            candidate_profile=candidate_profile,
-            freshness_by_key=(
-                freshness_runtime.annotations if freshness_runtime else None
-            ),
-            retention_policy=(
-                freshness_config.retention if freshness_config else None
-            ),
-            now=started_at,
-        ),
-        company_careers_diagnostics_builder=partial(
-            build_student_search_diagnostics,
-            candidate_profile=candidate_profile,
-        ),
-        company_careers_report_processor=(
-            freshness_runtime.process_report if freshness_runtime else None
-        ),
+    pipeline = build_student_pipeline(
+        args, scanner, candidate_profile, freshness_runtime, started_at, use_database=True
     )
     try:
         pipeline.search_jobs()

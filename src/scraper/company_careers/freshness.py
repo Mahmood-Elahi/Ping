@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, MutableMapping, Optional
@@ -12,6 +12,7 @@ from typing import Any, Iterable, Mapping, MutableMapping, Optional
 import yaml
 
 from src.integrations.supabase_job_store import (
+    job_mapping,
     generate_provider_source_key,
     generate_source_key,
 )
@@ -289,7 +290,7 @@ def reconcile_lifecycle(
     incoming: MutableMapping[str, dict[str, Any]] = {}
     incoming_owners: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {}
     for raw_job in current_jobs:
-        values = _job_mapping(raw_job)
+        values = job_mapping(raw_job)
         source_key = stable_job_key(values)
         scope = normalize_source_scope(values.get("source_scope"))
         logical_scope = source_scope_key(values.get("company"), scope)
@@ -723,7 +724,7 @@ class FreshnessRuntime:
         rows: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
         for job in jobs:
-            values = _job_mapping(job)
+            values = job_mapping(job)
             key = stable_job_key(values)
             ownership = (
                 key,
@@ -992,17 +993,6 @@ def _validate_state(state: Any) -> None:
         parse_reference_time(str(entry["last_seen_at"]))
         if entry["lifecycle_status"] not in LIFECYCLE_STATUSES:
             raise FreshnessStateError(f"state.jobs[{source_key!r}] has invalid lifecycle_status")
-
-
-def _job_mapping(job: Mapping[str, Any] | Any) -> dict[str, Any]:
-    if isinstance(job, Mapping):
-        return dict(job)
-    to_dict = getattr(job, "to_dict", None)
-    if callable(to_dict):
-        return dict(to_dict())
-    if is_dataclass(job):
-        return asdict(job)
-    raise TypeError("job must be a mapping or expose to_dict()")
 
 
 def _identity_payload(values: Mapping[str, Any]) -> tuple[str, str, str, str]:

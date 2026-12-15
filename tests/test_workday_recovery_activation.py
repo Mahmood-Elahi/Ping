@@ -5,12 +5,13 @@ import json
 import pytest
 import yaml
 from scripts import validate_source_integrity_canaries as canary
-from scripts import validate_workday_recovery_activation as activation
 from src.scraper.company_careers.models import CompanyTarget
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "reports/workday-recovery-batch1-activation-2026-10-26"
-CANDIDATES = {r["name"]:r for r in yaml.safe_load((PACKAGE / "activation_proposal.yaml").read_text())["target_companies"]}
-NAMES = tuple(CANDIDATES)
+NAMES = ('Lattice Semiconductor', 'Keyera', 'Ovintiv', 'AESO (Alberta Electric System Operator)', 'Vermilion Energy', 'Whitecap Resources', 'Strathcona Resources', 'Hydro Ottawa', 'BCI', 'Lumentum', 'NAV CANADA', 'ApplyBoard', 'Arctic Wolf', 'Proofpoint', 'Allegro MicroSystems', 'Bruce Power', 'Cineplex', 'Multimatic', 'Solera Holdings', 'Enbridge')
+CANDIDATES = {row["name"]: row for row in yaml.safe_load(
+    (ROOT / "config/target_companies.yaml").read_text()
+)["target_companies"] if row["name"] in NAMES}
+
 
 class Response:
     status_code = 200
@@ -139,39 +140,3 @@ def test_solera_facet_cannot_be_ignored_or_broadened(scenario, monkeypatch):
     assert result["authoritative_for_absence"] is False
     assert result["canary_outcome"] != "PASS_COMPLETE"
     assert all(body["appliedFacets"] == target.applied_facets for _, body in session.calls)
-
-
-def test_activation_package_preserves_all_other_513_effective_and_raw_rows():
-    assert activation.validate_package() == {
-        'status': 'PASS', 'sources': 20, 'unchanged_companies': 513,
-        'live_jobs_accounted': 1303, 'live_physical_requests': 76,
-        'network_requests': 0, 'production_writes': 0,
-    }
-
-
-@pytest.mark.parametrize('field,value', [
-    ('canary_outcome','FAIL_INCOMPLETE'), ('source_identity_status','unproven'),
-    ('can_reconcile_absence',False), ('terminal_evidence_valid',False),
-    ('inventory_items_collected',146), ('total_available',None),
-    ('unreadable_items',1), ('rejected_items',1), ('collection_changed_during_scan',True),
-    ('safety_limit_reached',True), ('requests_started',29),
-    ('source_config_key','workday:other:wrong'), ('source_scope','other'),
-    ('company','Other Employer'), ('physical_count_is_upper_bound',True),
-])
-def test_activation_rejects_failed_or_mismatched_live_evidence(field,value):
-    source=json.loads((PACKAGE/'manifest.json').read_text())['sources'][0]
-    result=deepcopy(json.loads((PACKAGE/'evidence.json').read_text())['sources'][0]['result'])
-    result[field]=value
-    with pytest.raises(ValueError):
-        activation.validate_result(result,source)
-
-
-@pytest.mark.parametrize('filename', list(activation.ARTIFACT_HASHES))
-def test_immutable_rollback_and_live_artifacts_cannot_be_rewritten(filename,tmp_path):
-    import shutil
-    package=tmp_path/activation.PACKAGE
-    shutil.copytree(PACKAGE,package)
-    with (package/filename).open('a') as f:
-        f.write('\n# changed')
-    with pytest.raises(ValueError,match='Immutable activation artifact changed'):
-        activation.validate_package(tmp_path)

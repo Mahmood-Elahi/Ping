@@ -2,13 +2,12 @@
 
 This document describes the current system structure. Normative source-safety
 rules live in [Source Contracts](SOURCE_CONTRACTS.md); commands and deployment
-procedures live in [Operations](OPERATIONS.md); historical decisions live in
-[Roadmap](ROADMAP.md).
+procedures live in [Operations](OPERATIONS.md).
 
 ## System flow
 
 ```text
-CLI / API / scheduled dashboard
+Search CLI / student scan / scheduled dashboard
             |
             v
     JobSearchPipeline
@@ -43,9 +42,10 @@ identity-valid inventory that may authorize absence.
 
 | Path | Responsibility |
 |---|---|
-| `main.py` | CLI for search, parsing, and document-generation flows |
-| `main_api.py` | FastAPI search, WebSocket progress, history, and SQLite job access |
-| `src/utils/job_search_pipeline.py` | Shared CLI/API orchestration and artifact/database output |
+| `main.py` | LinkedIn and direct employer search CLI |
+| `src/utils/job_search_pipeline.py` | Shared student scan setup, search, artifacts and optional SQLite deduplication |
+| `scripts/update_student_dashboard.py` | Coordinates scanning, Supabase synchronization and publication |
+| `src/integrations/dashboard_sync_recovery.py` | Seals and validates snapshots and manages recovery leases for durable sync |
 | `src/scraper/search/linkedin_scraper/` | Playwright LinkedIn acquisition |
 | `src/scraper/company_careers/scanner.py` | Registry dispatch, finalization, filtering, ranking, and coverage |
 | `src/scraper/company_careers/adapters/` | Provider-specific enumeration and normalization |
@@ -77,10 +77,10 @@ authority, and health diagnostics. These fields do not self-authorize. The
 finalizer converts them into canonical `complete`, `incomplete`, or `failed`
 state.
 
-The scanner retains a legacy raw `list[JobRecord]` compatibility bridge for
-direct/custom callers and injected tests. Production registry dispatch uses
-explicit results. Session metadata aliases are cleared around every invocation
-so evidence cannot leak between sources.
+The scanner requires an explicit result. Adapters using session metadata
+capture their observations at the adapter boundary. The scanner clears session
+aliases between sources. HTTP workers run concurrently while browser navigation
+stays on the thread that owns Playwright. Results retain registry order.
 
 ## Identity hierarchy
 
@@ -125,21 +125,9 @@ inventory, or contradictory identity still fail closed. Valid earlier pages
 may be retained as positive-only partial progress for explicitly reviewed
 late-transient-failure paths.
 
-The historical 43-boundary Phase 3 review classified 29 atomic adapters, seven
-split inventory/hydration adapters, two partial-progress adapters, four
-coupled-by-design adapters, and one Phase 4 handoff:
-
-- Split: Ashby, BambooHR, Greenhouse, SmartRecruiters, Deel, Paycor, and
-  PeopleSoft.
-- Partial-progress: Lever and Cornerstone CSOD.
-- Coupled-by-design: ADP, browser-rendered HTML, Dayforce, and SAP
-  SuccessFactors.
-- Phase 4 handoff: Workday.
-- Atomic: Amazon, Apple, Atlassian, Avature, BeeSite, ClearCompany, Eightfold,
-  embedded data, Exalead, first-party JSON, Google, HawkSearch v2, HiBob, IBM
-  Search, iCIMS/Jibe/Radancy, Jobvite, M-Cloud CWS, Meta, Oracle Recruiting,
-  Phenom, public JSON variants, Shopify, source XML, StartDate, static HTML,
-  TalentBrew, Teamtailor, Uber, and UKG Pro.
+Greenhouse, SmartRecruiters, Ashby, BambooHR, Deel, Paycor and PeopleSoft
+separate inventory from detail hydration. Lever and Cornerstone can retain
+partial progress after specific transient failures.
 
 Provider-specific subpaths remain explicit: ADP Workforce Now and ADP MyJobs;
 iCIMS Jibe, iCIMS Radancy, and the iCIMS legacy portal; plus the separately
@@ -203,6 +191,7 @@ migration path is:
 8. `20261010_phase6_incremental_checkpoints.sql`
 9. `20261015_optimize_source_sync_finalizer.sql`
 10. `20261202_retention_and_sync_accounting.sql`
+11. `20261212_dashboard_sync_recovery.sql`
 
 The latest finalizer serializes each logical source scope across scans and with
 explicit source retirement, uses a scope/key index for ownership enumeration,
@@ -251,12 +240,23 @@ between sends. Deferred sources have no absence authority. Cross-host deferrals
 leave source health untouched. A same-host deferral can carry the host deadline
 forward without adding a failure to the source streak.
 
+When adaptive scheduling is enabled, a reviewed telemetry profile sets the
+lane budget. Admission prioritizes verified warm boards and reserves capacity
+for recovery. Staging a board does not count as sending a request. A reviewed
+resumption trial can continue an interrupted traversal subject to identity,
+time, budget and throttle checks. All results still go through finalization.
+
+SuccessFactors selects the sealed table profile first, then checks reviewed
+recovery contracts. Other targets use baseline parsing. The three routes share
+transport, request accounting and mutation handling. Profile mismatches fail
+before dispatch.
+
 ## Incremental architecture
 
-Phase 6 added typed run modes, result authority, bounded checkpoint storage,
-material fingerprints, positive-only persistence, forced-full selection, and
-validated-snapshot primitives. No production adapter enables incremental
-crawling; every active family remains full-crawl-only.
+The incremental module owns result authority, run modes, material fingerprints
+and bounded checkpoint validation. Production acquisition uses full crawls.
+The Greenhouse and SmartRecruiters policies explicitly disable incremental
+selection. Supabase persists accepted checkpoint state atomically.
 
 If future evidence supports an incremental path, it must bind checkpoint state
 to source scope, provider identity, config fingerprint, and strategy version;

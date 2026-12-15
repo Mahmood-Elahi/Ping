@@ -1,33 +1,15 @@
 from __future__ import annotations
 
-import inspect
 import json
 import unittest
-from pathlib import Path
+from src.scraper.company_careers.registry import load_target_companies
 
 import requests
-import yaml
 
-from tests.company_careers_reliability_assertions import (
-    assert_historical_prefix,
-    with_reliability_repairs,
-)
 
-from scripts import company_watchlist_common, investigate_remaining_companies, investigate_unknown_companies
-from scripts.refingerprint_uncovered_companies import load_master_workbook, reconcile_master
-from scripts import validate_company_registry as registry_validator
 from src.scraper.company_careers import scanner
 from src.scraper.company_careers.adapters import adp, hibob, sap_successfactors
 from src.scraper.company_careers.models import AdapterError, AdapterResult, CompanyTarget
-from src.scraper.company_careers.parent_sources import load_parent_source_mappings
-from src.scraper.company_careers.registry import load_target_companies
-
-
-ROOT = Path(__file__).resolve().parents[1]
-VALIDATION = ROOT / "config" / "company_careers_adapter_expansion_v1_batch_c_validation.yaml"
-VALIDATED = ROOT / "config" / "target_companies.company_careers_adapter_expansion_v1_batch_c_validated.yaml"
-PRODUCTION = ROOT / "config" / "target_companies.yaml"
-BASELINE_REGISTRY = ROOT / "config" / "target_companies.calgary_canada_expansion_v2_batch_a_validated.yaml"
 
 
 class Response:
@@ -255,7 +237,8 @@ def columnized_page(**response_overrides):
         "supportedLocales": ["en_US"],
     }
     response.update(response_overrides)
-    return Response({"jobSearchResult": [{"response": response}], "totalJobs": 1})
+    return Response({"jobSearchResult": [{"response": response}], "totalJobs": 1},
+                    url=columnized_target().endpoint_url)
 
 
 class AdpAdapterTests(unittest.TestCase):
@@ -788,9 +771,22 @@ class ColumnizedRmkAdapterTests(unittest.TestCase):
         post = next(call for call in session.calls if call[0] == "post")
         self.assertEqual(post[2]["json"]["pageNumber"], 0)
         self.assertEqual(post[2]["json"]["sortBy"], "recent")
+        for _, _, options in session.calls:
+            self.assertFalse(options["allow_redirects"])
+
+    def test_columnized_rejects_foreign_response_before_using_it(self):
+        for index in range(3):
+            with self.subTest(index=index):
+                responses = [columnized_identity(), columnized_page(), columnized_detail()]
+                responses[index].url = "https://unapproved.example/search/"
+                session = Session(gets=[responses[0], responses[2]], posts=[responses[1]])
+                with self.assertRaisesRegex(AdapterError, "destination identity"):
+                    sap_successfactors.fetch_jobs(session, columnized_target())
+                self.assertEqual(len(session.calls), index + 1)
 
     def test_csrf_title_id_apply_and_response_bounds_fail_closed(self):
-        bad_identity = Response("<html>Example Rail BS3ColumnizedSearch j2w.searchManager</html>")
+        bad_identity = Response("<html>Example Rail BS3ColumnizedSearch j2w.searchManager</html>",
+                                url=columnized_target().search_url)
         with self.assertRaisesRegex(AdapterError, "CSRF"):
             sap_successfactors.fetch_jobs(Session(gets=[bad_identity]), columnized_target())
         with self.assertRaisesRegex(AdapterError, "detail title"):
@@ -801,90 +797,11 @@ class ColumnizedRmkAdapterTests(unittest.TestCase):
         oversized = [{"response": {}} for _ in range(11)]
         with self.assertRaisesRegex(AdapterError, "page exceeded"):
             sap_successfactors.fetch_jobs(
-                Session(gets=[columnized_identity()], posts=[Response({"jobSearchResult": oversized, "totalJobs": 11})]),
+                Session(gets=[columnized_identity()], posts=[Response(
+                    {"jobSearchResult": oversized, "totalJobs": 11}, url=columnized_target().endpoint_url,
+                )]),
                 columnized_target(max_jobs=20),
             )
-
-
-class BatchCValidationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.data = yaml.safe_load(VALIDATION.read_text(encoding="utf-8"))
-        cls.targets = load_target_companies(str(VALIDATED))
-
-    def test_projection_and_repeatable_target_results(self):
-        self.assertEqual(self.data["projection"]["production_sources"], 274)
-        self.assertEqual(self.data["projection"]["original_master_coverage"], 196)
-        self.assertEqual(self.data["projection"]["jobs_normalized"], 84)
-        self.assertEqual(self.data["projection"]["current_student_intern_hits"], 0)
-        observed = {row["name"]: row["jobs_normalized_each_run"] for row in self.data["recovery_targets"]}
-        self.assertEqual(observed, {
-            "Astrobotic": 14, "Intuitive Machines": 20, "FANUC": 20,
-            "Helcim": 10, "CPKC": 20,
-        })
-
-    def test_validated_targets_are_appended_once_to_exact_269_entry_prefix(self):
-        self.assertIs(scanner.ADAPTERS["adp"], adp.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["hibob"], hibob.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["sap_successfactors"], sap_successfactors.fetch_jobs)
-
-        production = yaml.safe_load(PRODUCTION.read_bytes())["target_companies"]
-        validated = yaml.safe_load(VALIDATED.read_text(encoding="utf-8"))["target_companies"]
-        baseline = yaml.safe_load(BASELINE_REGISTRY.read_bytes())["target_companies"]
-        self.assertEqual(len(baseline), 269)
-        assert_historical_prefix(self, production, baseline)
-        promoted = ["Astrobotic", "Intuitive Machines", "FANUC", "Helcim", "CPKC"]
-        self.assertGreaterEqual(len(production), len(validated))
-        self.assertEqual(production[269:274], with_reliability_repairs(validated))
-        self.assertEqual([row["name"] for row in production[269:274]], promoted)
-        names = [row["name"] for row in production]
-        for name in promoted:
-            self.assertEqual(names.count(name), 1)
-        self.assertEqual(len(load_parent_source_mappings()), 5)
-
-        fanuc = production[271]
-        self.assertEqual(fanuc["name"], "FANUC")
-        self.assertEqual(fanuc["identity_regex"], "^FANUC America$")
-        self.assertEqual(fanuc["organization_id"], "G36B3N8NPGHCGC17")
-
-        master = reconcile_master(
-            load_master_workbook(ROOT / "config" / "company_watchlist.xlsx"),
-            load_target_companies(str(PRODUCTION)),
-            load_parent_source_mappings(),
-        )
-        self.assertGreaterEqual(len(master.canonical_names) + len(master.mapped_names), 208)
-        self.assertEqual(master.total, 246)
-
-        # The validation artifact remains immutable milestone evidence.
-        self.assertFalse(self.data["production_registry_activated"])
-        self.assertTrue(all(value is False for value in self.data["publication"].values()))
-
-    def test_registry_validator_knows_all_new_contracts(self):
-        expected = {
-            "Astrobotic": "adp:workforcenow.cloud.adp.com:dde86c74-1cf6-4830-b396-33b9bd085ff9",
-            "Intuitive Machines": "adp:workforcenow.adp.com:b0e24f83-6e4d-492d-9d6a-bc0fea197d6a",
-            "FANUC": "adp:g36b3n8npghcgc17:fanuc",
-            "Helcim": "hibob:helcim",
-            "CPKC": "sap_successfactors:careers.cpr.ca",
-        }
-        rows = yaml.safe_load(VALIDATED.read_text(encoding="utf-8"))["target_companies"]
-        for row in rows:
-            with self.subTest(name=row["name"]):
-                self.assertIsNone(registry_validator.configuration_error(row))
-                self.assertEqual(registry_validator.source_key(row), expected[row["name"]])
-
-    def test_generic_adapters_have_no_company_specific_branches(self):
-        source = (inspect.getsource(adp) + inspect.getsource(hibob) + inspect.getsource(sap_successfactors)).casefold()
-        for company in ("astrobotic", "intuitive machines", "fanuc", "helcim", "cpkc"):
-            self.assertNotIn(company, source)
-
-    def test_research_tools_classify_new_families_as_reviewed_existing_adapters(self):
-        self.assertIn("adp", investigate_remaining_companies.EXISTING_ADAPTER_FAMILIES)
-        self.assertIn("hibob", investigate_remaining_companies.EXISTING_ADAPTER_FAMILIES)
-        self.assertIn("adp", investigate_unknown_companies.EXISTING_ADAPTERS)
-        self.assertNotIn("adp", investigate_unknown_companies.KNOWN_FUTURE_FAMILIES)
-        self.assertIn("adp", company_watchlist_common.DETECTED_REQUIRES_REVIEW)
-        self.assertIn("hibob", company_watchlist_common.DETECTED_REQUIRES_REVIEW)
 
 
 if __name__ == "__main__":
