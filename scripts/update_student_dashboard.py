@@ -10,7 +10,6 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -50,16 +49,11 @@ from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry, auth
 from src.scraper.company_careers.workday_throttle import WorkdayThrottle
 from src.scraper.company_careers.source_cooldown import cooldown_active, reconcile_source_health, source_health_key
 from src.scraper.company_careers.student_roles import (
-    build_student_job_filter,
-    build_student_search_diagnostics,
-    build_student_location_filter,
     configure_student_targets,
     rank_student_jobs,
-    student_search_query,
     student_search_terms,
-    write_student_ranked_jobs_artifacts,
 )
-from src.utils.job_search_pipeline import JobSearchPipeline
+from src.utils.job_search_pipeline import JobSearchPipeline, build_student_pipeline
 from scripts.public_ci_report import PublicCIReporter
 
 
@@ -239,45 +233,7 @@ def build_pipeline(
         workday_lane=workday_lane,
         workday_recovery_identity_gate=identity_gate,
     )
-    return JobSearchPipeline(
-        keywords=student_search_query(args.include_new_grad),
-        locations=args.locations,
-        job_type="internship",
-        experience_level="entry",
-        max_jobs_per_site=args.max_jobs,
-        scrapers=["company_careers"],
-        use_database=False,
-        company_careers_scanner=scanner,
-        company_careers_job_filter=build_student_job_filter(
-            include_new_grad=args.include_new_grad,
-            candidate_profile=candidate_profile,
-        ),
-        company_careers_location_filter=build_student_location_filter(
-            locations=args.locations,
-            allow_international=bool(
-                candidate_profile and candidate_profile.allows_international
-            ),
-        ),
-        company_careers_ranked_writer=partial(
-            write_student_ranked_jobs_artifacts,
-            include_new_grad=args.include_new_grad,
-            candidate_profile=candidate_profile,
-            freshness_by_key=(
-                freshness_runtime.annotations if freshness_runtime else None
-            ),
-            retention_policy=(
-                freshness_runtime.config.retention if freshness_runtime else None
-            ),
-            now=as_of,
-        ),
-        company_careers_report_processor=(
-            freshness_runtime.process_report if freshness_runtime else None
-        ),
-        company_careers_diagnostics_builder=partial(
-            build_student_search_diagnostics,
-            candidate_profile=candidate_profile,
-        ),
-    )
+    return build_student_pipeline(args, scanner, candidate_profile, freshness_runtime, as_of)
 
 
 def _recovery_identity(args: argparse.Namespace) -> dict[str, Any]:
@@ -316,18 +272,23 @@ def _recovery_identity(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _publication_inputs(report: Any, updated_health: list[dict[str, Any]]) -> dict[str, Any]:
-    columns = {"name", "company", "platform", "enabled", "status",
-               "coverage_relationship", "canonical_parent", "mapped_jobs"}
-    return {
-        "source_health": updated_health,
-        "companies": [{key: value for key, value in item.items() if key in columns}
-                      for item in report.coverage()],
+def _publication_inputs(report: Any, updated_health: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    inputs = {
+        "companies": report.coverage(),
         "statuses": {result.target.name: result.status for result in report.results},
-        "coverage": {key: report.original_coverage.get(key) for key in (
-            "mapped_child_brands_covered", "total_original_companies_covered",
-        )},
+        "coverage": report.original_coverage,
     }
+    if updated_health is not None:
+        # Only journal the fields needed to resume publication.
+        columns = {"name", "company", "platform", "enabled", "status",
+                   "coverage_relationship", "canonical_parent", "mapped_jobs"}
+        inputs["source_health"] = updated_health
+        inputs["companies"] = [{k: v for k, v in item.items() if k in columns}
+                               for item in inputs["companies"]]
+        inputs["coverage"] = {k: report.original_coverage.get(k) for k in (
+            "mapped_child_brands_covered", "total_original_companies_covered",
+        )}
+    return inputs
 
 
 def run_update(args: argparse.Namespace) -> int:
@@ -590,11 +551,7 @@ def run_update(args: argparse.Namespace) -> int:
         raise
 
     if publication is None:
-        publication = {
-            "companies": report.coverage(),
-            "statuses": {result.target.name: result.status for result in report.results},
-            "coverage": report.original_coverage,
-        }
+        publication = _publication_inputs(report)
     try:
         sheet_counts = _publish_dashboard(
             publisher, job_store, reporter, freshness_config, run_started, started_at, publication,

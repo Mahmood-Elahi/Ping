@@ -20,11 +20,11 @@ from urllib.parse import parse_qs, urlparse
 import requests
 import yaml
 
-from src.utils.source_scope import normalize_source_scope
 
 if str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from src.utils.source_scope import normalize_source_scope
 from src.scraper.company_careers.adapters import (
     adp,
     apple,
@@ -64,16 +64,6 @@ DEFAULT_CURRENT_CONFIG = Path("config/target_companies.yaml")
 DEFAULT_CANDIDATE_CONFIG = Path("config/target_companies.generated.yaml")
 DEFAULT_OUTPUT = Path("output/company_registry_validation.json")
 DEFAULT_VALIDATED_CONFIG = Path("config/target_companies.validated.yaml")
-WORKDAY_CANDIDATE_CONFIG = Path("config/target_companies.workday_candidates.yaml")
-WORKDAY_VALIDATED_CONFIG = Path("config/target_companies.workday_validated.yaml")
-ORACLE_CANDIDATE_CONFIG = Path("config/target_companies.oracle_candidates.yaml")
-ORACLE_VALIDATED_CONFIG = Path("config/target_companies.oracle_validated.yaml")
-SUCCESSFACTORS_CANDIDATE_CONFIG = Path("config/target_companies.successfactors_candidates.yaml")
-SUCCESSFACTORS_VALIDATED_CONFIG = Path("config/target_companies.successfactors_validated.yaml")
-EIGHTFOLD_CANDIDATE_CONFIG = Path("config/target_companies.eightfold_candidates.yaml")
-EIGHTFOLD_VALIDATED_CONFIG = Path("config/target_companies.eightfold_validated.yaml")
-PHENOM_CANDIDATE_CONFIG = Path("config/target_companies.phenom_candidates.yaml")
-PHENOM_VALIDATED_CONFIG = Path("config/target_companies.phenom_validated.yaml")
 MAX_BATCH_SIZE = 5
 MAX_NORMALIZED_JOBS = 20
 DEFAULT_TIMEOUT = 20
@@ -1554,27 +1544,15 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     validated_config = args.validated_config
     if validated_config is None:
-        validated_config = (
-            PHENOM_VALIDATED_CONFIG
-            if args.candidate_config == PHENOM_CANDIDATE_CONFIG
-            else (
-                EIGHTFOLD_VALIDATED_CONFIG
-                if args.candidate_config == EIGHTFOLD_CANDIDATE_CONFIG
-                else (
-                    SUCCESSFACTORS_VALIDATED_CONFIG
-                    if args.candidate_config == SUCCESSFACTORS_CANDIDATE_CONFIG
-                    else (
-                        ORACLE_VALIDATED_CONFIG
-                        if args.candidate_config == ORACLE_CANDIDATE_CONFIG
-                        else (
-                            WORKDAY_VALIDATED_CONFIG
-                            if args.candidate_config == WORKDAY_CANDIDATE_CONFIG
-                            else DEFAULT_VALIDATED_CONFIG
-                        )
-                    )
-                )
-            )
-        )
+        candidate = args.candidate_config
+        # Preserve provider-specific output names for operator-supplied candidates.
+        if candidate.parent == Path("config") and candidate.name in {
+            f"target_companies.{provider}_candidates.yaml"
+            for provider in ("phenom", "eightfold", "successfactors", "oracle", "workday")
+        }:
+            validated_config = candidate.with_name(candidate.name.replace("_candidates", "_validated"))
+        else:
+            validated_config = DEFAULT_VALIDATED_CONFIG
     try:
         report = validate_registry(
             args.current_config,

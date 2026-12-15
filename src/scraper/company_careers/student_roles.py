@@ -14,6 +14,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 from src.scraper.company_careers.education_eligibility import (
     AMBIGUOUS,
+    metadata_items,
     GRADUATE_ONLY,
     UNDERGRADUATE_ALLOWED,
     annotate_education_eligibility,
@@ -478,7 +479,7 @@ def detect_student_seasons(job: JobRecord) -> list[str]:
 def sponsorship_metadata(job: JobRecord) -> dict[str, Any]:
     """Extract explicit authorization/sponsorship fields without filtering on them."""
     found: dict[str, Any] = {}
-    for path, value in _metadata_items(job.raw_metadata):
+    for path, value in metadata_items(job.raw_metadata):
         normalized = _normalize_key(path.rsplit(".", 1)[-1])
         if any(fragment in normalized for fragment in SPONSORSHIP_METADATA_FRAGMENTS):
             found[path] = value
@@ -1002,7 +1003,7 @@ def _seniority_signals(title: str) -> list[str]:
 
 def _metadata_values(metadata: Mapping[str, Any], keys: set[str]) -> list[str]:
     values: list[str] = []
-    for path, value in _metadata_items(metadata):
+    for path, value in metadata_items(metadata):
         if _normalize_key(path.rsplit(".", 1)[-1]) not in keys:
             continue
         if isinstance(value, (str, int, float, bool)):
@@ -1010,17 +1011,6 @@ def _metadata_values(metadata: Mapping[str, Any], keys: set[str]) -> list[str]:
         elif isinstance(value, (list, tuple, set)):
             values.extend(str(item) for item in value if isinstance(item, (str, int, float, bool)))
     return values
-
-
-def _metadata_items(value: Any, prefix: str = "") -> Iterable[tuple[str, Any]]:
-    if isinstance(value, Mapping):
-        for key, item in value.items():
-            path = f"{prefix}.{key}" if prefix else str(key)
-            yield path, item
-            yield from _metadata_items(item, path)
-    elif isinstance(value, (list, tuple)):
-        for index, item in enumerate(value):
-            yield from _metadata_items(item, f"{prefix}[{index}]")
 
 
 def _metadata_scalar_values(value: Any, parent_key: str = "") -> list[str]:

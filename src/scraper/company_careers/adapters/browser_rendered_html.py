@@ -22,7 +22,6 @@ from src.scraper.company_careers.models import (
     AdapterResult,
     CompanyTarget,
     InventoryItem,
-    JobRecord,
     SourceScanMetadata,
 )
 from src.scraper.company_careers.listing_completion import ABSOLUTE_LISTING_JOB_CEILING

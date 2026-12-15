@@ -1,8 +1,8 @@
-"""Explicit source-contract opt-in; every non-opted source keeps production84.
+"""Explicit source-contract opt-in; every non-opted source uses baseline parsing.
 
 No report/candidate registry is read by normal runtime. The sealed profile table
 binds exact baseline and reviewed identities. A changed known recovery contract
-fails closed instead of silently selecting the older implementation.
+fails closed instead of silently selecting baseline parsing.
 """
 from dataclasses import asdict
 from functools import lru_cache

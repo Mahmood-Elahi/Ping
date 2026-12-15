@@ -165,7 +165,15 @@ class HiBobCompletionTests(unittest.TestCase):
         self.assertTrue(metadata["complete_collection_response"])
 
 
-class YYCCompletenessTests(unittest.TestCase):
+class GenericLinkCompletenessTests(unittest.TestCase):
+    # The generic collector has different completion rules from YYC's
+    # discovery-only Current Opportunities contract.
+    def target(self):
+        return replace(
+            configured("YYC Calgary Airport Authority"),
+            name="Example Airport", external_id_regex=r"[?&]JobId=([0-9]+)",
+        )
+
     BODY = """
     <html><body>
       <a data-job-id="123" href="/Opportunities?JobId=123">Systems Engineer</a>
@@ -174,7 +182,7 @@ class YYCCompletenessTests(unittest.TestCase):
 
     def test_single_page_flag_can_make_unproven_identity_fully_complete(self):
         target = replace(
-            configured("YYC Calgary Airport Authority"),
+            self.target(),
             single_page_collection=True,
         )
         session = Session([Response(self.BODY, url=str(target.listing_url))])
@@ -188,8 +196,8 @@ class YYCCompletenessTests(unittest.TestCase):
         self.assertEqual(metadata["scan_state"], "complete")
         self.assertEqual(metadata["source_health_code"], "healthy")
 
-    def test_effective_yyc_configuration_remains_incomplete_without_attribution(self):
-        target = configured("YYC Calgary Airport Authority")
+    def test_generic_link_configuration_remains_incomplete_without_attribution(self):
+        target = self.target()
         session = Session([Response(self.BODY, url=str(target.listing_url))])
 
         jobs = static_html.fetch_jobs(session, target)

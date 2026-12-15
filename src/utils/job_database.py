@@ -3,7 +3,7 @@ import os
 import json
 import time
 from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 
 class JobDatabase:
     def __init__(self, db_path: str = "jobs/jobsearch.db"):
@@ -212,40 +212,10 @@ class JobDatabase:
         
         return result
 
-    def get_job(self, job_id: int) -> Optional[Dict[str, Any]]:
-        """Get a specific job by ID"""
-        cur = self.conn.cursor()
-        cur.execute("SELECT * FROM jobs WHERE id = ?", (job_id,))
-        row = cur.fetchone()
-        return dict(row) if row else None
-
     def get_jobs(self, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
         """Get all jobs with pagination"""
         cur = self.conn.cursor()
         cur.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ? OFFSET ?", (limit, offset))
-        rows = cur.fetchall()
-        return [dict(row) for row in rows]
-
-    def search_jobs(self, keyword: str = None, company: str = None, location: str = None) -> List[Dict[str, Any]]:
-        """Search jobs by keyword, company, or location"""
-        cur = self.conn.cursor()
-        query = "SELECT * FROM jobs WHERE 1=1"
-        params = []
-        
-        if keyword:
-            query += " AND (job_title LIKE ? OR job_description LIKE ?)"
-            params.extend([f"%{keyword}%", f"%{keyword}%"])
-        
-        if company:
-            query += " AND company_name LIKE ?"
-            params.append(f"%{company}%")
-            
-        if location:
-            query += " AND job_location LIKE ?"
-            params.append(f"%{location}%")
-        
-        query += " ORDER BY created_at DESC"
-        cur.execute(query, params)
         rows = cur.fetchall()
         return [dict(row) for row in rows]
 
@@ -270,27 +240,6 @@ class JobDatabase:
             "top_companies": top_companies,
             "by_source": by_source
         }
-
-    def migrate_from_json(self, json_files: List[str]) -> int:
-        """Migrate existing JSON job files to the database"""
-        migrated_count = 0
-        
-        for json_file in json_files:
-            try:
-                with open(json_file, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                
-                # Handle both single job and list of jobs
-                jobs = data if isinstance(data, list) else [data]
-                
-                for job in jobs:
-                    if self.add_job(job):
-                        migrated_count += 1
-                        
-            except Exception as e:
-                print(f"Error migrating {json_file}: {e}")
-        
-        return migrated_count
 
     def close(self):
         self.conn.close()

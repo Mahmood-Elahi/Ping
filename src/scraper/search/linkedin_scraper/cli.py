@@ -8,22 +8,11 @@ import json
 import os
 import sys
 from datetime import datetime
-from typing import List, Optional
+from typing import List
 
-try:
-    from dotenv import load_dotenv
-    load_dotenv()  # Load environment variables from .env file
-except ImportError:
-    print("Warning: python-dotenv not installed. .env file will not be loaded.")
+from dotenv import load_dotenv
 
-# Handle both direct execution and module import
-try:
-    from .scraper import LinkedInScraper, LinkedInScraperSync
-except ImportError:
-    # Direct execution - add current directory to path
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    sys.path.insert(0, current_dir)
-    from scraper import LinkedInScraper, LinkedInScraperSync
+from .scraper import LinkedInScraper, LinkedInScraperSync
 
 
 def parse_experience_levels(experience_str: str) -> List[str]:
@@ -33,8 +22,8 @@ def parse_experience_levels(experience_str: str) -> List[str]:
     return [level.strip() for level in experience_str.split(',') if level.strip()]
 
 
-async def async_main():
-    """Async main CLI function."""
+def parse_args():
+    """Parse LinkedIn search and detail options."""
     parser = argparse.ArgumentParser(
         description='LinkedIn Job Scraper (Playwright)',
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -107,270 +96,88 @@ Examples:
         if not args.keywords or not args.location:
             parser.error("keywords and location are required when not using --job-url")
     
-    # Convert timeout to milliseconds for Playwright
-    timeout_ms = args.timeout * 1000
-    
-    if args.sync:
-        # Use synchronous wrapper
-        await sync_scrape(args, timeout_ms)
-    else:
-        # Use async scraper
-        await async_scrape(args, timeout_ms)
+    return args
 
 
-async def async_scrape(args, timeout_ms: int):
-    """Async scraping function."""
-    async with LinkedInScraper(
-        headless=args.headless,
-        timeout=timeout_ms,
-        browser=args.browser,
-        proxy=args.proxy,
-        anonymize=not args.no_anonymize
-    ) as scraper:
-        
-        if args.job_url:
-            # Get details for a specific job
-            print(f"🔍 Getting details for job: {args.job_url}")
-            job_details = await scraper.get_job_details(args.job_url)
-            
-            # Output results
-            if args.output:
-                output_file = args.output
-            else:
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                output_file = f"job_details_{timestamp}.json"
-            
-            os.makedirs(os.path.dirname(output_file) if os.path.dirname(output_file) else '.', exist_ok=True)
-            
-            with open(output_file, 'w', encoding='utf-8') as f:
-                json.dump(job_details, f, indent=2, ensure_ascii=False)
-            
-            print(f"💾 Job details saved to: {output_file}")
-            
-        else:
-            # Collect job links
-            experience_levels = parse_experience_levels(args.experience_levels) if args.experience_levels else None
-            
-            print(f"🔎 Searching for jobs: '{args.keywords}' in '{args.location}'")
-            if args.max_jobs:
-                print(f"📊 Max jobs: {args.max_jobs}")
-            else:
-                print(f"📄 Max pages: {args.max_pages}")
-            if experience_levels:
-                print(f"🎯 Experience levels: {experience_levels}")
-            if args.date_posted:
-                print(f"📅 Date posted: {args.date_posted}")
-            if args.sort_by:
-                print(f"🔀 Sort by: {args.sort_by}")
-            
-            print(f"🌐 Using browser: {args.browser} ({'headless' if args.headless else 'GUI'})")
-            
-            job_links = await scraper.collect_job_links(
-                keywords=args.keywords,
-                location=args.location,
-                max_pages=args.max_pages,
-                experience_levels=experience_levels,
-                date_posted=args.date_posted,
-                sort_by=args.sort_by
-            )
-            
-            # Limit job links if max_jobs is specified
-            if args.max_jobs and args.max_jobs > 0:
-                job_links = job_links[:args.max_jobs]
-                print(f"🔢 Limited to {len(job_links)} jobs (max_jobs: {args.max_jobs})")
-            
-            print(f"✅ Found {len(job_links)} job links")
-            
-            if args.links_only:
-                # Only output links
-                results = {
-                    "job_links": job_links, 
-                    "total_count": len(job_links),
-                    "scraped_at": datetime.now().isoformat(),
-                    "scraper_version": "playwright"
-                }
-                
-                output_file = get_output_filename(args, "links")
-                
-                with open(output_file, 'w', encoding='utf-8') as f:
-                    json.dump(results, f, indent=2, ensure_ascii=False)
-                
-                print(f"💾 Job links saved to: {output_file}")
-                
-            else:
-                # Get detailed information for each job
-                detailed_jobs = []
-                
-                print(f"📋 Extracting detailed information...")
-                for i, job_url in enumerate(job_links, 1):
-                    print(f"⏳ Getting details for job {i}/{len(job_links)}: {job_url}")
-                    try:
-                        job_details = await scraper.get_job_details(job_url)
-                        detailed_jobs.append(job_details)
-                        print(f"   ✅ {job_details.get('title', 'Unknown')} at {job_details.get('company', 'Unknown')}")
-                    except Exception as e:
-                        print(f"   ❌ Error getting details for {job_url}: {e}")
-                        continue
-                
-                # Output results
-                results = {
-                    "search_params": {
-                        "keywords": args.keywords,
-                        "location": args.location,
-                        "max_pages": args.max_pages,
-                        "max_jobs": args.max_jobs,
-                        "experience_levels": experience_levels,
-                        "date_posted": args.date_posted,
-                        "sort_by": args.sort_by,
-                        "browser": args.browser,
-                        "headless": args.headless,
-                        "proxy": args.proxy,
-                        "anonymize": not args.no_anonymize
-                    },
-                    "total_jobs_found": len(detailed_jobs),
-                    "jobs": detailed_jobs,
-                    "scraped_at": datetime.now().isoformat(),
-                    "scraper_version": "playwright"
-                }
-                
-                output_file = get_output_filename(args, "details")
-                
-                with open(output_file, 'w', encoding='utf-8') as f:
-                    json.dump(results, f, indent=2, ensure_ascii=False)
-                
-                print(f"💾 Job details saved to: {output_file}")
-                print(f"🎉 Successfully scraped {len(detailed_jobs)} jobs")
+def _browser_options(args):
+    return dict(headless=args.headless, timeout=args.timeout * 1000, browser=args.browser,
+                proxy=args.proxy, anonymize=not args.no_anonymize)
 
 
-async def sync_scrape(args, timeout_ms: int):
-    """Synchronous scraping function using the sync wrapper."""
-    print("🔄 Using synchronous mode (backwards compatibility)")
-    
-    # Convert timeout back to seconds for the sync wrapper
-    timeout_seconds = timeout_ms // 1000
-    
-    scraper = LinkedInScraperSync(
-        headless=args.headless,
-        timeout=timeout_ms,
-        browser=args.browser,
-        proxy=args.proxy,
-        anonymize=not args.no_anonymize
+def _search_options(args):
+    print(f"Searching for {args.keywords!r} in {args.location!r}")
+    return dict(
+        keywords=args.keywords, location=args.location, max_pages=args.max_pages,
+        experience_levels=parse_experience_levels(args.experience_levels) if args.experience_levels else None,
+        date_posted=args.date_posted, sort_by=args.sort_by,
     )
-    
+
+
+def _write_json(path, data):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as output:
+        json.dump(data, output, indent=2, ensure_ascii=False)
+    print(f"Saved results to {path}")
+
+
+def _save_job(args, job):
+    _write_json(args.output or datetime.now().strftime("job_details_%Y%m%d_%H%M%S.json"), job)
+
+
+def _save_search(args, options, links, jobs, version):
+    if args.links_only:
+        results = {"job_links": links, "total_count": len(links)}
+    else:
+        results = {
+            "search_params": {
+                **options, "max_jobs": args.max_jobs, "browser": args.browser,
+                "headless": args.headless, "anonymize": not args.no_anonymize,
+                "proxy": "[redacted]" if args.proxy and "@" in args.proxy else args.proxy,
+            },
+            "total_jobs_found": len(jobs),
+            "jobs": jobs,
+        }
+    results.update(scraped_at=datetime.now().isoformat(), scraper_version=version)
+    _write_json(get_output_filename(args, "links" if args.links_only else "details"), results)
+
+
+def _limit_links(args, links):
+    return links[:args.max_jobs] if args.max_jobs and args.max_jobs > 0 else links
+
+
+async def async_scrape(args):
+    async with LinkedInScraper(**_browser_options(args)) as scraper:
+        if args.job_url:
+            _save_job(args, await scraper.get_job_details(args.job_url))
+            return
+        options = _search_options(args)
+        links = _limit_links(args, await scraper.collect_job_links(**options))
+        jobs = []
+        if not args.links_only:
+            for url in links:
+                try:
+                    jobs.append(await scraper.get_job_details(url))
+                except Exception as exc:
+                    print(f"Error getting details for {url}: {exc}")
+        _save_search(args, options, links, jobs, "playwright")
+
+
+def sync_scrape(args):
+    scraper = LinkedInScraperSync(**_browser_options(args))
     try:
         if args.job_url:
-            # Get details for a specific job
-            print(f"🔍 Getting details for job: {args.job_url}")
-            job_details = scraper.get_job_details(args.job_url)
-            
-            # Output results
-            if args.output:
-                output_file = args.output
-            else:
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                output_file = f"job_details_{timestamp}.json"
-            
-            os.makedirs(os.path.dirname(output_file) if os.path.dirname(output_file) else '.', exist_ok=True)
-            
-            with open(output_file, 'w', encoding='utf-8') as f:
-                json.dump(job_details, f, indent=2, ensure_ascii=False)
-            
-            print(f"💾 Job details saved to: {output_file}")
-            
-        else:
-            # Collect job links
-            experience_levels = parse_experience_levels(args.experience_levels) if args.experience_levels else None
-            
-            print(f"🔎 Searching for jobs: '{args.keywords}' in '{args.location}'")
-            if args.max_jobs:
-                print(f"📊 Max jobs: {args.max_jobs}")
-            else:
-                print(f"📄 Max pages: {args.max_pages}")
-            if experience_levels:
-                print(f"🎯 Experience levels: {experience_levels}")
-            if args.date_posted:
-                print(f"📅 Date posted: {args.date_posted}")
-            if args.sort_by:
-                print(f"🔀 Sort by: {args.sort_by}")
-            
-            print(f"🌐 Using browser: {args.browser} ({'headless' if args.headless else 'GUI'})")
-            
-            job_links = scraper.collect_job_links(
-                keywords=args.keywords,
-                location=args.location,
-                max_pages=args.max_pages,
-                experience_levels=experience_levels,
-                date_posted=args.date_posted,
-                sort_by=args.sort_by
-            )
-            
-            # Limit job links if max_jobs is specified
-            if args.max_jobs and args.max_jobs > 0:
-                job_links = job_links[:args.max_jobs]
-                print(f"🔢 Limited to {len(job_links)} jobs (max_jobs: {args.max_jobs})")
-            
-            print(f"✅ Found {len(job_links)} job links")
-            
-            if args.links_only:
-                # Only output links
-                results = {
-                    "job_links": job_links, 
-                    "total_count": len(job_links),
-                    "scraped_at": datetime.now().isoformat(),
-                    "scraper_version": "playwright-sync"
-                }
-                
-                output_file = get_output_filename(args, "links")
-                
-                with open(output_file, 'w', encoding='utf-8') as f:
-                    json.dump(results, f, indent=2, ensure_ascii=False)
-                
-                print(f"💾 Job links saved to: {output_file}")
-                
-            else:
-                # Get detailed information for each job
-                detailed_jobs = []
-                
-                print(f"📋 Extracting detailed information...")
-                for i, job_url in enumerate(job_links, 1):
-                    print(f"⏳ Getting details for job {i}/{len(job_links)}: {job_url}")
-                    try:
-                        job_details = scraper.get_job_details(job_url)
-                        detailed_jobs.append(job_details)
-                        print(f"   ✅ {job_details.get('title', 'Unknown')} at {job_details.get('company', 'Unknown')}")
-                    except Exception as e:
-                        print(f"   ❌ Error getting details for {job_url}: {e}")
-                        continue
-                
-                # Output results
-                results = {
-                    "search_params": {
-                        "keywords": args.keywords,
-                        "location": args.location,
-                        "max_pages": args.max_pages,
-                        "max_jobs": args.max_jobs,
-                        "experience_levels": experience_levels,
-                        "date_posted": args.date_posted,
-                        "sort_by": args.sort_by,
-                        "browser": args.browser,
-                        "headless": args.headless,
-                        "proxy": args.proxy,
-                        "anonymize": not args.no_anonymize
-                    },
-                    "total_jobs_found": len(detailed_jobs),
-                    "jobs": detailed_jobs,
-                    "scraped_at": datetime.now().isoformat(),
-                    "scraper_version": "playwright-sync"
-                }
-                
-                output_file = get_output_filename(args, "details")
-                
-                with open(output_file, 'w', encoding='utf-8') as f:
-                    json.dump(results, f, indent=2, ensure_ascii=False)
-                
-                print(f"💾 Job details saved to: {output_file}")
-                print(f"🎉 Successfully scraped {len(detailed_jobs)} jobs")
-    
+            _save_job(args, scraper.get_job_details(args.job_url))
+            return
+        options = _search_options(args)
+        links = _limit_links(args, scraper.collect_job_links(**options))
+        jobs = []
+        if not args.links_only:
+            for url in links:
+                try:
+                    jobs.append(scraper.get_job_details(url))
+                except Exception as exc:
+                    print(f"Error getting details for {url}: {exc}")
+        _save_search(args, options, links, jobs, "playwright-sync")
     finally:
         scraper.close()
 
@@ -392,107 +199,29 @@ def get_output_filename(args, file_type: str) -> str:
     return os.path.join(output_dir, filename)
 
 
-def main():
-    """Main CLI entry point."""
-    try:
-        # Check for required environment variables
-        if not os.getenv("LINKEDIN_USERNAME") or not os.getenv("LINKEDIN_PASSWORD"):
-            print("❌ Error: LinkedIn credentials not found!")
-            print("Please set LINKEDIN_USERNAME and LINKEDIN_PASSWORD in your .env file")
-            sys.exit(1)
-        
-        print("🚀 LinkedIn Job Scraper (Playwright Version)")
-        print("=" * 60)
-        
-        # Run async main
-        asyncio.run(async_main())
-        
-    except KeyboardInterrupt:
-        print("\n⚠️  Scraping interrupted by user")
+def main(*, sync: bool = False):
+    args = parse_args()
+    load_dotenv()
+    if not os.getenv("LINKEDIN_USERNAME") or not os.getenv("LINKEDIN_PASSWORD"):
+        print("Please set LINKEDIN_USERNAME and LINKEDIN_PASSWORD in your .env file")
         sys.exit(1)
-    except Exception as e:
-        print(f"❌ Error: {e}")
+
+    try:
+        if sync or args.sync:
+            sync_scrape(args)
+        else:
+            asyncio.run(async_scrape(args))
+    except KeyboardInterrupt:
+        print("Scraping interrupted by user")
+        sys.exit(1)
+    except Exception as exc:
+        print(f"Error: {exc}")
         sys.exit(1)
 
 
 def sync_main():
-    """Synchronous CLI entry point for backwards compatibility."""
-    parser = argparse.ArgumentParser(
-        description='LinkedIn Job Scraper (Playwright - Sync Mode)',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
-  # Basic job search (sync mode)
-  python cli.py "Python Developer" "Berlin"
-  
-  # Search with filters and options
-  python cli.py "Data Scientist" "New York" \\
-    --experience-levels "entry_level,mid_senior" \\
-    --date-posted "past_week" \\
-    --max-jobs 20 \\
-    --headless
-  
-  # With proxy support
-  python cli.py "Software Engineer" "Remote" \\
-    --browser firefox \\
-    --proxy "http://proxy:8080"
-  
-  # Links only (faster)
-  python cli.py "DevOps" "Austin" \\
-    --links-only \\
-    --max-pages 3
-        """
-    )
-    
-    # Required arguments
-    parser.add_argument('keywords', help='Job search keywords')
-    parser.add_argument('location', help='Job search location')
-    
-    # Optional arguments
-    parser.add_argument('--max-pages', type=int, default=1, help='Maximum pages to scrape (default: 1)')
-    parser.add_argument('--max-jobs', type=int, help='Maximum number of jobs to extract (overrides max-pages if specified)')
-    parser.add_argument('--headless', action='store_true', help='Run browser in headless mode')
-    parser.add_argument('--browser', choices=['chromium', 'firefox', 'webkit'], default='chromium', help='Browser to use (default: chromium)')
-    parser.add_argument('--timeout', type=int, default=20, help='Timeout in seconds (default: 20)')
-    parser.add_argument('--output', help='Output file path (default: auto-generated)')
-    
-    # Filter arguments
-    parser.add_argument('--experience-levels', type=str, help='Comma-separated experience levels (internship,entry_level,associate,mid_senior,director,executive)')
-    parser.add_argument('--date-posted', choices=['any_time', 'past_month', 'past_week', 'past_24_hours'], help='Date posted filter')
-    parser.add_argument('--sort-by', choices=['relevance', 'recent'], help='Sort results by')
-    
-    # Action arguments
-    parser.add_argument('--links-only', action='store_true', help='Only collect job links, not detailed information')
-    parser.add_argument('--job-url', help='Get details for a specific job URL')
-    
-    # Proxy and anonymization arguments
-    parser.add_argument('--proxy', help='Proxy server (e.g., http://proxy:port or socks5://proxy:port)')
-    parser.add_argument('--no-anonymize', action='store_true', help='Disable anonymization features (user agent randomization, WebGL blocking, etc.)')
-    
-    args = parser.parse_args()
-    args.sync = True  # Force sync mode
-    
-    try:
-        # Check for required environment variables
-        if not os.getenv("LINKEDIN_USERNAME") or not os.getenv("LINKEDIN_PASSWORD"):
-            print("❌ Error: LinkedIn credentials not found!")
-            print("Please set LINKEDIN_USERNAME and LINKEDIN_PASSWORD in your .env file")
-            sys.exit(1)
-        
-        print("🚀 LinkedIn Job Scraper (Playwright Version - Sync Mode)")
-        print("=" * 60)
-        
-        # Run sync version directly
-        timeout_ms = args.timeout * 1000
-        asyncio.run(sync_scrape(args, timeout_ms))
-        
-    except KeyboardInterrupt:
-        print("\n⚠️  Scraping interrupted by user")
-        sys.exit(1)
-    except Exception as e:
-        print(f"❌ Error: {e}")
-        sys.exit(1)
+    main(sync=True)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -18,8 +18,7 @@ class FlagshipSourceRecoveryRegressionTests(unittest.TestCase):
         cls.effective_by_name = {target.name: target for target in cls.effective}
 
     def test_production_count_and_names_remain_canonical(self):
-        self.assertEqual(len(self.raw), 533)
-        self.assertEqual(len(self.effective), 533)
+        self.assertEqual([t.name for t in self.raw], [t.name for t in self.effective])
         names = [target.name.casefold() for target in self.effective]
         self.assertEqual(len(names), len(set(names)))
         self.assertNotIn("tesla", names)

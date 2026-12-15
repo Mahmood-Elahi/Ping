@@ -1629,7 +1629,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
 
         with patch.object(
             self.store,
-            "_fetch_lifecycle_page",
+            "_fetch_jobs_page",
             side_effect=[
                 (first_page, 2),
                 (server_collated_continuation, 2),
@@ -1650,7 +1650,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
 
         with patch.object(
             self.store,
-            "_fetch_lifecycle_page",
+            "_fetch_jobs_page",
             side_effect=[(first_page, 2), (repeated_cursor, 2)],
         ) as fetch_page:
             with self.assertRaisesRegex(RuntimeError, "did not advance"):
@@ -1669,7 +1669,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
         for rows, message in cases:
             with self.subTest(message=message), patch.object(
                 self.store,
-                "_fetch_lifecycle_page",
+                "_fetch_jobs_page",
                 return_value=(FakeResponse(rows), 500),
             ):
                 with self.assertRaisesRegex(RuntimeError, message):
@@ -1683,7 +1683,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
 
         with patch.object(
             self.store,
-            "_fetch_lifecycle_page",
+            "_fetch_jobs_page",
             side_effect=[(first_page, 2), (duplicate_continuation, 2)],
         ):
             with self.assertRaisesRegex(RuntimeError, "duplicate rows"):
@@ -1930,7 +1930,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
         )
         with patch.object(
             self.store,
-            "_fetch_active_jobs_page",
+            "_fetch_jobs_page",
             return_value=(duplicate_page, 500),
         ):
             with self.assertRaisesRegex(RuntimeError, "duplicate rows"):
@@ -1939,7 +1939,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
     def test_dashboard_keyset_rejects_an_empty_key(self):
         with patch.object(
             self.store,
-            "_fetch_active_jobs_page",
+            "_fetch_jobs_page",
             return_value=(FakeResponse([{"source_key": ""}]), 500),
         ):
             with self.assertRaisesRegex(RuntimeError, "empty source_key"):
@@ -1953,7 +1953,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
 
         with patch.object(
             self.store,
-            "_fetch_active_jobs_page",
+            "_fetch_jobs_page",
             side_effect=[(first_page, 2), (duplicate_continuation, 2)],
         ):
             with self.assertRaisesRegex(RuntimeError, "duplicate rows"):
@@ -1969,7 +1969,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
         )
         with patch.object(
             self.store,
-            "_fetch_active_jobs_page",
+            "_fetch_jobs_page",
             side_effect=[(first_page, 500), (repeated_page, 500)],
         ) as fetch_page:
             with self.assertRaisesRegex(RuntimeError, "did not advance"):
@@ -1986,7 +1986,7 @@ class SupabaseJobStoreTests(unittest.TestCase):
 
         with patch.object(
             self.store,
-            "_fetch_active_jobs_page",
+            "_fetch_jobs_page",
             side_effect=[
                 (first_page, 2),
                 (server_collated_continuation, 2),

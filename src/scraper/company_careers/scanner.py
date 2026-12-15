@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import partial
@@ -59,7 +60,6 @@ from src.scraper.company_careers.adapters import (
 )
 from src.scraper.company_careers.models import (
     AdapterError,
-    AdapterOutput,
     AdapterResult,
     CompanyCareersReport,
     CompanyScanResult,
@@ -73,7 +73,7 @@ from src.scraper.company_careers.models import (
     clear_source_scan_metadata,
     source_scan_metadata,
 )
-from src.scraper.company_careers.incremental import CrawlMode, ResultAuthority
+from src.scraper.company_careers.incremental import ResultAuthority
 from src.scraper.company_careers.acquisition_reporting import enumeration_completed
 from src.scraper.company_careers.failure_diagnostics import AcquisitionFailureObservation
 from src.source_failure_schema import DIAGNOSTIC_ADAPTERS
@@ -107,7 +107,7 @@ from src.scraper.company_careers.source_cooldown import (
 )
 
 
-AdapterFn = Callable[[requests.Session, CompanyTarget, int], AdapterOutput]
+AdapterFn = Callable[[requests.Session, CompanyTarget, int], AdapterResult]
 JobFilterFn = Callable[[JobRecord], Optional[str]]
 LocationFilterFn = Callable[[JobRecord], Optional[str]]
 SessionFactory = Callable[[], requests.Session]
@@ -437,13 +437,9 @@ class CompanyCareersScanner:
                 return
             # Keep this order at the physical provider boundary. Independent
             # adapters can still progress in the other workers.
-            if trial is None:
-                for index, target in workday_targets:
-                    results[index] = scan_http_target(target)
-                return
-
             for index, target in workday_targets:
-                if retained is not None or index not in admitted or not trial.approval.matches(target):
+                if (trial is None or retained is not None or index not in admitted
+                        or not trial.approval.matches(target)):
                     results[index] = scan_http_target(target)
                     continue
                 posts_before = trial.posts
@@ -534,13 +530,6 @@ class CompanyCareersScanner:
                 inventory_path=self.original_company_inventory_path,
             ),
         )
-
-    def _stage_workday_recovery(
-        self,
-    ) -> tuple[list[tuple[int, CompanyTarget]], list[tuple[int, CompanyTarget]]]:
-        """Return the staged and overflow queues for offline replay callers."""
-        plan = self._plan_workday_recovery()
-        return plan.staged, plan.overflow
 
     def _plan_workday_recovery(self) -> _WorkdayRecoveryPlan:
         healthy = []
@@ -634,46 +623,7 @@ class CompanyCareersScanner:
                 ),
             )
         adapter = ADAPTERS.get(target.platform)
-        if target.platform == "browser_rendered_html" and browser_batch is not None:
-            def _browser_adapter(
-                session: requests.Session,
-                current: CompanyTarget,
-                timeout: int,
-            ) -> AdapterResult:
-                # Browser navigation and identity stay in the browser adapter;
-                # the delegated static parser owns pagination and terminal
-                # evidence.  Scanner orchestration never manufactures either.
-                output = browser_batch.fetch_jobs(current, timeout)
-                if isinstance(output, AdapterResult):
-                    return output
-                # Compatibility for pre-Phase-4 test doubles and third-party
-                # collectors. Production BrowserBatch always returns the
-                # self-contained result above.
-                metadata = SourceScanMetadata.from_value(
-                    browser_batch.last_run.get("static_parser")
-                )
-                terminal = bool(
-                    metadata.get("terminal_page_observed")
-                    or metadata.get("disabled_next_control")
-                    or metadata.get("explicit_final_page")
-                    or (
-                        metadata.get("authoritative_total_present")
-                        and metadata.get("total_available") == len(output)
-                    )
-                    or metadata.get("stop_reason")
-                    in {"no_next_page", "explicit_terminal_page"}
-                )
-                metadata["scan_complete"] = terminal
-                metadata["scan_completeness_reason"] = (
-                    "validated_browser_terminal"
-                    if terminal
-                    else "browser_exhaustion_not_proven"
-                )
-                if not terminal and metadata.get("stop_reason") == "no_pagination_configured":
-                    metadata["stop_reason"] = "browser_exhaustion_not_proven"
-                return AdapterResult(jobs=list(output), scan=metadata)
-
-            adapter = _browser_adapter
+        use_browser_batch = target.platform == "browser_rendered_html" and browser_batch is not None
         if target.platform == "browser_rendered_html" and browser_batch_error is not None:
             message = f"{browser_batch_error.__class__.__name__}: {browser_batch_error}"
             error_type, remediation = self._adapter_failure_details(message, target)
@@ -705,7 +655,7 @@ class CompanyCareersScanner:
                 source_health_code="pagination_unproven",
                 source_activation_state=target.source_activation,
             )
-        if adapter is None:
+        if adapter is None and not use_browser_batch:
             return CompanyScanResult(
                 target=target,
                 status=CoverageStatus.NOT_IMPLEMENTED,
@@ -740,44 +690,30 @@ class CompanyCareersScanner:
                         self.workday_telemetry.observe_acquisition(kind, target, *facts)
                     )
                 self.workday_telemetry.observe_acquisition("invocation", target, metered)
-            if observation is None:
-                adapter_output = adapter(adapter_session, target, self.timeout)
-            else:
-                with observation.watch(adapter_session):
+            with observation.watch(adapter_session) if observation is not None else nullcontext():
+                if use_browser_batch:
+                    adapter_output = browser_batch.fetch_jobs(target, self.timeout)
+                else:
                     adapter_output = adapter(adapter_session, target, self.timeout)
-            if isinstance(adapter_output, AdapterResult):
-                for job in adapter_output.jobs:
-                    job.source_scope = target.source_scope
-                fetched_jobs = self._dedupe(adapter_output.jobs)
-                scan_metadata = SourceScanMetadata.from_value(adapter_output.scan)
-                explicit_inventory = bool(adapter_output.inventory_items)
-                inventory_items = adapter_output.inventory_items or tuple(
-                    InventoryItem(job.job_id, job.source)
-                    for job in fetched_jobs
-                    if job.job_id and job.source
-                )
-                item_failures = adapter_output.item_failures
-                capabilities_used = adapter_output.capabilities_used
-                crawl_mode = adapter_output.crawl_mode
-                result_authority = adapter_output.result_authority
-                # Explicit results are self-contained and must never inherit
-                # observations left by a previous or nested invocation.
-                clear_source_scan_metadata(adapter_session)
-            else:
-                for job in adapter_output:
-                    job.source_scope = target.source_scope
-                fetched_jobs = self._dedupe(adapter_output)
-                scan_metadata = source_scan_metadata(adapter_session)
-                explicit_inventory = False
-                inventory_items = tuple(
-                    InventoryItem(job.job_id, job.source)
-                    for job in fetched_jobs
-                    if job.job_id and job.source
-                )
-                item_failures = ()
-                capabilities_used = frozenset()
-                crawl_mode = CrawlMode.FULL_AUTHORITATIVE
-                result_authority = ResultAuthority.INCOMPLETE
+            if not isinstance(adapter_output, AdapterResult):
+                raise AdapterError("AdapterResult must contain explicit scan observations")
+            for job in adapter_output.jobs:
+                job.source_scope = target.source_scope
+            fetched_jobs = self._dedupe(adapter_output.jobs)
+            scan_metadata = SourceScanMetadata.from_value(adapter_output.scan)
+            explicit_inventory = bool(adapter_output.inventory_items)
+            inventory_items = adapter_output.inventory_items or tuple(
+                InventoryItem(job.job_id, job.source)
+                for job in fetched_jobs
+                if job.job_id and job.source
+            )
+            item_failures = adapter_output.item_failures
+            capabilities_used = adapter_output.capabilities_used
+            crawl_mode = adapter_output.crawl_mode
+            result_authority = adapter_output.result_authority
+            # Explicit results are self-contained and must never inherit
+            # observations left by a previous or nested invocation.
+            clear_source_scan_metadata(adapter_session)
             inventory_keys = [
                 (item.source.casefold(), item.item_id) for item in inventory_items
             ]

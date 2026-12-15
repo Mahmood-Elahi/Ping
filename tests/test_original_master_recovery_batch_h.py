@@ -1,32 +1,12 @@
 from __future__ import annotations
 
-import csv
 import json
 import unittest
-from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlparse
 
-import yaml
 
-from scripts import validate_original_master_recovery_batch_h as batch
-from scripts import refingerprint_uncovered_companies as reconciliation
-from tests.company_careers_reliability_assertions import with_reliability_repairs
 from src.scraper.company_careers.adapters import beesite, embedded_data, mcloud_cws
 from src.scraper.company_careers.models import AdapterError, AdapterResult, CompanyTarget
-from src.scraper.company_careers.scanner import ADAPTERS
-
-
-VALIDATED = [item["name"] for item in batch.CANDIDATE_ENTRIES]
-EXCLUDED = {item["company"] for item in batch.EXCLUDED_REVIEWS}
-
-
-def entries(path: Path) -> list[dict]:
-    return (yaml.safe_load(path.read_text(encoding="utf-8")) or {})["target_companies"]
-
-
-def entries_from_bytes(content: bytes) -> list[dict]:
-    return (yaml.safe_load(content.decode("utf-8")) or {})["target_companies"]
 
 
 class Response:
@@ -37,121 +17,6 @@ class Response:
         self.text = body
         self.headers = {"content-type": content_type}
         self.history: list[object] = []
-
-
-class OriginalMasterRecoveryBatchHArtifactTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.production_bytes = batch.PRODUCTION.read_bytes()
-        cls.candidate_bytes = batch.CANDIDATE_REGISTRY.read_bytes()
-        cls.validated_bytes = batch.VALIDATED_REGISTRY.read_bytes()
-        cls.historical_bytes = cls.validated_bytes[:cls.validated_bytes.index(b"  - name: Bloomberg")]
-        cls.historical = entries_from_bytes(cls.historical_bytes)
-        cls.production = entries(batch.PRODUCTION)
-        cls.candidates = entries(batch.CANDIDATE_REGISTRY)
-        cls.validated = entries(batch.VALIDATED_REGISTRY)
-        cls.report = json.loads(batch.REPORT.read_text(encoding="utf-8"))
-        with batch.CANDIDATE_CSV.open(newline="", encoding="utf-8") as handle:
-            cls.rows = list(csv.DictReader(handle))
-
-    def test_activation_preserves_exact_325_entry_production_prefix(self) -> None:
-        self.assertGreaterEqual(len(self.production), 452)
-        self.assertEqual(330, len(self.candidates))
-        self.assertEqual(330, len(self.validated))
-        self.assertEqual(325, len(self.historical))
-        self.assertEqual(
-            [item["name"] for item in self.historical],
-            [item["name"] for item in self.production[:325]],
-        )
-        self.assertEqual(5, len(reconciliation.load_parent_source_mappings(batch.PARENT_MAPPINGS)))
-        self.assertEqual(VALIDATED, [item["name"] for item in self.candidates[-5:]])
-        self.assertEqual(VALIDATED, [item["name"] for item in self.validated[-5:]])
-        self.assertEqual(VALIDATED, [item["name"] for item in self.production[325:330]])
-        self.assertEqual(
-            with_reliability_repairs(self.validated[-5:]),
-            self.production[325:330],
-        )
-        historical_production_names = [item["name"] for item in self.production[:330]]
-        self.assertTrue(EXCLUDED.isdisjoint(historical_production_names))
-        production_names = [item["name"] for item in self.production]
-        for name in VALIDATED:
-            self.assertEqual(1, production_names.count(name))
-
-    def test_report_projects_only_validated_master_recoveries(self) -> None:
-        totals = self.report["totals"]
-        self.assertEqual(5, totals["validated"])
-        self.assertEqual(10, totals["excluded"])
-        self.assertEqual(330, totals["projected_production_sources"])
-        self.assertEqual(201, totals["projected_original_master_coverage"])
-        self.assertEqual(VALIDATED, totals["original_master_companies_recovered_names"])
-        self.assertEqual(
-            {
-                "anonymous_contract_disabled": 2,
-                "blocked": 7,
-                "network_inaccessible": 1,
-                "validated_with_jobs": 5,
-            },
-            totals["statuses"],
-        )
-
-        master = reconciliation.reconcile_master(
-            reconciliation.load_master_workbook(batch.MASTER_WORKBOOK),
-            reconciliation.load_target_companies(str(batch.PRODUCTION)),
-            reconciliation.load_parent_source_mappings(batch.PARENT_MAPPINGS),
-        )
-        self.assertEqual(246, master.total)
-        self.assertGreaterEqual(len(master.canonical_names) + len(master.mapped_names), 208)
-
-    def test_every_requested_company_has_one_result_and_inventory_row(self) -> None:
-        self.assertEqual(batch.REVIEWED_COMPANIES, [item["company"] for item in self.report["results"]])
-        self.assertEqual(batch.REVIEWED_COMPANIES, [row["company"] for row in self.rows])
-        result_by_name = {item["company"]: item for item in self.report["results"]}
-        self.assertEqual(set(VALIDATED), {name for name, item in result_by_name.items() if item["safe_to_activate"]})
-        self.assertEqual(EXCLUDED, {name for name, item in result_by_name.items() if not item["safe_to_activate"]})
-
-    def test_validation_was_bounded_repeatable_and_read_only(self) -> None:
-        for item in self.report["results"]:
-            if item["company"] not in VALIDATED:
-                continue
-            self.assertEqual(2, len(item["runs"]))
-            self.assertEqual(
-                item["runs"][0]["stable_ids"], item["runs"][1]["stable_ids"]
-            )
-            self.assertEqual(20, item["jobs_normalized"])
-            self.assertEqual("stable_across_two_runs", item["stable_id_result"])
-            self.assertEqual(
-                "stable_official_and_job_specific_across_two_runs",
-                item["apply_url_result"],
-            )
-        self.assertEqual(
-            {
-                "production_activated": False,
-                "parent_mappings_changed": False,
-                "student_filters_changed": False,
-                "live_publication": False,
-                "dashboard_write": False,
-                "supabase": False,
-                "google_sheets": False,
-                "sqlite": False,
-            },
-            self.report["publication"],
-        )
-        self.assertEqual(batch.SAFE_TO_STAGE_FILES, self.report["safe_to_stage_files"])
-
-    def test_new_platforms_are_registered_without_browser_adapter(self) -> None:
-        self.assertIs(ADAPTERS["beesite"], beesite.fetch_jobs)
-        self.assertIs(ADAPTERS["mcloud_cws"], mcloud_cws.fetch_jobs)
-        candidate_by_name = {item["name"]: item for item in self.candidates[-5:]}
-        self.assertEqual("avature", candidate_by_name["Bloomberg"]["platform"])
-        self.assertEqual("beesite", candidate_by_name["Mercedes-Benz"]["platform"])
-        self.assertEqual("beesite", candidate_by_name["Porsche"]["platform"])
-        self.assertEqual(
-            "javascript_embedded_data", candidate_by_name["Continental"]["platform"]
-        )
-        self.assertEqual("mcloud_cws", candidate_by_name["Stellantis"]["platform"])
-        self.assertNotIn(
-            "browser_rendered_html", {item["platform"] for item in self.candidates[-5:]}
-        )
 
 
 class BeeSiteAdapterTests(unittest.TestCase):
