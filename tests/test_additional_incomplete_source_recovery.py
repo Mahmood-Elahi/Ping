@@ -101,12 +101,16 @@ class AdditionalIncompleteSourceRecoveryTests(unittest.TestCase):
         self, _sleep
     ):
         # This fixture exercises the earlier generic next-link collector at its original bounds.
-        from scripts import validate_closeout_recovery as closeout
-        import yaml
-        prior = closeout.predecessor_bytes(closeout.OVERLAY, (closeout.ROOT / closeout.OVERLAY).read_bytes())
-        row = next(r for r in yaml.safe_load(prior)["company_careers_reliability_repairs"]
-                   if r["name"] == "Applied Materials")
-        target = CompanyTarget.from_dict(row)
+        url = "https://jobs.appliedmaterials.com/en/search-jobs"
+        target = CompanyTarget(
+            name="Applied Materials", platform="static_html", careers_url=url, listing_url=url,
+            endpoint_variant="server_rendered_cards", allowed_apply_hosts=["jobs.appliedmaterials.com"],
+            max_pages=1, max_jobs=20, max_response_bytes=4_000_000,
+            listing_selector="li.search-results-list__item", job_card_selector="li.search-results-list__item",
+            title_selector="h2.search-results-list__job-title a", detail_link_selector="h2.search-results-list__job-title a",
+            external_id_regex=r"/(\d+)(?:[?#].*)?$", location_selector=".search-results-list__location",
+            pagination_url_template=url + "?p={page}",
+        )
         self.assertEqual(target.max_response_bytes, 4_000_000)
         first = (
             "<html><body><li class='search-results-list__item'><h2 "

@@ -13,6 +13,8 @@ from src.scraper.company_careers import scanner
 from src.scraper.company_careers.adapters import dayforce
 from src.scraper.company_careers.models import (
     AdapterError,
+    AdapterResult,
+    SourceScanMetadata,
     CompanyTarget,
     CoverageStatus,
     JobRecord,
@@ -787,7 +789,7 @@ class DayforceTests(unittest.TestCase):
 
         with patch.dict(
             scanner.ADAPTERS,
-            {"dayforce": broken, "greenhouse": lambda *_args: [healthy_job]},
+            {"dayforce": broken, "greenhouse": lambda *_args: AdapterResult([healthy_job], SourceScanMetadata())},
         ):
             report = scanner.CompanyCareersScanner(
                 targets=targets, parent_source_mappings=[]

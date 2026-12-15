@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import unescape
 from html.parser import HTMLParser
-from typing import Any, Iterable, List, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 from urllib.parse import urlencode, parse_qsl, quote, unquote, urljoin, urlparse, urlunparse
 
 import requests
@@ -216,25 +216,15 @@ class _RequestBudget:
 @explicit_adapter_result
 def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 20) -> AdapterResult:
     """Use recovery code only for exact reviewed source contracts."""
-    from src.scraper.company_careers.adapters.successfactors_recovery_routing import mode
+    from .successfactors_recovery_routing import mode
     from .successfactors_table_recovery import is_reviewed
-    if is_reviewed(target):
-        return _fetch_reviewed_jobs(session, target, timeout)
-    if mode(target) == "baseline":
-        from src.scraper.company_careers.adapters import sap_successfactors_baseline_84b1655 as baseline
-        return baseline.fetch_jobs(session, target, timeout)
-    return _fetch_reviewed_jobs(session, target, timeout)
 
-
-@explicit_adapter_result
-def _fetch_reviewed_jobs(
-    session: requests.Session,
-    target: CompanyTarget,
-    timeout: int = 20,
-) -> AdapterResult:
+    # The separately sealed table contract takes precedence. A known but
+    # mismatched profile must raise before the first request.
+    route = "table" if is_reviewed(target) else mode(target)
     budget = _RequestBudget(int(target.protocol_request_budget))
     return fetch_with_mutation_restart(
-        session, lambda: _fetch_jobs_once(session, target, timeout, budget)
+        session, lambda: _fetch_jobs_once(session, target, timeout, budget, route=route)
     )
 
 
@@ -243,6 +233,7 @@ def _fetch_jobs_once(
     target: CompanyTarget,
     timeout: int = 20,
     budget: Optional[_RequestBudget] = None,
+    *, route: str,
 ) -> AdapterResult:
     """Fetch a bounded, deterministically ordered public RMK job collection."""
     metadata = _new_scan_metadata(target)
@@ -257,7 +248,7 @@ def _fetch_jobs_once(
         timeout = max(1, min(int(timeout), MAX_TIMEOUT_SECONDS))
         if target.endpoint_variant == COLUMNIZED_VARIANT:
             return _fetch_columnized_jobs(session, target, timeout, metadata, budget)
-        return _fetch_html_jobs(session, target, timeout, metadata, budget)
+        return _fetch_html_jobs(session, target, timeout, metadata, budget, route)
     except requests.RequestException:
         metadata["stop_reason"] = "request_failure"
         metadata["scan_completeness_reason"] = "pagination_failure"
@@ -279,7 +270,7 @@ def _new_scan_metadata(target: CompanyTarget) -> SourceScanMetadata:
         else min(MAX_RESULTS, max(1, int(target.max_pages)) * page_size)
     )
     return SourceScanMetadata(
-        identity_required=target.endpoint_variant == TABLE_VARIANT,
+        identity_required=True,
         endpoint_variant=target.endpoint_variant,
         request_method="POST" if target.endpoint_variant == COLUMNIZED_VARIANT else "GET",
         page_size=page_size,
@@ -298,12 +289,12 @@ def _new_scan_metadata(target: CompanyTarget) -> SourceScanMetadata:
 def _record_adapter_failure(
     metadata: SourceScanMetadata, exc: AdapterError
 ) -> None:
-    if metadata["stop_reason"] != "not_started":
-        return
     message = str(exc).casefold()
     if "destination identity did not match" in message:
         metadata["source_identity_status"] = "failed"
         reason = "identity_failure"
+    elif metadata["stop_reason"] != "not_started":
+        return
     elif "total" in message or "result metadata" in message:
         reason = "malformed_total"
     elif "http " in message:
@@ -369,6 +360,7 @@ def _fetch_html_jobs(
     timeout: int,
     metadata: SourceScanMetadata,
     budget: _RequestBudget,
+    route: str,
 ) -> AdapterResult:
     max_pages = max(1, int(target.max_pages))
     if max_pages > MAX_PAGES:
@@ -413,6 +405,7 @@ def _fetch_html_jobs(
                 timeout,
                 budget,
                 "identity" if page_index == 0 else "listing",
+                route=route,
             )
         except _RequestBudgetExceeded:
             metadata.update(
@@ -436,13 +429,15 @@ def _fetch_html_jobs(
                 budget.record(metadata)
                 return _successfactors_result(session, metadata, jobs)
             raise
-        if page_index == 0:
-            identity_status = _validate_html_identity(response, target, metadata)
+        # Table pages repeat the employer marker. Tile continuations are fragments.
+        if page_index == 0 or target.endpoint_variant == TABLE_VARIANT:
+            identity_status = _validate_html_identity(response, target, metadata, route)
         page = _parse_page(
             response,
             target,
             offset,
             expected_page_size=(metadata["page_size"] if page_index else None),
+            route=route,
         )
 
         record_total_observation(
@@ -476,7 +471,7 @@ def _fetch_html_jobs(
 
         source_ids = tuple(_source_item_identity(item) for item in page.items)
         if page.items and (not all(source_ids) or source_ids in seen_page_signatures):
-            if all(source_ids) and stop_repeated_page_after_total_change(
+            if route != "baseline" and all(source_ids) and stop_repeated_page_after_total_change(
                 metadata, offset=offset, count=len(source_ids)
             ):
                 metadata["pages_completed"] += 1
@@ -505,7 +500,7 @@ def _fetch_html_jobs(
                 continue
             seen_source_ids.add(source_id)
             try:
-                job = _normalize_item(item, target)
+                job = _normalize_item(item, target, baseline=route == "baseline")
             except AdapterError as exc:
                 metadata["pagination_evidence_malformed"] = True
                 metadata["stop_reason"] = "protocol_contract_invalid"
@@ -553,8 +548,7 @@ def _fetch_html_jobs(
 
         # A proven mutation cannot become authoritative. Lam uses the exact
         # live-tested single clean restart within the existing request budget.
-        from .successfactors_table_recovery import is_reviewed
-        if is_reviewed(target) and metadata["collection_changed_during_scan"]:
+        if route == "table" and metadata["collection_changed_during_scan"]:
             finish_changed(metadata, terminal_evidence="collection_mutation_detected")
             budget.record(metadata)
             return _successfactors_result(session, metadata, jobs)
@@ -627,7 +621,7 @@ def _fetch_html_jobs(
 
 
 def _validate_html_identity(
-    response: Any, target: CompanyTarget, metadata: SourceScanMetadata
+    response: Any, target: CompanyTarget, metadata: SourceScanMetadata, route: str
 ) -> str:
     marker = str(target.identity_regex or "").strip()
     if not marker:
@@ -649,6 +643,8 @@ def _validate_html_identity(
             scan_completeness_reason="identity_failure",
             stop_reason="identity_failure",
         )
+        if route == "baseline":
+            raise AdapterError("SAP SuccessFactors recruiting surface identity did not match identity_regex")
         raise contract_error(
             "SAP SuccessFactors recruiting surface identity did not match identity_regex",
             code="sf_employer_marker_mismatch",stage="employer_identity"
@@ -712,6 +708,8 @@ def validate_target(target: CompanyTarget) -> None:
     if (
         search.scheme != "https"
         or not search.hostname
+        or search.netloc.casefold() != search.hostname
+        or search.params
         or not search.path.endswith(SEARCH_PATH_SUFFIX)
         or search.query
         or search.fragment
@@ -724,7 +722,8 @@ def validate_target(target: CompanyTarget) -> None:
         endpoint = urlparse(str(target.endpoint_url or ""))
         if (
             endpoint.scheme != "https"
-            or (endpoint.hostname or "").casefold() != (search.hostname or "").casefold()
+            or endpoint.netloc != search.netloc
+            or endpoint.params
             or endpoint.path != COLUMNIZED_ENDPOINT
             or endpoint.query
             or endpoint.fragment
@@ -830,7 +829,9 @@ def _fetch_columnized_jobs(
                     "sortBy": "recent",
                 },
                 timeout=timeout,
+                allow_redirects=False,
             )
+            _validate_response_destination(response, str(target.endpoint_url))
             payload = _columnized_json(
                 response,
                 target,
@@ -1165,7 +1166,7 @@ def _normalize_columnized_detail(
     expected = urlparse(detail_url)
     if (
         canonical.scheme != "https"
-        or (canonical.hostname or "").casefold() != (expected.hostname or "").casefold()
+        or canonical.netloc != expected.netloc
         or not canonical.path.rstrip("/").endswith(f"/{external_id}-{target.locale}")
     ):
         raise AdapterError("SAP SuccessFactors detail canonical URL did not match the job ID")
@@ -1585,6 +1586,12 @@ def _exact_numeric_ids(values: Iterable[Any]) -> list[str]:
     return _unique_strings(identifiers)
 
 
+def _validate_response_destination(response: Any, expected_url: str) -> None:
+    if (300 <= response.status_code < 400 or getattr(response, "history", None)
+            or getattr(response, "url", None) != expected_url):
+        raise AdapterError("SAP SuccessFactors response destination identity did not match the request")
+
+
 def _get_page(
     session: requests.Session,
     target: CompanyTarget,
@@ -1594,23 +1601,23 @@ def _get_page(
     timeout: int,
     budget: _RequestBudget,
     category: str,
+    *, route: str = "baseline",
 ) -> Any:
-    from .successfactors_table_recovery import is_reviewed, _validate_table_destination as reviewed_destination
-    reviewed = is_reviewed(target)
-    if reviewed:
-        prepared_url = requests.Request("GET", url, params=params).prepare().url
-        reviewed_destination(str(prepared_url), str(target.search_url), offset)
-    elif target.endpoint_variant == TABLE_VARIANT:
-        _validate_table_destination(url, str(target.search_url), offset, diagnostic_stage="request_destination")
+    from .successfactors_table_recovery import _validate_table_destination as reviewed_destination
+    prepared_url = str(requests.Request("GET", url, params=params).prepare().url)
+    if target.endpoint_variant == TABLE_VARIANT:
+        validate = reviewed_destination if route == "table" else _validate_table_destination
+        validate(prepared_url, str(target.search_url), offset, diagnostic_stage="request_destination")
     for attempt in range(MAX_ATTEMPTS):
         try:
             budget.consume(category if attempt == 0 else "retry")
-            response = session.get(url, params=params, headers=HEADERS, timeout=timeout)
+            response = session.get(url, params=params, headers=HEADERS, timeout=timeout, allow_redirects=False)
         except requests.RequestException:
             if attempt + 1 >= MAX_ATTEMPTS:
                 raise
             time.sleep(RETRY_DELAY_SECONDS)
             continue
+        _validate_response_destination(response, prepared_url)
         if response.status_code in TRANSIENT_STATUSES and attempt + 1 < MAX_ATTEMPTS:
             time.sleep(RETRY_DELAY_SECONDS)
             continue
@@ -1623,11 +1630,6 @@ def _get_page(
             raise AdapterError(
                 f"SAP SuccessFactors HTTP {response.status_code} for {target.name} offset={offset}"
             )
-        if reviewed:
-            reviewed_destination(str(getattr(response, "url", None) or url), str(target.search_url), offset)
-        elif target.endpoint_variant == TABLE_VARIANT:
-            _validate_table_destination(str(getattr(response, "url", None) or url),
-                                        str(target.search_url), offset, diagnostic_stage="response_destination")
         content_type = str(getattr(response, "headers", {}).get("content-type", ""))
         if content_type and "html" not in content_type.casefold():
             raise AdapterError("SAP SuccessFactors response was not HTML")
@@ -1648,6 +1650,7 @@ def _parse_page(
     target: CompanyTarget,
     offset: int,
     expected_page_size: Optional[int] = None,
+    *, route: str,
 ) -> _ParsedPage:
     text = str(getattr(response, "text", "") or "")
     if not text.strip():
@@ -1660,8 +1663,10 @@ def _parse_page(
         raise AdapterError(f"SAP SuccessFactors returned malformed HTML: {exc}") from exc
 
     if target.endpoint_variant == TABLE_VARIANT:
-        from .successfactors_table_recovery import is_reviewed, _parse_table_page as reviewed_page
-        if is_reviewed(target):
+        if route == "baseline":
+            return _parse_baseline_table(parser.root, str(target.search_url), offset, expected_page_size)
+        if route == "table":
+            from .successfactors_table_recovery import _parse_table_page as reviewed_page
             return reviewed_page(parser.root, str(target.search_url), offset, expected_page_size)
         return _parse_table_page(parser.root, str(target.search_url), offset, expected_page_size)
     return _parse_tile_page(
@@ -1671,6 +1676,67 @@ def _parse_page(
         offset,
         expected_page_size,
     )
+
+
+def _table_page_bounds(result_range, items, offset, expected_page_size) -> tuple[int, int, int]:
+    if result_range is None:
+        raise AdapterError("SAP SuccessFactors table response is missing total-result metadata")
+    result_start, result_end, total = result_range
+    expected_start = 0 if total == 0 else offset + 1
+    if (
+        result_start != expected_start
+        or result_end != offset + len(items)
+        or result_end > total
+        or (total > offset and not items)
+    ):
+        raise AdapterError("SAP SuccessFactors table response has impossible result metadata")
+    page_size = expected_page_size or (
+        PAGE_SIZE
+        if total == 0
+        else (len(items) if total <= len(items) else result_end - offset)
+    )
+    if page_size < 1 or page_size > PAGE_SIZE:
+        raise AdapterError("SAP SuccessFactors table response has an unsupported page size")
+    if total == 0 and items:
+        raise AdapterError("SAP SuccessFactors zero-job response unexpectedly contained jobs")
+    if len(items) > page_size:
+        raise AdapterError("SAP SuccessFactors table page exceeded the observed page size")
+
+    return page_size, result_end, total
+
+
+def _parse_baseline_table(
+    root: _Node,
+    search_url: str,
+    offset: int,
+    expected_page_size: Optional[int],
+) -> _ParsedPage:
+    tables = [node for node in _walk(root) if node.attrs.get("id", "").casefold() == "searchresults"]
+    if len(tables) != 1:
+        # Apply the same empty-inventory and contradictory pagination checks.
+        return _parse_table_page(root, search_url, offset, expected_page_size)
+
+    table = tables[0]
+    header_nodes = [node for node in _walk(table) if node.tag == "th"]
+    header_ids = [node.attrs.get("id", "").casefold() for node in header_nodes]
+    header_labels = [_clean_text(_node_text(node)) for node in header_nodes]
+    if (
+        not header_nodes
+        or any(not value for value in header_ids)
+        or len(header_ids) != len(set(header_ids))
+        or any(not value for value in header_labels)
+        or len({value.casefold() for value in header_labels}) != len(header_labels)
+    ):
+        raise AdapterError(
+            "SAP SuccessFactors table response has malformed or duplicate column headers"
+        )
+    headers = dict(zip(header_ids, header_labels))
+    row_nodes = [node for node in _walk(table) if "data-row" in node.classes]
+    items = [_table_item(row, headers, baseline=True) for row in row_nodes]
+    items = [item for item in items if item]
+    page_size, result_end, total = _table_page_bounds(_table_result_range(root), items, offset, expected_page_size)
+    next_request = _table_next_request(root, search_url, offset, page_size, result_end, total)
+    return _ParsedPage(items, total, page_size, next_request)
 
 
 def _parse_table_page(
@@ -1718,29 +1784,7 @@ def _parse_table_page(
     items = [_table_item(row, headers, has_layout=has_layout) for row in row_nodes]
     items = [item for item in items if item]
     result_range = _table_result_range(root)
-    if result_range is None:
-        raise AdapterError("SAP SuccessFactors table response is missing total-result metadata")
-    result_start, result_end, total = result_range
-    expected_start = 0 if total == 0 else offset + 1
-    if (
-        result_start != expected_start
-        or result_end != offset + len(items)
-        or result_end > total
-        or (total > offset and not items)
-    ):
-        raise AdapterError("SAP SuccessFactors table response has impossible result metadata")
-    page_size = expected_page_size or (
-        PAGE_SIZE
-        if total == 0
-        else (len(items) if total <= len(items) else result_end - offset)
-    )
-    if page_size < 1 or page_size > PAGE_SIZE:
-        raise AdapterError("SAP SuccessFactors table response has an unsupported page size")
-    if total == 0 and items:
-        raise AdapterError("SAP SuccessFactors zero-job response unexpectedly contained jobs")
-    if len(items) > page_size:
-        raise AdapterError("SAP SuccessFactors table page exceeded the observed page size")
-
+    page_size, result_end, total = _table_page_bounds(result_range, items, offset, expected_page_size)
     next_request = _table_next_request(root, search_url, offset, page_size, result_end, total)
     return _ParsedPage(items, total, page_size, next_request)
 
@@ -1811,6 +1855,8 @@ def _table_next_request(root: _Node, search_url: str, offset: int, page_size: in
         if _ignored_current_locale_anchor(node, candidate, search_url, offset, explicit_next):
             continue
         _validate_table_destination(candidate, search_url, int(values["startrow"]), diagnostic_stage="pagination_anchor")
+        if explicit_next and int(values["startrow"]) != wanted_offset:
+            raise AdapterError("SAP SuccessFactors pagination has contradictory next offset")
         if result_end >= total and (int(values["startrow"]) > offset
                                     or explicit_next):
             raise AdapterError("SAP SuccessFactors terminal total contradicts next-page continuation")
@@ -1864,8 +1910,9 @@ def _parse_tile_page(
         if not endpoint_match or endpoint_match.group(1) != TILE_ENDPOINT or not query_match:
             raise AdapterError("SAP SuccessFactors tile response is missing pagination contract")
         query = unescape(query_match.group(1))
-        parsed_query = urlparse(query)
-        params = dict(parse_qsl(parsed_query.query, keep_blank_values=True))
+        continuation = urljoin(search_url, query)
+        _validate_table_destination(continuation, search_url, 0, diagnostic_stage="tile_search_query")
+        params = dict(parse_qsl(urlparse(continuation).query, keep_blank_values=True))
         params["startrow"] = str(page_size)
         base = urlparse(search_url)
         endpoint_url = urlunparse(base._replace(path=f"/{TILE_ENDPOINT}/", query="", fragment=""))
@@ -1885,7 +1932,7 @@ def _validate_table_destination(url: str, search_url: str, offset: int, *, diagn
     values = dict(pairs)
     if (destination.scheme != "https" or destination.hostname != search.hostname
             or destination.netloc != search.netloc or destination.path != search.path
-            or destination.fragment or destination.username or destination.password
+            or destination.params or destination.fragment or destination.username or destination.password
             or len(pairs) != len(values)
             or set(values) - {"startrow", "q", "locationsearch", "sortColumn", "sortDirection"}
             or values.get("q", "") or values.get("locationsearch", "")
@@ -1896,7 +1943,7 @@ def _validate_table_destination(url: str, search_url: str, offset: int, *, diagn
                              url=url,reviewed_url=search_url,offset=offset)
 
 
-def _table_item(row: _Node, headers: Mapping[str, str], *, has_layout: bool = False) -> Optional[dict[str, Any]]:
+def _table_item(row: _Node, headers: Mapping[str, str], *, has_layout: bool = False, baseline: bool = False) -> Optional[dict[str, Any]]:
     link = _first_descendant(row, lambda node: node.tag == "a" and "jobtitle-link" in node.classes)
     if link is None:
         raise AdapterError("SAP SuccessFactors table row is missing its title link")
@@ -1905,10 +1952,11 @@ def _table_item(row: _Node, headers: Mapping[str, str], *, has_layout: bool = Fa
         if len(cells) != len(headers) + 1 or not _empty_table_layout_cell(cells[-1]):
             raise AdapterError("SAP SuccessFactors table row length does not match its schema: malformed layout cell")
         cells = cells[:-1]
-    links = [n for n in _walk(row) if n.tag == "a" and "jobtitle-link" in n.classes]
-    if any(n.attrs.get("href", "") != link.attrs.get("href", "") for n in links):
-        raise contract_error("SAP SuccessFactors repeated stable title links did not match",
-                             code="sf_title_link_disagreement",stage="record_identity")
+    if not baseline:
+        links = [n for n in _walk(row) if n.tag == "a" and "jobtitle-link" in n.classes]
+        if any(n.attrs.get("href", "") != link.attrs.get("href", "") for n in links):
+            raise contract_error("SAP SuccessFactors repeated stable title links did not match",
+                                 code="sf_title_link_disagreement",stage="record_identity")
     if len(cells) != len(headers):
         raise AdapterError("SAP SuccessFactors table row length does not match its schema")
     fields: dict[str, list[str]] = {}
@@ -1953,9 +2001,9 @@ def _tile_item(tile: _Node) -> Optional[dict[str, Any]]:
     return {"title": _node_text(link), "href": link.attrs.get("href", ""), "fields": fields}
 
 
-def _normalize_item(item: Mapping[str, Any], target: CompanyTarget) -> JobRecord:
+def _normalize_item(item: Mapping[str, Any], target: CompanyTarget, *, baseline: bool = False) -> JobRecord:
     title = _clean_text(item.get("title"))
-    apply_url = _official_apply_url(str(target.search_url), item.get("href"))
+    apply_url = _official_apply_url(str(target.search_url), item.get("href"), baseline=baseline)
     url_identifier = _identifier_from_url(apply_url)
     fields = item.get("fields") if isinstance(item.get("fields"), Mapping) else {}
     normalized_fields = {
@@ -2024,17 +2072,19 @@ def _source_item_identity(item: Mapping[str, Any]) -> str:
     return ""
 
 
-def _official_apply_url(search_url: str, href: Any) -> str:
+def _official_apply_url(search_url: str, href: Any, *, baseline: bool = False) -> str:
     url = urljoin(search_url, str(href or "").strip())
     search = urlparse(search_url)
     parsed = urlparse(url)
     if (
         parsed.scheme != "https"
         or not parsed.hostname
-        or parsed.hostname.casefold() != (search.hostname or "").casefold()
+        or parsed.netloc != search.netloc
         or "/job/" not in parsed.path
         or not _identifier_from_url(url)
     ):
+        if baseline:
+            raise AdapterError("SAP SuccessFactors job has no official stable apply URL")
         raise contract_error("SAP SuccessFactors job has no official stable apply URL",
                              code="sf_apply_url_rejected",stage="apply_identity",url=url,reviewed_url=search_url)
     return urlunparse(parsed._replace(fragment=""))

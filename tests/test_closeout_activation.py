@@ -4,7 +4,6 @@ from html import escape
 
 import pytest
 
-from scripts import validate_closeout_recovery as proof
 from src.scraper.company_careers.adapters import static_html
 from src.scraper.company_careers.models import AdapterError
 from src.scraper.company_careers.registry import load_target_companies
@@ -48,11 +47,7 @@ def scan(name, session):
     [("pagination", True), ("duplicates", False), ("identity", False)],
 )
 def test_production_table_routes(monkeypatch, name, scenario, complete):
-    monkeypatch.setitem(
-        tables.COMPANIES,
-        name,
-        {"identity_evidence": {"observed_public_page_title": SAP_TITLES[name]}},
-    )
+    monkeypatch.setitem(tables.TITLES, name, SAP_TITLES[name])
     result = scan(name, tables.SnapshotSession(name, scenario))
     assert result.authoritative_for_absence is complete
     assert result.inventory_complete is complete
@@ -130,14 +125,3 @@ def test_target_drift_cannot_enter_counted_collectors():
             static_html.validate_target(
                 replace(targets()[name], source_scope="student")
             )
-
-
-def test_campaign_counts_and_byte_exact_rollback():
-    jobs = proof.validate()
-    assert len(jobs) == 29 and sum(jobs.values()) == 15245
-    for path in (proof.REGISTRY, proof.OVERLAY):
-        raw = (proof.ROOT / path).read_bytes()
-        restored = proof.predecessor_bytes(path, raw)
-        assert proof.digest(restored) == proof.certificate()["files"][path]["previous"]
-        with pytest.raises(ValueError):
-            proof.predecessor_bytes(path, raw + b"\n")

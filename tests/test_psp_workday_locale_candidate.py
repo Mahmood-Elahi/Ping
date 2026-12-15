@@ -15,8 +15,7 @@ HOST = "investpsp.wd3.myworkdayjobs.com"
 BOARD = f"https://{HOST}/en-US/psp_careers"
 CXS = f"https://{HOST}/wday/cxs/investpsp/psp_careers/jobs"
 CANDIDATE = (
-    Path(__file__).resolve().parents[1]
-    / "reports/canada-first-recovery/standalone/psp-workday-locale-candidate.yaml"
+    Path(__file__).parent / "fixtures/psp-workday-locale-candidate.yaml"
 )
 
 

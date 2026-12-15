@@ -1,11 +1,9 @@
 """Production targets and central-finalizer regression fixtures for retained board evidence."""
 
-from pathlib import Path
 from urllib.parse import urlencode
 
 import pytest
 
-from src.scraper.company_careers.registry import load_target_companies
 from src.scraper.company_careers.scanner import CompanyCareersScanner
 from src.scraper.company_careers.student_roles import configure_student_targets
 from tests.test_closeout_activation import scan, targets
@@ -60,10 +58,9 @@ def deliveroo_page(count, offset, total, pages, *, row_change=None):
 
 
 def scan_deliveroo_candidate(pages):
-    path = Path(__file__).parents[1] / "reports/recovery-2026-11-25/deliveroo-candidate.yaml"
-    targets = configure_student_targets(load_target_companies(str(path), apply_reliability_repairs=False))
+    configured = configure_student_targets([targets()["Deliveroo"]])
     scanner = CompanyCareersScanner(
-        targets=targets, session=FakeSession(get_responses=pages), parent_source_mappings=[]
+        targets=configured, session=FakeSession(get_responses=pages), parent_source_mappings=[]
     )
     return scanner.scan().results[0]
 
@@ -131,7 +128,7 @@ def strict_board_canary(monkeypatch, target, responses):
 
 
 def test_deliveroo_strict_canary_requires_adapter_collection_evidence(monkeypatch):
-    candidate, = load_target_companies("reports/recovery-2026-11-25/deliveroo-candidate.yaml")
+    candidate = targets()["Deliveroo"]
     pages = [deliveroo_page(20, i * 20, 198, 10) for i in range(9)]
     pages.append(deliveroo_page(18, 180, 198, 10))
     result = strict_board_canary(monkeypatch, candidate, pages)
@@ -140,7 +137,7 @@ def test_deliveroo_strict_canary_requires_adapter_collection_evidence(monkeypatc
 
 
 def test_deliveroo_distinct_roles_cannot_share_canonical_url(monkeypatch):
-    candidate, = load_target_companies("reports/recovery-2026-11-25/deliveroo-candidate.yaml")
+    candidate = targets()["Deliveroo"]
     page = deliveroo_page(2, 0, 2, 1, row_change={
         "link": "https://careers.deliveroo.co.uk/role/engineer-1/",
     })

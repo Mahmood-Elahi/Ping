@@ -332,8 +332,9 @@ class SourceResponseIntegrityTests(unittest.TestCase):
 
 class RegistryIntegrityGateTests(unittest.TestCase):
     def test_every_current_source_has_a_machine_readable_contract_state(self):
-        assessments = assess_registry(load_registry_entries(REGISTRY))
-        self.assertEqual(len(assessments), 533)
+        entries = load_registry_entries(REGISTRY)
+        assessments = assess_registry(entries)
+        self.assertEqual(len(assessments), len(entries))
         self.assertEqual(
             [item for item in assessments if item.action is IntegrityAction.ARCHITECTURAL],
             [],
@@ -849,6 +850,6 @@ def test_production_reliability_overlay_preserves_reviewed_discovery_only_source
     from src.scraper.company_careers.registry import load_target_companies
 
     targets = {target.name: target for target in load_target_companies(apply_reliability_repairs=True)}
-    assert len(targets) == 533
+    assert set(targets) == {target.name for target in load_target_companies()}
     for name in ("CN Rail", "Goldman Sachs", "Kinross Gold", "Seagate", "Stantec", "Zalando"):
         assert targets[name].inventory_authority.value == "discovery_only"

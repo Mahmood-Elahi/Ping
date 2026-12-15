@@ -179,7 +179,7 @@ def normalize_url(value: Any) -> str:
 
 def generate_source_key(job: Mapping[str, Any] | Any) -> str:
     """Build canonical lifecycle identity, using only exact equivalence evidence."""
-    values = _job_mapping(job)
+    values = job_mapping(job)
     equivalence = _cross_source_equivalence(values)
     if equivalence is not None:
         kind, evidence_value = equivalence
@@ -199,7 +199,7 @@ def generate_source_key(job: Mapping[str, Any] | Any) -> str:
 
 def generate_provider_source_key(job: Mapping[str, Any] | Any) -> str:
     """Build independently traceable provider identity without equivalence."""
-    values = _job_mapping(job)
+    values = job_mapping(job)
     external_id = str(values.get("job_id") or "").strip()
     source = _normalize_text(values.get("source"))
 
@@ -247,7 +247,7 @@ def tracked_job_payload(
     seen_at: datetime,
 ) -> dict[str, Any]:
     """Map one ranked in-memory job into the tracked_jobs RPC payload."""
-    values = _job_mapping(job)
+    values = job_mapping(job)
     matched_categories = _string_list(values.get("matched_categories"))
     source = str(values.get("source") or "company_careers").strip()
     departments = _string_list(values.get("departments"))
@@ -668,7 +668,7 @@ class SupabaseJobStore:
         retention_scope_labels: dict[str, tuple[str, str]] = {}
         over_age_corrections = 0
         for job in lifecycle_jobs or ():
-            values = _job_mapping(job)
+            values = job_mapping(job)
             if (
                 self.retention_policy is not None
                 and not self.retention_policy.observation_is_persistable(
@@ -699,7 +699,7 @@ class SupabaseJobStore:
         ranked_count = 0
         ranked_canonical_keys: set[str] = set()
         for job in jobs:
-            values = _job_mapping(job)
+            values = job_mapping(job)
             if (
                 self.retention_policy is not None
                 and not self.retention_policy.current_output_is_eligible(
@@ -1392,7 +1392,8 @@ class SupabaseJobStore:
         page_number = 1
         page_size = DEFAULT_ACTIVE_JOBS_PAGE_SIZE
         while True:
-            jobs_response, page_size = self._fetch_active_jobs_page(
+            jobs_response, page_size = self._fetch_jobs_page(
+                active_only=True,
                 cursor=cursor,
                 page_number=page_number,
                 page_size=page_size,
@@ -1472,25 +1473,26 @@ class SupabaseJobStore:
             latest_scan=dict(scan_data[0]) if scan_data else None,
         )
 
-    def _fetch_active_jobs_page(
+    def _fetch_jobs_page(
         self,
         *,
+        active_only: bool,
         cursor: Optional[str],
         page_number: int,
         page_size: int,
     ) -> tuple[Any, int]:
-        """Fetch one active-job keyset page with bounded transient retries."""
+        """Retry one keyset page without advancing its cursor on failure."""
+        columns = ACTIVE_JOBS_COLUMNS if active_only else LIFECYCLE_STATE_COLUMNS
+        operation = "active-jobs" if active_only else "lifecycle-state query"
+        minimum = MIN_ACTIVE_JOBS_PAGE_SIZE if active_only else MIN_LIFECYCLE_PAGE_SIZE
         requested_size = page_size
         for attempt in range(1, self.sync_max_attempts + 1):
             started = time.perf_counter()
             try:
-                query = (
-                    self.client.table("tracked_jobs")
-                    .select(ACTIVE_JOBS_COLUMNS)
-                    .eq("status", "active")
-                    .eq("is_ranked_output", True)
-                    .order("source_key", desc=False)
-                )
+                query = self.client.table("tracked_jobs").select(columns)
+                if active_only:
+                    query = query.eq("status", "active").eq("is_ranked_output", True)
+                query = query.order("source_key", desc=False)
                 if cursor is not None:
                     query = query.gt("source_key", cursor)
                 return query.limit(requested_size).execute(), requested_size
@@ -1498,10 +1500,10 @@ class SupabaseJobStore:
                 elapsed = time.perf_counter() - started
                 error = _supabase_access_error(
                     exc,
-                    operation="active-jobs",
+                    operation=operation,
                     cursor=cursor,
                     page_number=page_number,
-                    requested_page_size=requested_size,
+                    requested_page_size=requested_size if active_only else None,
                     payload_rows=requested_size,
                     elapsed_seconds=elapsed,
                     request_timeout_seconds=self.request_timeout_seconds,
@@ -1515,7 +1517,7 @@ class SupabaseJobStore:
                     raise error from SupabaseProviderError(error.diagnostics)
                 if error.diagnostics.get("classification") == "timeout":
                     requested_size = max(
-                        MIN_ACTIVE_JOBS_PAGE_SIZE,
+                        minimum,
                         requested_size // 2,
                     )
                 self._sleep(self.sync_retry_delay_seconds * (2 ** (attempt - 1)))
@@ -1529,7 +1531,8 @@ class SupabaseJobStore:
         page_number = 1
         page_size = DEFAULT_LIFECYCLE_PAGE_SIZE
         while True:
-            response, page_size = self._fetch_lifecycle_page(
+            response, page_size = self._fetch_jobs_page(
+                active_only=False,
                 cursor=cursor,
                 page_number=page_number,
                 page_size=page_size,
@@ -1621,55 +1624,7 @@ class SupabaseJobStore:
                 }
         return {"schema_version": 1, "updated_at": latest, "jobs": jobs}
 
-    def _fetch_lifecycle_page(
-        self,
-        *,
-        cursor: Optional[str],
-        page_number: int,
-        page_size: int,
-    ) -> tuple[Any, int]:
-        """Fetch one keyset page, retrying only that page on transient failures."""
-        requested_size = page_size
-        operation = "lifecycle-state query"
-        for attempt in range(1, self.sync_max_attempts + 1):
-            started = time.perf_counter()
-            try:
-                query = (
-                    self.client.table("tracked_jobs")
-                    .select(LIFECYCLE_STATE_COLUMNS)
-                    .order("source_key", desc=False)
-                )
-                if cursor is not None:
-                    query = query.gt("source_key", cursor)
-                return query.limit(requested_size).execute(), requested_size
-            except Exception as exc:
-                elapsed = time.perf_counter() - started
-                error = _supabase_access_error(
-                    exc,
-                    operation=operation,
-                    cursor=cursor,
-                    page_number=page_number,
-                    payload_rows=requested_size,
-                    elapsed_seconds=elapsed,
-                    request_timeout_seconds=self.request_timeout_seconds,
-                    attempt=attempt,
-                    secrets=self._redaction_secrets,
-                )
-                if (
-                    not error.diagnostics.get("transient")
-                    or attempt >= self.sync_max_attempts
-                ):
-                    raise error from SupabaseProviderError(error.diagnostics)
-                if error.diagnostics.get("classification") == "timeout":
-                    requested_size = max(
-                        MIN_LIFECYCLE_PAGE_SIZE,
-                        requested_size // 2,
-                    )
-                self._sleep(self.sync_retry_delay_seconds * (2 ** (attempt - 1)))
-        raise AssertionError("unreachable")
-
-
-def _job_mapping(job: Mapping[str, Any] | Any) -> dict[str, Any]:
+def job_mapping(job: Mapping[str, Any] | Any) -> dict[str, Any]:
     if isinstance(job, Mapping):
         return dict(job)
     to_dict = getattr(job, "to_dict", None)

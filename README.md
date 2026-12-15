@@ -7,11 +7,6 @@ employer career sites, normalizes postings, ranks relevant roles, and reports
 source coverage separately from search results. That separation is deliberate:
 an empty result is not treated as proof that an employer has no open roles.
 
-The repository keeps its established technical identifiers—such as the
-`role-radar` package/repository name, `job_radar_*` metadata, database objects,
-environment variables, and workflow identifiers—to avoid breaking automation.
-**Ping** is the user-facing product name.
-
 ## What Ping does
 
 - Runs LinkedIn and direct company-careers acquisition from one pipeline.
@@ -29,9 +24,7 @@ environment variables, and workflow identifiers—to avoid breaking automation.
 
 The checked-in production registry currently contains 533 canonical companies,
 533 configured sources, and 533 logical source scopes. Those are configuration
-counts, not a claim that all sources are currently reachable or complete. The
-latest retained maintenance closeout parks 36 unresolved sources; see
-[Roadmap](docs/ROADMAP.md) for the dated evidence boundary.
+counts. Live health and completeness require separate evidence.
 
 ## Safety model
 
@@ -51,8 +44,8 @@ See [Source Contracts](docs/SOURCE_CONTRACTS.md) before changing any source.
 Python 3.11 is the repository baseline.
 
 ```powershell
-git clone https://github.com/Mahmood-Elahi/Job-Radar.git
-Set-Location Job-Radar
+git clone https://github.com/Mahmood-Elahi/Ping.git
+Set-Location Ping
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install uv
@@ -66,14 +59,8 @@ environment template with `cp .env.example .env`.
 
 `pyproject.toml` is the dependency declaration and `uv.lock` is the
 cross-platform lock. `requirements.txt` is a generated, pinned runtime export
-retained for Docker and the existing GitHub Actions workflow; do not edit it by
-hand.
-
-Docker is optional infrastructure, not Ping's production execution path. The
-scheduled GitHub Actions workflow runs Python directly, and no current workflow
-or production integration requires a container image. The retained
-`Dockerfile` and `.dockerignore` preserve a security-hardened build context, but
-an actual image build has not been verified for this release.
+used by the scheduled GitHub Actions workflow. See [Operations](docs/OPERATIONS.md)
+for the export command. Run `python -m pytest -q` for offline verification.
 
 Run a direct company-careers search:
 
@@ -107,10 +94,6 @@ groups are:
 
 - LinkedIn: `LINKEDIN_USERNAME`, `LINKEDIN_PASSWORD`, or the documented cookie
   and profile alternatives.
-- Document generation: `GOOGLE_API_KEY`, `GPT_4O_API`, `GPT_4_1_API`.
-- API: `API_KEY`, explicit comma-separated `ALLOWED_ORIGINS`; administrative
-  JSON-to-SQLite migration additionally requires `ADMIN_API_KEY` and
-  `ENABLE_API_MIGRATIONS=true`.
 - Supabase: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
 - Google Sheets: `GOOGLE_SHEET_ID`, `GOOGLE_CREDENTIALS_PATH`.
 
@@ -129,8 +112,9 @@ Commands write generated artifacts under `jobs/` or `output/`, including:
 - normalized job JSON;
 - ranked JSON and CSV;
 - coverage Markdown, CSV, and JSON;
-- source failure and student-search diagnostic JSON; and
-- optional generated application documents.
+- source failure and student-search diagnostic JSON.
+
+The search CLI also deduplicates postings in `jobs/jobsearch.db`.
 
 Coverage states distinguish successful matching, successful no-match,
 incomplete/manual coverage, technical failure, cooldown skip, and parent-source
@@ -149,30 +133,6 @@ listed in [Architecture](docs/ARCHITECTURE.md). Verify with `--dry-run` before
 any external operation. Normal updates can mutate Supabase and Sheets; see the
 operations safety table before running them.
 
-## API
-
-`python main_api.py` starts the legacy FastAPI surface. Interactive OpenAPI docs
-are exposed at `/docs`. The implemented surface includes asynchronous search,
-WebSocket progress, search history/results, and SQLite job queries. The
-repository does not implement the aspirational parse/process endpoints that
-appeared in older documentation.
-
-## Project map
-
-```text
-main.py                                  CLI entry point
-main_api.py                              FastAPI entry point
-config/target_companies.yaml             production source registry
-src/scraper/company_careers/             scanner, contracts, lifecycle, ranking
-src/scraper/company_careers/adapters/    ATS and custom adapters
-src/scraper/search/linkedin_scraper/     Playwright LinkedIn implementation
-src/integrations/                        Supabase and Google Sheets integrations
-scripts/                                 audits, validators, replay, operations
-sql/                                     bootstrap schema and migrations
-tests/                                   deterministic regression fixtures
-docs/                                    four authoritative supplementary docs
-```
-
 ## Authoritative documentation
 
 - [Architecture](docs/ARCHITECTURE.md) — data flow, components, persistence,
@@ -181,8 +141,6 @@ docs/                                    four authoritative supplementary docs
   completeness, activation, rollback, and retirement rules.
 - [Operations](docs/OPERATIONS.md) — setup, configuration, commands, outputs,
   dashboard operation, and deterministic verification.
-- [Roadmap](docs/ROADMAP.md) — the preserved seven-phase roadmap, historical
-  validation record, recoveries, and unresolved work.
 
 Codex sessions must also follow [AGENTS.md](AGENTS.md).
 
@@ -194,3 +152,5 @@ Ping began as an extension of the open-source
 that attribution and the inherited GNU General Public License v3.0 in
 [LICENSE](LICENSE); package metadata identifies it as `GPL-3.0-only`. No
 third-party material is relicensed by this statement.
+
+See the [Jobseek adaptation notice](docs/JOBSEEK_ATS_ADAPTATION.md) for the SmartRecruiters attribution and MIT license.

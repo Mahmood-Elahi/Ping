@@ -5,6 +5,7 @@ import csv
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from scripts import investigate_unknown_companies as mod
@@ -277,6 +278,7 @@ class UnknownInvestigationTests(unittest.TestCase):
         args = mod.build_parser().parse_args(["--max-jobs", "21"])
         with self.assertRaises(ValueError): mod._validate_args(args)
 
+    @patch("socket.getaddrinfo", lambda *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))])
     def test_request_cache_avoids_duplicate_requests(self):
         class Session:
             calls = 0

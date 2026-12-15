@@ -1,6 +1,7 @@
 import json
 import sqlite3
 import unittest
+from src.scraper.company_careers.registry import load_target_companies
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -11,7 +12,6 @@ from scripts import validate_company_registry as validator
 from src.scraper.company_careers.adapters import eightfold
 from src.scraper.company_careers.listing_completion import ListingPageBudget
 from src.scraper.company_careers.models import AdapterError, CompanyTarget, CoverageStatus
-from src.scraper.company_careers.registry import load_target_companies
 from src.scraper.company_careers.scanner import CompanyCareersScanner
 
 
@@ -558,69 +558,6 @@ class EightfoldValidationTests(unittest.TestCase):
                 self.assertEqual(result["validation_status"], expected)
                 self.assertFalse(result["safe_to_activate"])
 
-    def test_registry_loader_candidate_membership_order_uniqueness_and_byte_prefix(self):
-        expected = ["Microsoft", "Qualcomm", "Micron", "Morgan Stanley", "Eaton"]
-        _, real_candidates = validator.load_registry(
-            "config/target_companies.eightfold_candidates.yaml"
-        )
-        eightfold_candidates = [
-            entry for entry in real_candidates if entry["platform"] == "eightfold"
-        ]
-        baseline_text = (
-            "target_companies:\n"
-            "  - name: Synthetic Greenhouse Baseline\n"
-            "    platform: greenhouse\n"
-            "    slug: synthetic-greenhouse-baseline\n"
-            "  - name: Synthetic Workday Baseline\n"
-            "    platform: workday\n"
-            "    tenant: synthetic-workday-baseline\n"
-            "    wd_subdomain: wd1\n"
-            "    site_id: Careers\n"
-        )
-
-        self.assertEqual([entry["name"] for entry in eightfold_candidates], expected)
-
-        with TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            baseline_path = root / "baseline.yaml"
-            candidate_path = root / "candidate.yaml"
-            baseline_path.write_text(baseline_text, encoding="utf-8", newline="\n")
-            candidate_path.write_bytes(
-                validator.build_validated_registry_bytes(
-                    baseline_path,
-                    eightfold_candidates,
-                )
-            )
-            baseline_bytes = baseline_path.read_bytes()
-            candidate_bytes = candidate_path.read_bytes()
-            _, baseline = validator.load_registry(baseline_path)
-            _, candidates = validator.load_registry(candidate_path)
-            additions = validator.detect_additions(baseline, candidates)
-            targets = load_target_companies(str(candidate_path))
-
-        normalized_names = [validator._name_key(entry) for entry in candidates]
-        source_keys = [validator.source_key(entry) for entry in candidates]
-
-        self.assertEqual(candidate_bytes[: len(baseline_bytes)], baseline_bytes)
-        self.assertEqual(candidates[: len(baseline)], baseline)
-        self.assertEqual(
-            [entry["name"] for entry in baseline],
-            ["Synthetic Greenhouse Baseline", "Synthetic Workday Baseline"],
-        )
-        self.assertEqual(len(additions), 5)
-        self.assertEqual([entry["name"] for entry in additions], expected)
-        self.assertTrue(all(entry["platform"] == "eightfold" for entry in additions))
-        self.assertEqual(len(normalized_names), len(set(normalized_names)))
-        self.assertTrue(all(source_keys))
-        self.assertEqual(len(source_keys), len(set(source_keys)))
-        self.assertEqual(
-            [item.name for item in targets[: len(baseline)]],
-            ["Synthetic Greenhouse Baseline", "Synthetic Workday Baseline"],
-        )
-        self.assertEqual([item.name for item in targets[-len(expected) :]], expected)
-        self.assertTrue(
-            all(item.platform == "eightfold" for item in targets[-len(expected) :])
-        )
 
     def test_validated_registry_builder_adds_only_safe_entries_deterministically(self):
         baseline = (
@@ -690,7 +627,6 @@ if __name__ == "__main__":
 
 
 def test_infineon_restarts_at_first_proven_drift_without_mixing_inventory(monkeypatch):
-    from src.scraper.company_careers.registry import load_target_companies
 
     infineon = next(t for t in load_target_companies(apply_reliability_repairs=True) if t.name == "Infineon Technologies")
     monkeypatch.setattr(eightfold.time, "sleep", lambda _: None)

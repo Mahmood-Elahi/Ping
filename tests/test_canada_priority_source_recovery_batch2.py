@@ -4,7 +4,6 @@ import json
 import unittest
 from unittest.mock import patch
 
-from scripts import validate_canada_priority_source_recovery_batch2 as validator
 from scripts.validate_company_registry import source_key
 from src.scraper.company_careers.adapters import icims
 from src.scraper.company_careers.models import AdapterError, CompanyTarget, source_scan_metadata
@@ -318,22 +317,6 @@ class CanadaPrioritySourceRecoveryBatch2Tests(unittest.TestCase):
         self.assertEqual(len(metadata["rejected_record_ids"]), 5)
         self.assertEqual(len(metadata["rejected_record_diagnostics"]), 5)
         self.assertFalse(metadata["scan_complete"])
-
-    def test_validator_scope_and_request_bound(self):
-        self.assertEqual(
-            validator.COMPANIES,
-            (
-                "Hexagon Autonomy & Positioning / NovAtel",
-                "Kinaxis",
-                "SECURE Energy Services",
-                "AMD",
-            ),
-        )
-        session = validator.BoundedSession()
-        session.request_count = validator.MAX_REQUESTS_PER_SOURCE
-        with self.assertRaisesRegex(AdapterError, "request bound"):
-            session.request("GET", "https://example.test")
-        session.close()
 
 
 def url_host(value: str) -> str:

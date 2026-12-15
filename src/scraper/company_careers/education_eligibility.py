@@ -455,7 +455,7 @@ def _evidence_units(job: JobRecord) -> Iterable[tuple[str, str, str]]:
     sources: list[tuple[str, str]] = []
     if job.description:
         sources.append(("description", job.description))
-    for path, value in _metadata_items(job.raw_metadata):
+    for path, value in metadata_items(job.raw_metadata):
         key = _normalize_key(re.sub(r"\[\d+\]$", "", path.rsplit(".", 1)[-1]))
         values = (
             [str(item) for item in value if isinstance(item, (str, int, float))]
@@ -493,15 +493,15 @@ def _sentences(value: str) -> list[str]:
     return [re.sub(r"^[\s\-\u2022*]+|\s+$", "", re.sub(r"\s+", " ", part)) for part in parts if part.strip()]
 
 
-def _metadata_items(value: Any, prefix: str = "") -> Iterable[tuple[str, Any]]:
+def metadata_items(value: Any, prefix: str = "") -> Iterable[tuple[str, Any]]:
     if isinstance(value, Mapping):
         for key, item in value.items():
             path = f"{prefix}.{key}" if prefix else str(key)
             yield path, item
-            yield from _metadata_items(item, path)
+            yield from metadata_items(item, path)
     elif isinstance(value, (list, tuple)):
         for index, item in enumerate(value):
-            yield from _metadata_items(item, f"{prefix}[{index}]")
+            yield from metadata_items(item, f"{prefix}[{index}]")
 
 
 def _normalize_text(value: str) -> str:

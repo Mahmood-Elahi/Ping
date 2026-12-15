@@ -1,17 +1,30 @@
-"""Synthetic HTTP only; official identity strings come from retained Astra evidence."""
+"""Synthetic HTTP only; public employer titles exercise the configured identity markers."""
 from html import escape
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import json
 import requests
 
-ROOT=Path(__file__).resolve().parents[1]
-PACKAGE=ROOT/'reports/successfactors-ten-activation-2026-10-30'
-COMPANIES={r['company']:r for r in json.loads((PACKAGE/'astra_evidence.json').read_text())}
-CANDIDATES={r['company']:r['candidate_row'] for r in json.loads((PACKAGE/'canary_sources.json').read_text())}
+REVIEWED = ('Keyence', 'TransAlta', 'Spartan Controls', 'ARC Resources', 'Gibson Energy', 'SaskPower', 'Hydro One', 'Omron', 'Canada Life', 'Hyundai')
+
+TITLES = {
+    **{name: name + " Jobs" for name in ("Festo", "Volkswagen Group", "TELUS", "Hatch", "VIA Rail")},
+    "Keyence": "KEYENCE Jobs",
+    "TransAlta": "TransAlta Jobs",
+    "Spartan Controls": "Spartan Controls Ltd. Jobs",
+    "ARC Resources": "ARC Resources Ltd. Jobs",
+    "Gibson Energy": "Gibson Energy Jobs",
+    "SaskPower": "SaskPower Jobs",
+    "Hydro One": "Hydro One Networks Inc Jobs",
+    "Omron": "omroncorpo Jobs",
+    "Canada Life": "The Canada Life Assurance Company Jobs",
+    "Hyundai": "Hyundai Motor Company Jobs",
+    "Lam Research": "Lam Research Corporation Jobs"
+}
+
 
 def table(name, ids, *, total, offset=0, page_size=25, layout=True, next_url=None):
-    title=COMPANIES[name]['identity_evidence']['observed_public_page_title']
+    title=TITLES[name]
     headers='<th id="hdrTitle">Title</th><th id="hdrLocation">Location</th>'
     layout_cell='<td class="hidden-phone"></td>' if layout else ''
     rows=[]
@@ -58,7 +71,8 @@ class SnapshotSession:
         if scenario in {'duplicates','conflicting_id'} and ids:ids[-1]=ids[0]
         if scenario=='repeated_page' and offset:ids=list(range(25))
         if scenario=='premature_short' and offset:ids=[]
-        text=table(self.name,ids,total=total,offset=offset,page_size=self.page_size)
+        text=table(self.name,ids,total=total,offset=offset,page_size=self.page_size,
+                   layout=self.name in REVIEWED or self.name == "Lam Research")
         if scenario in {'missing_total','zero_missing_total'}:
             text=text.replace('paginationLabel','unprovenLabel')
         if scenario=='missing_next':
@@ -67,5 +81,5 @@ class SnapshotSession:
         if scenario=='malformed':text=text.replace('/job/Fixture/100000/','/job/Fixture/no-id/')
         if scenario=='foreign_apply':text=text.replace('/job/Fixture/100000/','https://unapproved.example/job/Fixture/100000/')
         if scenario=='conflicting_id':text=text.replace('Role 0</a>','Different role</a>',1)
-        if scenario=='identity':text=text.replace(COMPANIES[self.name]['identity_evidence']['observed_public_page_title'],'Other Employer Jobs')
+        if scenario=='identity':text=text.replace(TITLES[self.name],'Other Employer Jobs')
         return Response(text,url)

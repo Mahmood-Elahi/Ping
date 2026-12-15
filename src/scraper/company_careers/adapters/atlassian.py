@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
-from html import unescape
 from typing import Any, List
 from urllib.parse import unquote, urlparse
 
 import requests
+
+from src.scraper.company_careers.adapters import html_to_text
 
 from src.scraper.company_careers.models import (
     AdapterResult,
@@ -234,17 +235,7 @@ def _posting_url_shape(value: Any, job_id: str) -> dict[str, Any]:
 
 def _description(item: dict) -> str:
     parts = [item.get("overview"), item.get("responsibilities"), item.get("qualifications")]
-    return "\n\n".join(_html_to_text(part) for part in parts if part).strip()
-
-
-def _html_to_text(value: Any) -> str:
-    text = unescape(str(value or ""))
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
-    text = re.sub(r"</(?:li|p|h[1-6]|div)>", "\n", text, flags=re.I)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s+", "\n", text)
-    return text.strip()
+    return "\n\n".join(html_to_text(part) for part in parts if part).strip()
 
 
 def _clean_strings(values: Any) -> List[str]:

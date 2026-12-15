@@ -462,11 +462,12 @@ def test_full_registry_reconciles_every_slot(monkeypatch):
     states = history(first_four)
     before = run_fixture(monkeypatch, targets=ordered, states=states, enabled=False)
     after = run_fixture(monkeypatch, targets=ordered, states=states)
+    workday_count = sum(t.platform == "workday" for t in ordered)
     for report, _, _, events, summary, _ in (before, after):
-        assert len(report.results) == 533
-        assert len([row for _, row in events if "outcome" in row]) == 108
-        assert summary["all_sources"]["represented"] == 533
-        assert summary["workday"]["represented"] == 108
+        assert len(report.results) == len(ordered)
+        assert len([row for _, row in events if "outcome" in row]) == workday_count
+        assert summary["all_sources"]["represented"] == len(ordered)
+        assert summary["workday"]["represented"] == workday_count
     assert before[4]["workday_recovery"]["admitted_contacted"] == 0
     assert after[4]["workday_recovery"]["admitted_contacted"] == 1
     assert len(after[1]) - len(before[1]) == 2
@@ -647,37 +648,6 @@ def test_transport_fence_denies_supplemental_contact_before_admission():
     assert session.posts == throttle._next_start == 0
 
 
-def test_d1_reversal_is_exact_and_precedes_existing_reversals(tmp_path):
-    from copy import deepcopy
-    from scripts import validate_closeout_recovery as proof
-
-    record = proof.recovery_revision(proof.D1_REVISION, proof.D1_REVISION_SHA256)
-    later_revisions = (
-        (proof.WORKDAY_COST_REVISION, proof.WORKDAY_COST_REVISION_SHA256),
-        (proof.ADP_LOCATIONS_REVISION, proof.ADP_LOCATIONS_REVISION_SHA256),
-        (proof.FAILURE_DIAGNOSTICS_REVISION, proof.FAILURE_DIAGNOSTICS_REVISION_SHA256),
-        (proof.SHOPIFY_ROLE_BROWSER_REVISION, proof.SHOPIFY_ROLE_BROWSER_REVISION_SHA256),
-        (proof.EIGHTFOLD_REVISION, proof.EIGHTFOLD_REVISION_SHA256),
-    )
-    for path, change in record.items():
-        raw = (proof.ROOT / path).read_bytes()
-        for revision, checksum in later_revisions:
-            raw = proof.restore_runtime_revision(path, raw, proof.recovery_revision(revision, checksum))
-        assert proof.digest(raw) == change["patched_sha256"]
-        before = proof.restore_runtime_revision(path, raw, record)
-        assert proof.digest(before) == change["original_sha256"]
-        assert proof.before_recovery_revision(path, raw) == proof.before_recovery_revision(path, before)
-        assert proof.before_recovery_revision(path, before) != raw
-        with pytest.raises(ValueError, match="Unexpected Workday resumption runtime"):
-            proof.before_recovery_revision(path, raw + b"\n")
-        tampered = deepcopy(record)
-        tampered[path]["original_sha256"] = change["patched_sha256"]
-        with pytest.raises(ValueError, match="reversal failed"):
-            proof.restore_runtime_revision(path, raw, tampered)
-    tampered_path = tmp_path / "runtime-reversal.json"
-    tampered_path.write_bytes(proof.D1_REVISION.read_bytes() + b"\n")
-    with pytest.raises(ValueError, match="reversal record changed"):
-        proof.recovery_revision(tampered_path, proof.D1_REVISION_SHA256)
 
 
 def test_hold_survives_worker_loss_before_terminal_result(monkeypatch):

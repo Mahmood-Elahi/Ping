@@ -259,4 +259,3 @@ HTTP 200, XML MIME, or a feed root alone is insufficient.
 - Activation decisions: `src/scraper/company_careers/phase5_rollout.py`
 - Provider implementation: the corresponding adapter and focused tests
 - Production state: `config/target_companies.yaml`
-- Historical status and unresolved work: [Roadmap](ROADMAP.md)

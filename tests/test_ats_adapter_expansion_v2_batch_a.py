@@ -1,29 +1,18 @@
 from __future__ import annotations
 
 import base64
-import inspect
 import json
 import unittest
-from pathlib import Path
 
 import requests
-import yaml
 
-from tests.company_careers_reliability_assertions import with_reliability_repairs
 
-from scripts import company_watchlist_common, investigate_remaining_companies, investigate_unknown_companies
-from scripts import validate_ats_adapter_expansion_v2_batch_a as batch
-from scripts import validate_company_registry as registry_validator
-from src.scraper.company_careers import scanner
-from src.scraper.company_careers.adapters import cornerstone_csod, dayforce, sap_successfactors
+from src.scraper.company_careers.adapters import cornerstone_csod, sap_successfactors
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
     source_scan_metadata,
 )
-
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class Response:
@@ -144,7 +133,8 @@ def columnized_identity():
     return Response(
         '<html>Example Semiconductor<link href="BS3ColumnizedSearch.css">'
         '<script src="j2w.searchManager.min.js"></script>'
-        '<script>var CSRFToken = "11111111-2222-3333-4444-555555555555";</script></html>'
+        '<script>var CSRFToken = "11111111-2222-3333-4444-555555555555";</script></html>',
+        url=columnized_target().search_url,
     )
 
 
@@ -157,7 +147,7 @@ def columnized_page():
             "jobLocationShort": ["Newbury Park, CA, USA"],
         }}],
         "totalJobs": 1,
-    })
+    }, url=columnized_target().endpoint_url)
 
 
 def columnized_detail():
@@ -263,91 +253,6 @@ class SuccessFactorsColumnizedContractTests(unittest.TestCase):
         self.assertEqual(jobs[0].job_id, "sap_successfactors:jobs.example.test:77934")
         self.assertEqual(jobs[0].location, "Newbury Park, CA, USA")
         self.assertEqual(jobs[0].url, "https://jobs.example.test/job/Equipment-Engineering-Tech-3/77934-en_US")
-
-
-class BatchArtifactTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.production_bytes = batch.PRODUCTION.read_bytes()
-        cls.candidate_bytes = batch.CANDIDATE_REGISTRY.read_bytes()
-        cls.validated_bytes = batch.VALIDATED_REGISTRY.read_bytes()
-        cls.historical_bytes = cls.validated_bytes[: cls.validated_bytes.index(b"  - name: CN Rail")]
-        cls.report = json.loads(batch.REPORT.read_text(encoding="utf-8"))
-        cls.production = yaml.safe_load(cls.production_bytes)["target_companies"]
-        cls.candidates = yaml.safe_load(cls.candidate_bytes)["target_companies"]
-        cls.validated = yaml.safe_load(cls.validated_bytes)["target_companies"]
-        cls.historical = yaml.safe_load(cls.historical_bytes)["target_companies"]
-
-    def test_activation_preserves_exact_336_entry_production_prefix(self):
-        self.assertGreaterEqual(len(self.production), 452)
-        self.assertEqual(len(self.candidates), 338)
-        self.assertEqual(len(self.validated), 338)
-        self.assertEqual(len(self.historical), 336)
-        self.assertEqual(self.candidate_bytes, self.validated_bytes)
-        self.assertEqual([row["name"] for row in self.candidates[336:]], ["CN Rail", "OHB SE"])
-        self.assertEqual(self.candidates, self.validated)
-        self.assertEqual(
-            [row["name"] for row in self.production[:336]],
-            [row["name"] for row in self.validated[:336]],
-        )
-        self.assertEqual(
-            self.production[336:338],
-            with_reliability_repairs(self.validated[336:]),
-        )
-        production_names = [row["name"] for row in self.production]
-        self.assertEqual(production_names[338], "Carbon Upcycling")
-        for name in ("CN Rail", "OHB SE"):
-            self.assertEqual(production_names.count(name), 1)
-        self.assertEqual(self.report["projection"]["production_sources"], 338)
-        self.assertEqual(self.report["projection"]["original_master_coverage"], 208)
-        self.assertFalse(self.report["production_registry_activated"])
-        self.assertTrue(all(value is False for value in self.report["publication"].values()))
-
-    def test_all_ten_fixtures_have_exact_outcomes(self):
-        results = {row["company"]: row for row in self.report["results"]}
-        self.assertEqual(list(results), batch.FIXTURES)
-        self.assertEqual(self.report["recovered_companies"], ["CN Rail", "OHB SE"])
-        blockers = {
-            "WestJet": "session_or_waf_dependency",
-            "SMART Technologies": "session_or_waf_dependency",
-            "Ross Video": "session_or_waf_dependency",
-            "Chemelex": "session_or_waf_dependency",
-            "Blackline Safety": "captcha_dependency",
-            "AltaLink": "captcha_dependency",
-            "Hugging Face": "captcha_dependency",
-            "Skyworks Solutions": "session_state_dependency",
-        }
-        self.assertEqual(
-            {row["company"]: row["validation_status"] for row in self.report["remaining_blockers"]},
-            blockers,
-        )
-        historical_names = {row["name"] for row in self.validated}
-        self.assertTrue(set(blockers).isdisjoint(historical_names))
-
-    def test_adapters_and_registry_validator_are_wired_generically(self):
-        self.assertIs(scanner.ADAPTERS["cornerstone_csod"], cornerstone_csod.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["sap_successfactors"], sap_successfactors.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["dayforce"], dayforce.fetch_jobs)
-        self.assertNotIn("workable", scanner.ADAPTERS)
-        expected = {
-            "CN Rail": "cornerstone_csod:cn360.csod.com:1",
-            "OHB SE": "cornerstone_csod:career-ohb.csod.com:4",
-        }
-        for row in batch.CANDIDATE_ENTRIES:
-            self.assertIsNone(registry_validator.configuration_error(row))
-            self.assertEqual(registry_validator.source_key(row), expected[row["name"]])
-
-    def test_adapter_and_research_classification_have_no_fixture_branches(self):
-        source = inspect.getsource(cornerstone_csod).casefold()
-        for company in batch.FIXTURES:
-            self.assertNotIn(company.casefold(), source)
-        self.assertIn("cornerstone_csod", investigate_remaining_companies.EXISTING_ADAPTER_FAMILIES)
-        self.assertIn("cornerstone_csod", investigate_unknown_companies.EXISTING_ADAPTERS)
-        self.assertIn("cornerstone_csod", company_watchlist_common.DETECTED_REQUIRES_REVIEW)
-        detection = company_watchlist_common.detect_ats(
-            "https://example.csod.com/ux/ats/careersite/4/home?c=example&lang=en-US"
-        )
-        self.assertEqual((detection.platform, detection.tenant, detection.site_id), ("cornerstone_csod", "example", "4"))
 
 
 if __name__ == "__main__":

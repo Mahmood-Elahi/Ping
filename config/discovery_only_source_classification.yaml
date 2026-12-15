@@ -50,7 +50,7 @@ artifact:
   still_blocked_contract:
   - Atlassian
   already_authoritative_after_existing_fix: []
-  candidate_registry: config/target_companies.discovery_only_candidates.yaml
+  candidate_registry: 7e50660060e2492b6bd0ad9d0f0401a1c1a75f10:config/target_companies.discovery_only_candidates.yaml
   representative_manual_canaries:
   - Microsoft
   - CPKC

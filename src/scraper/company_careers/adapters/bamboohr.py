@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import time
 from typing import Any, Mapping
-from urllib.parse import urlparse
 
 import requests
 
