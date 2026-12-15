@@ -9,7 +9,7 @@ import socket
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping
 from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
 
 import yaml

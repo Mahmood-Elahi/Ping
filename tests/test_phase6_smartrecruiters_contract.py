@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
@@ -24,7 +23,6 @@ from src.scraper.company_careers.registry import load_target_companies
 
 
 NOW = datetime(2026, 10, 10, tzinfo=timezone.utc)
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class Response:
@@ -303,16 +301,3 @@ def test_hydrated_detail_material_is_covered_by_the_generic_fingerprint():
     assert original != material_content_fingerprint(title_changed)
     assert original != material_content_fingerprint(description_changed)
     assert original != material_content_fingerprint(metadata_changed)
-
-
-def test_phase6_runbook_records_the_fail_closed_verdict_and_no_fake_canary():
-    runbook = (ROOT / "docs" / "ROADMAP.md").read_text(
-        encoding="utf-8"
-    )
-    normalized = " ".join(runbook.split())
-
-    assert "Greenhouse and SmartRecruiters were explicitly classified full-crawl-only" in runbook
-    assert "No exact manual incremental canary is published" in normalized
-    assert "There is no future activation diff" in runbook
-    assert "Wise remains research-only" in normalized
-

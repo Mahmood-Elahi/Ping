@@ -20,16 +20,9 @@ Copy-Item .env.example .env
 
 `pyproject.toml` declares runtime and development dependencies, `uv.lock`
 pins the complete cross-platform resolution, and `requirements.txt` is a
-generated runtime-only compatibility export used by Docker and the existing
-workflow. Regenerate it with
+generated runtime export used by GitHub Actions. Regenerate it with
 `uv export --locked --no-dev --no-hashes --no-emit-project -o requirements.txt`
 after any dependency change.
-
-Docker is optional infrastructure. Production runs Python directly in GitHub
-Actions; no active workflow or production integration depends on a container
-image. The checked-in `Dockerfile` and `.dockerignore` retain their existing
-security protections, but an actual image build has not been verified for this
-release and container deployment must not be advertised as verified.
 
 The base `.env.example` documents supported names. Do not rename environment
 variables for branding and never commit real values.
@@ -37,9 +30,7 @@ variables for branding and never commit real values.
 | Integration | Variables |
 |---|---|
 | LinkedIn | `LINKEDIN_USERNAME`, `LINKEDIN_PASSWORD`; optional `LINKEDIN_LI_AT`, `LINKEDIN_COOKIES_FILE`, `LINKEDIN_CHROME_PROFILE_DIR` |
-| Document generation | `GOOGLE_API_KEY`, `GPT_4O_API`, `GPT_4_1_API` |
-| Optional enrichment | `TAVILY_API_KEY` |
-| API | `API_KEY`, `ADMIN_API_KEY`, `ENABLE_API_MIGRATIONS`, `ALLOWED_ORIGINS`, `LOG_LEVEL` |
+| Optional watchlist research | `TAVILY_API_KEY` |
 | Supabase | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` |
 | Lifecycle/sync | `CLOSE_AFTER_MISSING_RUNS`, `SUPABASE_REQUEST_TIMEOUT_SECONDS`, `SUPABASE_SYNC_MAX_ATTEMPTS`, `SUPABASE_SYNC_RETRY_DELAY_SECONDS`, `SUPABASE_SYNC_CHUNK_ROWS`, `SUPABASE_SYNC_CHUNK_BYTES` |
 | Google Sheets | `GOOGLE_SHEET_ID`, `GOOGLE_CREDENTIALS_PATH`, `NEW_JOB_WINDOW_DAYS` |
@@ -51,11 +42,11 @@ not expose them to client code, logs, fixtures, or committed artifacts.
 
 | Command class | Network | External mutation | Notes |
 |---|---:|---:|---|
-| `pytest`, registry/source-integrity validation, report scripts | No | No | Preferred verification path |
+| `pytest`, offline source-integrity validation | No | No | Preferred verification path |
 | Dashboard `--dry-run` | No scan | No | Prints the plan only |
 | Dashboard `--audit` | Yes | No | Live scan and diagnostics; Supabase, Sheets, SQLite disabled |
 | `main.py search` | Yes | May write local artifacts/SQLite | Contacts selected providers |
-| Student scan | Yes | May update local/Supabase lifecycle | Review flags and credentials first |
+| Student scan without `--dry-run` | Yes | May update local/Supabase lifecycle | Review flags and credentials first |
 | Dashboard normal run | Yes | Yes: Supabase and Sheets | Production-capable operation |
 | Canary validator without `--run` | No | No | Lists/reviews plan |
 | Canary validator with `--run` | Yes | No persistence by design | Requires explicit authorization and bounded target |
@@ -93,9 +84,10 @@ Combined:
   --max-jobs 5
 ```
 
-`--max-jobs` controls retained results per site/location in the general CLI;
-provider adapters may need to enumerate more raw rows to establish their own
-completion contract. Use `main.py search --help` for the current parser.
+The general search CLI divides `--max-jobs` across selected scrapers with a
+minimum of one per scraper. Providers may enumerate more inventory to prove
+completion. `--output-dir` controls artifacts. Local search deduplication uses
+`jobs/jobsearch.db`. Dashboard execution does not use that database.
 
 LinkedIn can also run through
 `python -m src.scraper.search.linkedin_scraper`. It is browser automation and
@@ -411,7 +403,7 @@ them.
 Clear or set `PING_WORKDAY_ADAPTIVE_SCHEDULER=false` to restore the default
 path. Review the exact scope gains and losses in each run and compare physical
 POSTs, 429s, provider deadlines, and workflow duration against the reviewed
-baseline. [Offline admission analysis](../reports/workday-adaptive-admission/REPORT.md)
+baseline.
 
 ## Resume dashboard synchronization
 
@@ -481,14 +473,12 @@ Important companion files include:
 - `config/company_industries.yaml` — exactly one industry group per production
   company;
 - `config/candidate_profile.yaml` — deterministic student preferences;
+- `config/jobsearch_config.yaml` — fallback locations, job type and experience for local search;
 - `config/freshness.yaml` — freshness, urgency, absence, and retention policy;
 - `config/company_parent_source_mappings.yaml` — reviewed parent-source
   mappings;
-- `config/phase7_infrastructure_audit.yaml` — reproducible architecture audit;
-- `config/remaining_source_recovery_pass.yaml` — latest 37-source closeout and
-  36-source parked queue; and
-- `config/pagination_completeness_recovery_batch*.yaml` — preserved recovery
-  evidence and rollback/accounting decisions.
+- `config/company_careers_reliability_repairs_v1.yaml` — source-specific
+  overrides applied to production rows before execution.
 
 Files named `*_candidates.yaml`, `*_canaries.yaml`, `*_proposed.yaml`, or
 `*_rollback.yaml` are isolated review/evidence inputs. Do not make the normal
@@ -511,9 +501,11 @@ Strict onboarding:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\validate_source_integrity.py `
-  --strict-onboarding `
-  --retained-pattern "__no_retained_coverage__"
+  --strict-onboarding
 ```
+
+Strict validation includes the latest matching retained coverage when present.
+Production preflight checks configuration independently of local coverage files.
 
 The concise classifications are `OK`, `REVIEW_CONFIG`, `TERMINAL_UNPROVEN`,
 `SOURCE_STALE`, `MIGRATION_REQUIRED`, and `ARCHITECTURAL`. Use `--json` or
@@ -527,6 +519,12 @@ The live-canary utility is safe to inspect without `--run`:
 
 Do not add `--run` unless the exact isolated registry, company, request budget,
 and authority to contact that provider have been reviewed.
+
+`scripts/validate_company_registry.py` is a live validator. Supply an isolated
+candidate path explicitly or use the generated watchlist input. Keep its
+validated output separate from the active registry. Candidate and validated
+files are operator artifacts. Preserve exact prior rows and evidence for
+each reviewed change.
 
 Other report/validation scripts under `scripts/` are deliberately narrow.
 Read their parser and matching config/test before running them; names beginning
@@ -887,42 +885,21 @@ and runtime on the same source scopes after date-correction traffic settles.
 
 ## Replays
 
-Candidate-profile and freshness behavior have offline replay scripts:
+Both offline replays need an existing local ranked JSON artifact. Use a file
+with at least 12 jobs for freshness. Keep the input and generated reports
+inside the ignored `jobs/` and `output/` directories. Adjust the example
+filename to match your local artifact.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\replay_candidate_profile.py
-.\.venv\Scripts\python.exe scripts\replay_freshness_v1.py
+$ranked = (Resolve-Path jobs\company_careers_ranked_20260829_164545.json).Path
+.\.venv\Scripts\python.exe scripts\replay_candidate_profile.py --input $ranked
+.\.venv\Scripts\python.exe scripts\replay_freshness_v1.py --source $ranked
 ```
 
 Freshness replay supports `--source`, `--as-of`, `--json-output`, and
 `--markdown-output`. Historical records without trustworthy discovery times
 are marked `backfilled_at_reference_time`; that must never be presented as an
 actual first-observed timestamp.
-
-## API
-
-Start with:
-
-```powershell
-.\.venv\Scripts\python.exe main_api.py
-```
-
-The current implemented routes include public health route `/`, authenticated
-`POST /search`, authenticated `/ws`, `POST /search/check`,
-`GET /search/history`, `GET /search/{search_id}`, and authenticated
-SQLite-backed `/jobs` routes. There is no fallback credential: missing
-`API_KEY` configuration makes operational HTTP routes return 503 and WebSocket
-connections close before acceptance. Browser clients use the `api_key`
-WebSocket query parameter; non-browser clients should prefer the `X-API-Key`
-header. Operational output is not mounted as a public static directory.
-
-Set `ALLOWED_ORIGINS` to an explicit comma-separated list of HTTP(S) origins;
-wildcards and values with paths fail startup. `POST /jobs/migrate` also
-requires `X-Admin-Key` matching `ADMIN_API_KEY` and remains disabled unless
-`ENABLE_API_MIGRATIONS=true`. Keep that endpoint disabled in normal service.
-Use generated OpenAPI at `/docs` as the route-level reference. Older examples
-of active `/parse` and `/process` HTTP endpoints were removed because those
-handlers are commented out.
 
 ## Deterministic verification
 
@@ -949,31 +926,12 @@ validation reports, coverage snapshots, raw provider responses, rankings, and
 operator evidence must not be copied into the public repository merely to make
 that optional category green.
 
-Documentation/reference checks should confirm:
-
-- exactly `README.md`, `AGENTS.md`, and the four files under `docs/` remain as
-  project Markdown;
-- all relative Markdown links resolve;
-- no removed document is referenced by active source, config, tests, or docs;
-- the README/config counts agree with `config/target_companies.yaml`; and
-- user-facing branding says Ping while stable technical/historical identifiers
-  remain unchanged.
-
-Always finish with:
-
-```powershell
-git diff --check
-git status --short
-```
-
-Do not commit, push, merge, deploy, trigger workflows, or mutate external state
-as part of documentation verification.
-
-## Evidence retention
-
-Historical Markdown was consolidated, but reproducibility remains in code,
-tests, YAML/CSV/JSON fixtures, SQL migrations, retained runtime artifacts, and
-operator-provided evidence. Do not delete recovery configs, candidate/rollback
-registries, focused tests, `batch9_*_results.zip`,
-`config/job_radar_run_history.json`, or `evidence/` merely because their prose
-summary moved to [Roadmap](ROADMAP.md).
+Keep raw evidence, credentials and investigation output outside the public
+tree. Retain exact replacement and rollback records. For prior tracked
+snapshots and their original validators, recover the matching paths together
+from Git history at `7e50660060e2492b6bd0ad9d0f0401a1c1a75f10` using
+`git show <commit>:<path>`. Never load a historical registry as production.
+This also applies to the historical Target Tech evidence in the immutable
+registry. Read its validator at that revision with
+`git show 7e50660060e2492b6bd0ad9d0f0401a1c1a75f10:scripts/validate_original_master_recovery_batch_j.py`.
+It records the original review and is outside the runtime import graph.

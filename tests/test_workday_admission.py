@@ -431,13 +431,14 @@ def test_spawned_lane_accepts_dashboard_filters_and_preserves_cooldown():
     from src.scraper.company_careers.student_roles import (
         build_student_job_filter,
         build_student_location_filter,
+        student_search_query,
     )
 
     profile = WorkdayAdmissionProfile(1.0, {}, 1)
     board = candidates(["held-board"], profile)[0]
     states = {board.source_key: {"cooldown_until": (AS_OF + timedelta(days=1)).isoformat()}}
     options = dict(
-        keywords=update_student_dashboard.student_search_query(False),
+        keywords=student_search_query(False),
         locations=["Canada"], max_jobs_per_company=None,
         job_filter=build_student_job_filter(candidate_profile=load_candidate_profile()),
         location_filter=build_student_location_filter(locations=["Canada"]),

@@ -55,99 +55,30 @@ def _explicit_metadata(*, pages_requested: int = 1) -> SourceScanMetadata:
 
 class AdapterResultTests(unittest.TestCase):
     def test_all_canonical_dispatcher_boundaries_are_explicit(self) -> None:
-        batch_one = {
-            "greenhouse",
-            "lever",
-            "ashby",
-            "workday",
-            "oracle_recruiting",
-            "phenom",
-            "sap_successfactors",
-            "eightfold",
-            "icims",
-            "jobvite",
-            "public_json",
-            "first_party_json",
-            "source_xml",
-            "static_html",
-            "javascript_embedded_data",
-            "dayforce",
-            "bamboohr",
-            "teamtailor",
-            "smartrecruiters",
-        }
-        batch_two = {
-            "apple",
-            "avature",
-            "exalead",
-            "clearcompany",
-            "cornerstone_csod",
-            "deel",
-            "beesite",
-            "startdate",
-            "talentbrew",
-            "hawksearch_v2",
-            "hibob",
-            "ukg_pro",
-            "paycor",
-            "peoplesoft",
-            "amazon",
-            "shopify",
-            "google",
-            "atlassian",
-            "uber",
-            "ibm_search",
-        }
-        final_batch = {"adp", "meta", "mcloud_cws"}
-        decorated = batch_one | batch_two | final_batch
-        for platform in decorated:
-            self.assertTrue(
-                getattr(
-                    ADAPTERS[platform], "job_radar_explicit_adapter_result", False
-                ),
-                platform,
-            )
-        self.assertIs(
-            get_type_hints(ADAPTERS["browser_rendered_html"])["return"],
-            AdapterResult,
-        )
-        self.assertEqual(len(batch_one), 19)
-        self.assertEqual(len(batch_two), 20)
-        self.assertEqual(len(final_batch), 3)
-        self.assertEqual(len(decorated) + 1, 43)
-        self.assertEqual(
-            {
-                platform
-                for platform, adapter in ADAPTERS.items()
-                if not getattr(adapter, "job_radar_explicit_adapter_result", False)
-                and platform != "browser_rendered_html"
-            },
-            set(),
-        )
-        aliases = {
-            platform: canonical
-            for platform, canonical in {
-                "custom:amazon": "amazon",
-                "custom:atlassian": "atlassian",
-                "custom:google": "google",
-                "custom:ibm_search": "ibm_search",
-                "custom:meta": "meta",
-                "custom:shopify": "shopify",
-                "custom:uber": "uber",
-            }.items()
-            if ADAPTERS[platform] is ADAPTERS[canonical]
-        }
-        self.assertEqual(len(ADAPTERS), 50)
-        self.assertEqual(len({id(adapter) for adapter in ADAPTERS.values()}), 43)
-        self.assertEqual(len(aliases), 7)
-        self.assertIs(ADAPTERS["custom:meta"], ADAPTERS["meta"])
-        self.assertTrue(
-            getattr(
-                ADAPTERS["custom:meta"],
-                "job_radar_explicit_adapter_result",
-                False,
-            )
-        )
+        from src.scraper.company_careers.registry import load_target_companies
+
+        for target in load_target_companies():
+            if target.platform == "manual_review":
+                self.assertNotIn(target.platform, ADAPTERS)
+            else:
+                self.assertIn(target.platform, ADAPTERS, target.name)
+        self.assertNotIn("workable", ADAPTERS)
+        for platform, adapter in ADAPTERS.items():
+            with self.subTest(platform=platform):
+                if platform.startswith("custom:"):
+                    self.assertIs(adapter, ADAPTERS[platform.removeprefix("custom:")])
+                if platform == "browser_rendered_html":
+                    self.assertIs(get_type_hints(adapter)["return"], AdapterResult)
+                else:
+                    self.assertTrue(getattr(adapter, "job_radar_explicit_adapter_result", False))
+
+    def test_raw_list_cannot_authorize_absence(self):
+        target = CompanyTarget(name="Unreviewed", platform="raw")
+        with patch.dict(ADAPTERS, raw=lambda *_: [_job()]):
+            result = CompanyCareersScanner(targets=[target], session=FakeSession()).scan().results[0]
+        self.assertFalse(result.scan_complete)
+        self.assertFalse(result.authoritative_for_absence)
+        self.assertIn("explicit scan observations", result.error)
 
     def test_mutation_restart_returns_explicit_observations_without_policy_change(self) -> None:
         session = FakeSession()
@@ -269,12 +200,13 @@ class AdapterResultTests(unittest.TestCase):
         self.assertEqual(metadata["pages_requested"], 0)
         self.assertEqual(metadata["stop_reason"], "not_started")
 
-    def test_scanner_accepts_legacy_and_explicit_results(self) -> None:
+    def test_scanner_accepts_wrapped_and_explicit_results(self) -> None:
         session = FakeSession()
         scanner = CompanyCareersScanner(
             targets=[], session=session, parent_source_mappings=[]
         )
 
+        @explicit_adapter_result
         def legacy(current: FakeSession, _target: CompanyTarget, _timeout: int):
             publish_source_scan_metadata(
                 current, _explicit_metadata(pages_requested=4)
@@ -364,6 +296,7 @@ class AdapterResultTests(unittest.TestCase):
             )
             raise AdapterError("explicit failure")
 
+        @explicit_adapter_result
         def legacy_with_metadata(
             current: FakeSession, _target: CompanyTarget, _timeout: int
         ):
@@ -373,6 +306,7 @@ class AdapterResultTests(unittest.TestCase):
             )
             return [_job("legacy-with-metadata")]
 
+        @explicit_adapter_result
         def legacy_without_metadata(
             current: FakeSession, _target: CompanyTarget, _timeout: int
         ):

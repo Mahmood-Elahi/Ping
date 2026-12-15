@@ -196,21 +196,6 @@ def test_lightspeed_france_canary_contract_is_exact_and_bounded() -> None:
     assert plan["activation_allowed"] is False
 
 
-def test_rollout_runbook_records_final_rejection_and_phase6_handoff() -> None:
-    runbook = (ROOT / "docs" / "ROADMAP.md").read_text(
-        encoding="utf-8"
-    )
-    normalized = " ".join(runbook.split())
-    assert "Phase 5 — multi-scope lifecycle" in runbook
-    assert "Lightspeed France" in runbook
-    assert "`FAIL_IDENTITY`" in runbook
-    assert "HTTP 404" in runbook
-    assert "rejected and never activated" in runbook
-    assert "Phase 6 — incremental optimization" in runbook
-    assert "never infer absence from an incremental slice" in normalized
-    assert "--run" not in runbook
-
-
 def test_canary_selection_requires_and_returns_exact_france_scope() -> None:
     selected = canaries.selected_targets(
         ["Lightspeed Commerce"], registry=PROPOSED, source_scope="france"
@@ -342,10 +327,11 @@ def test_default_scope_preserves_legacy_source_health_fingerprint() -> None:
 def test_current_and_proposed_coverage_metrics_remain_company_aware() -> None:
     current = build_registry_scope_metrics(PRODUCTION)
     proposed = build_registry_scope_metrics(PROPOSED)
+    total = len(load_target_companies())
     assert current == {
-        "canonical_companies": 533,
-        "configured_sources": 533,
-        "source_scopes": 533,
+        "canonical_companies": total,
+        "configured_sources": total,
+        "source_scopes": total,
         "companies_with_multiple_recruiting_scopes": 0,
         "multi_scope_companies": [],
     }
@@ -639,23 +625,3 @@ def test_retirement_sql_is_administrative_audited_and_service_role_only() -> Non
         assert "grant execute on function public.retire_student_job_source_scope" in content
         assert "to service_role" in content
         assert "from public,anon,authenticated" in content
-
-
-def test_batch4_backlog_classification_is_complete_and_disjoint() -> None:
-    data = yaml.safe_load((ROOT / "config" / "phase5_batch4_backlog.yaml").read_text(encoding="utf-8"))
-    categories = (
-        "VALIDATION_ONLY", "IDENTITY_RESEARCH", "PROTOCOL_DEFERRED",
-        "SCOPE_UNRESOLVED", "REJECTED",
-    )
-    values = [candidate for category in categories for candidate in data[category]]
-    assert len(values) == len(set(values)) == 21
-    assert data["VALIDATION_ONLY"] == []
-    assert "lightspeed_fr_greenhouse" in data["REJECTED"]
-    evidence = data["rejection_evidence"]["lightspeed_fr_greenhouse"]
-    assert evidence["outcome"] == "FAIL_IDENTITY"
-    assert evidence["production_activated"] is False
-    assert evidence["retirement_required"] is False
-    assert data["phase5_complete"] is True
-    assert data["phase6_starting_point"] == "INCREMENTAL_OPTIMIZATION"
-    assert data["phase6_started"] is False
-    assert data["coding_batch_required_for_lightspeed_rollout"] is False

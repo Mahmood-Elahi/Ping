@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, List, Mapping
+from typing import Any, Mapping
 from urllib.parse import parse_qs, parse_qsl, urlparse, urlunparse
 
 import requests
+
+from src.scraper.company_careers.adapters import retryable_detail_error
 
 from src.scraper.company_careers.bounded_get_retry import BoundedGetRetry
 from src.scraper.company_careers.mutable_collection import (
@@ -286,10 +288,10 @@ def _fetch_jobs(
                     ItemFailure(
                         item_id=summary.job_id,
                         reason=str(exc),
-                        retryable=_retryable_detail_error(exc),
+                        retryable=retryable_detail_error(exc),
                         outcome=(
                             "unreadable"
-                            if _retryable_detail_error(exc)
+                            if retryable_detail_error(exc)
                             else "rejected"
                         ),
                     )
@@ -405,22 +407,6 @@ def _fetch_jobs(
 def _retain_greenhouse_listing(summary: JobRecord, target: CompanyTarget) -> None:
     if target.department_allowlist and not summary.departments:
         summary.departments = list(target.department_allowlist)
-
-
-def _retryable_detail_error(exc: BaseException) -> bool:
-    message = str(exc).casefold()
-    return any(
-        marker in message
-        for marker in (
-            "http 408",
-            "http 425",
-            "http 429",
-            "http 500",
-            "http 502",
-            "http 503",
-            "http 504",
-        )
-    )
 
 
 def _has_exact_attribution(

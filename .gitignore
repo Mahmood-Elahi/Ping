@@ -52,8 +52,6 @@ assets/*
 data/*.docx
 data/*CV*
 data/*CoverLetter*
-!data/cv_template.example.txt
-!data/cover_letter_template.example.txt
 
 # Stale upstream/internal docs kept locally but not shipped
 docs/CHANGELOG.md

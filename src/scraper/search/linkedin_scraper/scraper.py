@@ -10,7 +10,6 @@ from datetime import datetime
 from typing import Dict, List, Optional, Any
 
 from playwright.async_api import (
-    async_playwright,
     TimeoutError as PlaywrightTimeoutError,
 )
 
@@ -19,17 +18,9 @@ from .auth import AuthManager
 from .filters import FilterManager
 from .extractors import JobLinksExtractor, JobDetailsExtractor
 from .config import DEFAULT_TIMEOUT
-from .utils import async_random_sleep
 from .extractors.selectors import (
-    JOB_DESCRIPTION_SELECTORS,
     ADDITIONAL_POSTED_DATE_SELECTORS,
-    JOB_INSIGHTS_SELECTORS,
-    ADDITIONAL_JOB_INSIGHTS_SELECTORS,
     ADDITIONAL_APPLY_BUTTON_SELECTORS,
-    ADDITIONAL_LOCATION_SELECTORS,
-    APPLICANT_COUNT_SELECTORS,
-    CONTACT_INFO_SELECTORS,
-    ADDITIONAL_COMPANY_WEBSITE_SELECTORS,
     SKILLS_SECTION_SELECTORS,
 )
 
@@ -512,7 +503,7 @@ class LinkedInScraper:
             # Look for title in parent container
             if name and len(name) > 2:
                 try:
-                    parent_data = await link.evaluate("""el => {
+                    parent_data = await link.evaluate(r"""el => {
                         const container = el.closest('li, div[class*="card"]') || el.parentElement;
                         if (!container) return null;
                         
@@ -1256,10 +1247,7 @@ class LinkedInScraperSync:
         """Run an async coroutine in sync context."""
         try:
             # Check if there's already a running event loop
-            loop = asyncio.get_running_loop()
-            # If we're in an active event loop, we can't use run_until_complete
-            # This happens when called from FastAPI/async context
-            import threading
+            asyncio.get_running_loop()
             import concurrent.futures
 
             # Run the coroutine in a separate thread with its own event loop

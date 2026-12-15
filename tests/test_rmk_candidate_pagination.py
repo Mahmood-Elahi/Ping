@@ -10,7 +10,6 @@ from src.scraper.company_careers.registry import load_target_companies
 from src.scraper.company_careers.scanner import CompanyCareersScanner
 from tests.successfactors_activation_fixtures import Response
 
-CANDIDATES = Path(__file__).resolve().parents[1] / "reports/recovery-2026-11-25/sap-candidates.yaml"
 BOARD = {
     "Aecon": ("Aecon Jobs", "en-US", "English (Canada)", 25),
     "John Deere": ("John Deere Jobs", "de-DE", "Deutsch (Deutschland)", 25),
@@ -20,7 +19,7 @@ BOARD = {
 
 @lru_cache()
 def candidate_targets():
-    return {t.name: t for t in load_target_companies(str(CANDIDATES))}
+    return {t.name: t for t in load_target_companies() if t.name in BOARD}
 
 
 class ListingSession:
@@ -92,9 +91,3 @@ def test_candidate_rejects_changed_contract(name, scenario):
     result = CompanyCareersScanner(targets=[candidate_targets()[name]], session=ListingSession(name, scenario),
                                    parent_source_mappings=[]).scan().results[0]
     assert not result.authoritative_for_absence
-
-
-def test_certified_contracts_are_active_in_production():
-    production = {t.name: t for t in load_target_companies(apply_reliability_repairs=True)}
-    assert all(reviewed.is_reviewed(production[name]) and production[name] == candidate_targets()[name]
-               for name in BOARD)

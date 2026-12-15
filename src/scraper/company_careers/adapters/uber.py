@@ -5,13 +5,11 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import replace
 from math import ceil
 from typing import Any, List, Mapping
 from urllib.parse import urljoin, urlparse
 
 import requests
-from lxml import html
 
 from src.scraper.company_careers.adapters import static_html
 from src.scraper.company_careers.models import (

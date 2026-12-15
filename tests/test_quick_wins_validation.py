@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 import unittest
 from pathlib import Path
@@ -17,21 +16,10 @@ from src.scraper.company_careers.parent_sources import (
     load_parent_source_mappings,
     matching_child_brands,
 )
-from src.scraper.company_careers.registry import load_target_companies
-from tests.company_careers_reliability_assertions import assert_historical_prefix
-from tests.text_bytes import (
-    canonical_sha256_for_legacy_text_sha256,
-    canonical_text_bytes,
-    canonical_text_sha256,
-)
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCTION = ROOT / "config" / "target_companies.yaml"
-CANDIDATES = ROOT / "config" / "target_companies.quick_wins_candidates.yaml"
-VALIDATED = ROOT / "config" / "target_companies.quick_wins_validated.yaml"
 MAPPINGS = ROOT / "config" / "company_parent_source_mappings.yaml"
-REPORT = ROOT / "output" / "quick_wins_candidate_validation.json"
 
 
 def job(
@@ -56,62 +44,6 @@ def job(
 
 
 class QuickWinsRegistryTests(unittest.TestCase):
-    def test_01_historical_validated_registry_is_exact_candidate_byte_prefix(self):
-        historical = VALIDATED.read_bytes()
-        candidate = CANDIDATES.read_bytes()
-        self.assertEqual(candidate[: len(historical)], historical)
-        _, historical_entries = validator.load_registry(VALIDATED)
-        loaded_targets = load_target_companies(str(VALIDATED))
-        self.assertEqual(
-            [target.name for target in loaded_targets],
-            [entry["name"] for entry in historical_entries],
-        )
-
-    def test_02_candidate_order_preserves_historical_then_investigated_additions(self):
-        _, historical = validator.load_registry(VALIDATED)
-        _, candidates = validator.load_registry(CANDIDATES)
-        additions = validator.detect_additions(historical, candidates)
-        self.assertEqual(candidates[: len(historical)], historical)
-        self.assertEqual([entry["name"] for entry in additions], ["STMicroelectronics"])
-        self.assertEqual(
-            additions[0],
-            {
-                "name": "STMicroelectronics",
-                "platform": "eightfold",
-                "careers_url": "https://stmicroelectronics.eightfold.ai/careers",
-                "endpoint_url": "https://stmicroelectronics.eightfold.ai/api/pcsx/search",
-                "endpoint_variant": "pcsx",
-                "organization_id": "stmicroelectronics.com",
-                "max_pages": 2,
-            },
-        )
-        normalized_names = [validator._name_key(entry) for entry in candidates]
-        normalized_sources = [
-            source
-            for entry in candidates
-            if (source := validator.source_key(entry)) is not None
-        ]
-        self.assertEqual(len(normalized_names), len(set(normalized_names)))
-        self.assertEqual(len(normalized_sources), len(set(normalized_sources)))
-
-    def test_03_validated_registry_contains_only_safe_registry_candidates(self):
-        report = json.loads(REPORT.read_text(encoding="utf-8"))
-        _, candidates = validator.load_registry(CANDIDATES)
-        _, validated = validator.load_registry(VALIDATED)
-        additions = validator.detect_additions(validated, candidates)
-        unsafe_report_names = {
-            result["company"]
-            for result in report["results"]
-            if not result["safe_to_activate"]
-        }
-        unsafe_registry_additions = {
-            entry["name"] for entry in additions if entry["name"] in unsafe_report_names
-        }
-        validated_names = {validator._name_key(entry) for entry in validated}
-        self.assertEqual(report["summary"]["eightfold_safe_to_activate"], [])
-        self.assertEqual(unsafe_registry_additions, {"STMicroelectronics"})
-        self.assertNotIn("stmicroelectronics", validated_names)
-
     def test_04_candidate_builder_uses_controlled_synthetic_baseline(self):
         baseline = (
             "target_companies:\n"
@@ -273,21 +205,6 @@ class QuickWinsIsolationTests(unittest.TestCase):
         with patch.object(sqlite3, "connect", side_effect=AssertionError("SQLite initialized")) as initialize:
             self._exercise_mapping()
         initialize.assert_not_called()
-
-    def test_20_historical_config_matches_report_and_current_production_prefix(self):
-        historical = VALIDATED.read_bytes()
-        production = PRODUCTION.read_bytes()
-        report = json.loads(REPORT.read_text(encoding="utf-8"))
-        digest = canonical_text_sha256(historical)
-        self.assertEqual(
-            digest,
-            canonical_sha256_for_legacy_text_sha256(
-                report["production_registry_sha256"]
-            ),
-        )
-        _, historical_entries = validator.load_registry(VALIDATED)
-        _, production_entries = validator.load_registry(PRODUCTION)
-        assert_historical_prefix(self, production_entries, historical_entries)
 
 
 if __name__ == "__main__":

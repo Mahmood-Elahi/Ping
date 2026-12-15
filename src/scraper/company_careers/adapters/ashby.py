@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from src.scraper.company_careers.adapters import retryable_detail_error
 from src.scraper.company_careers.models import (
     ADAPTER_SAFETY_BUDGET_DEFAULTS,
     AdapterError,
@@ -224,9 +225,9 @@ def _fetch_jobs(
                 ItemFailure(
                     item_id=summary.job_id,
                     reason=str(exc),
-                    retryable=_retryable_detail_error(exc),
+                    retryable=retryable_detail_error(exc),
                     outcome=(
-                        "unreadable" if _retryable_detail_error(exc) else "rejected"
+                        "unreadable" if retryable_detail_error(exc) else "rejected"
                     ),
                 )
             )
@@ -281,25 +282,9 @@ def _get_optional_detail(
             if attempts >= 2:
                 raise
         except AdapterError as exc:
-            if attempts >= 2 or not _retryable_detail_error(exc):
+            if attempts >= 2 or not retryable_detail_error(exc):
                 raise
     raise RuntimeError("Ashby optional detail retry loop exhausted")
-
-
-def _retryable_detail_error(exc: BaseException) -> bool:
-    message = str(exc).casefold()
-    return any(
-        marker in message
-        for marker in (
-            "http 408",
-            "http 425",
-            "http 429",
-            "http 500",
-            "http 502",
-            "http 503",
-            "http 504",
-        )
-    )
 
 
 def _get_document(

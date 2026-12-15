@@ -7,7 +7,7 @@ incremental observation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 import hashlib
@@ -145,16 +145,6 @@ class IncrementalCheckpoint:
 
 
 @dataclass(frozen=True)
-class IncrementalRequest:
-    mode: CrawlMode
-    source_scope_key: str
-    config_fingerprint: str
-    strategy_version: str
-    checkpoint: Optional[IncrementalCheckpoint] = None
-    selected_reason: str = "policy"
-
-
-@dataclass(frozen=True)
 class IncrementalResult:
     mode: CrawlMode
     authority: ResultAuthority
@@ -219,26 +209,6 @@ class CrawlModeDecision:
     mode: CrawlMode
     reason: str
     checkpoint_valid: bool
-
-
-@dataclass(frozen=True)
-class ValidatedSnapshot:
-    source_scope_key: str
-    config_fingerprint: str
-    provider_identity: str
-    representation_token: str
-    payload: bytes = field(repr=False)
-    checksum: str = ""
-    authoritative: bool = True
-
-    def __post_init__(self) -> None:
-        actual = hashlib.sha256(bytes(self.payload)).hexdigest()
-        if not self.checksum:
-            object.__setattr__(self, "checksum", actual)
-        elif self.checksum != actual:
-            raise ValueError("cached snapshot checksum mismatch")
-        if not self.authoritative:
-            raise ValueError("only a complete authoritative snapshot can be cached")
 
 
 def choose_crawl_mode(
@@ -383,32 +353,6 @@ def can_skip_hydration(
         and inventory_version
         and str(stored_version) == str(inventory_version)
     )
-
-
-def reuse_validated_snapshot(
-    *,
-    response_status: int,
-    source_scope_key_value: str,
-    config_fingerprint: str,
-    provider_identity: str,
-    response_validator: Optional[str],
-    cached: Optional[ValidatedSnapshot],
-    contract_reviewed: bool,
-) -> Optional[bytes]:
-    if response_status != 304:
-        return None
-    if not contract_reviewed or cached is None:
-        raise ValueError("invalid_304_state")
-    if (
-        cached.source_scope_key != source_scope_key_value
-        or cached.config_fingerprint != config_fingerprint
-        or cached.provider_identity != provider_identity
-        or cached.representation_token != str(response_validator or "")
-    ):
-        raise ValueError("invalid_304_state")
-    if hashlib.sha256(cached.payload).hexdigest() != cached.checksum:
-        raise ValueError("cache_corruption")
-    return bytes(cached.payload)
 
 
 def source_checkpoint_key(company: str, source_scope: str, provider_identity: str) -> str:

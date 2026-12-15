@@ -6,10 +6,8 @@ import asyncio
 import logging
 import random
 import sys
-from typing import Optional, List
 
-from playwright.async_api import async_playwright, Browser, BrowserContext, Page
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from playwright.async_api import async_playwright
 
 from .config import (
     CHROME_USER_AGENT, 
@@ -133,11 +131,9 @@ class BrowserManager:
             # Parse proxy format
             if self.proxy.startswith(("http://", "https://", "socks5://")):
                 proxy_config = {"server": self.proxy}
-                logger.info(f"Using proxy: {self.proxy}")
             else:
                 # Assume http if no protocol specified
                 proxy_config = {"server": f"http://{self.proxy}"}
-                logger.info(f"Using proxy: http://{self.proxy}")
         else:
             proxy_config = None
         
@@ -199,11 +195,9 @@ class BrowserManager:
             # Parse proxy format
             if self.proxy.startswith(("http://", "https://", "socks5://")):
                 proxy_config = {"server": self.proxy}
-                logger.info(f"Using proxy: {self.proxy}")
             else:
                 # Assume http if no protocol specified
                 proxy_config = {"server": f"http://{self.proxy}"}
-                logger.info(f"Using proxy: http://{self.proxy}")
         else:
             proxy_config = None
         
@@ -261,11 +255,9 @@ class BrowserManager:
             # Parse proxy format
             if self.proxy.startswith(("http://", "https://", "socks5://")):
                 proxy_config = {"server": self.proxy}
-                logger.info(f"Using proxy: {self.proxy}")
             else:
                 # Assume http if no protocol specified
                 proxy_config = {"server": f"http://{self.proxy}"}
-                logger.info(f"Using proxy: http://{self.proxy}")
         else:
             proxy_config = None
         

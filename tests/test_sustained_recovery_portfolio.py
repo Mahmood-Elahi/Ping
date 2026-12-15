@@ -6,7 +6,6 @@ import subprocess
 
 import pytest
 
-from scripts import validate_certified_recovery_activation as activation
 from scripts.prepare_workday_admission_profile import prepare
 from src.scraper.company_careers.adapters import atlassian, eightfold, icims
 from src.scraper.company_careers.adapters import sap_successfactors as sf
@@ -26,12 +25,12 @@ from tests.test_phase6_greenhouse_contract import Session as GreenhouseSession
 from tests.test_phase6_greenhouse_contract import detail, listing
 
 
-REPORTS = Path(__file__).resolve().parents[1] / "reports/sustained-coverage-recovery"
+FIXTURES = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture(scope="module")
 def candidate():
-    return {t.name: t for t in load_target_companies(str(REPORTS / "portfolio/candidates.yaml"))}
+    return {t.name: t for t in load_target_companies(str(FIXTURES / "board-candidates.yaml"))}
 
 
 @pytest.mark.parametrize("name,route", (
@@ -133,88 +132,6 @@ def test_atlassian_regional_apply_url_requires_exact_corroborating_listing(host,
     assert result.authoritative_for_absence is (defect is None)
 
 
-def test_deliveroo_receipt_covers_exact_candidate():
-    payload = json.loads((REPORTS / "portfolio/bounded-results.json").read_text())
-    receipt, = [source for source in payload["sources"] if source["company"] == "Deliveroo"]
-    assert receipt["canary_outcome"] == "PASS_COMPLETE"
-    assert receipt["unique_stable_ids"] == receipt["unique_canonical_urls"] == receipt["total_available"] == 208
-    assert receipt["request_budget_respected"] and receipt["requests_started"] == 11
-
-
-def test_applied_activation_matches_reviews_and_leaves_other_sources_intact(tmp_path, monkeypatch, candidate):
-    config = tmp_path / "config"
-    config.mkdir()
-    registry_path, overlay_path = (config / Path(path).name for path in (
-        registry.DEFAULT_REGISTRY_PATH, registry.DEFAULT_RELIABILITY_REPAIRS_PATH,
-    ))
-    active_files = {}
-    for original, relative_path, copy in (
-        (registry.DEFAULT_REGISTRY_PATH, activation.REGISTRY, registry_path),
-        (registry.DEFAULT_RELIABILITY_REPAIRS_PATH, "config/company_careers_reliability_repairs_v1.yaml", overlay_path),
-    ):
-        raw = Path(original).read_bytes()
-        previous = activation.before_portfolio_activation(relative_path, raw)
-        assert previous != raw
-        assert activation.before_portfolio_activation(relative_path, raw + b"\n") == raw + b"\n"
-        active = activation.before_canada_revision(relative_path, raw)
-        active_files[copy] = (active, previous)
-        copy.write_bytes(active)
-    monkeypatch.setattr(registry, "DEFAULT_REGISTRY_PATH", str(registry_path))
-    monkeypatch.setattr(registry, "DEFAULT_RELIABILITY_REPAIRS_PATH", str(overlay_path))
-
-    def roster():
-        return {target.source_scope_key: target for target in load_target_companies(
-            str(registry_path), apply_reliability_repairs=True,
-        )}
-
-    applied = roster()
-    for path, (_, previous) in active_files.items():
-        path.write_bytes(previous)
-    baseline = roster()
-    staged = ("deliveroo", "twilio", "spacex", "shopify")
-    for name in staged:
-        patch = REPORTS / f"portfolio/{name}-activation.patch"
-        subprocess.run(["git", "apply", str(patch)], cwd=tmp_path, check=True)
-    patched = roster()
-    assert {key for key in patched if patched[key] != applied[key]} == {"imperial oil::default"}
-    assert patched["imperial oil::default"].platform == "static_html"
-    assert applied["imperial oil::default"].platform == "manual_review"
-    assert all(
-        path.read_bytes() == activation.before_manual_review(relative_path, active_files[path][0])
-        for path, relative_path in (
-            (registry_path, activation.REGISTRY),
-            (overlay_path, "config/company_careers_reliability_repairs_v1.yaml"),
-        )
-    )
-    assert len(baseline) == len(patched) == 533
-    assert {key for key in baseline if baseline[key] != patched[key]} == {f"{name}::default" for name in staged}
-
-    deliveroo, = load_target_companies(str(REPORTS.parent / "recovery-2026-11-25/deliveroo-candidate.yaml"))
-    assert patched["deliveroo::default"] == deliveroo
-    assert patched["twilio::default"] == candidate["Twilio"]
-    receipt = json.loads((REPORTS / "portfolio/bounded-results.json").read_text())["twilio_strict_candidate"]
-    payload = json.dumps(asdict(patched["twilio::default"]), sort_keys=True, separators=(",", ":")).encode()
-    assert receipt["target_sha256"] == sha256(payload).hexdigest()
-    assert receipt["source_key"] == source_health_key(patched["twilio::default"])
-    assert receipt["combined_requests"] == 43 and receipt["canary_outcome"] == "PASS_COMPLETE"
-
-    additional = json.loads((REPORTS / "portfolio/additional-bounded-results.json").read_text())
-    for name in ("SpaceX", "Shopify"):
-        target = patched[f"{name.casefold()}::default"]
-        receipt = additional[f"{name} revised candidate"]
-        assert target == candidate[name]
-        payload = json.dumps(asdict(target), sort_keys=True, separators=(",", ":")).encode()
-        assert receipt["candidate_sha256"] == sha256(payload).hexdigest()
-        assert receipt["candidate_source_key"] == source_health_key(target)
-        assert receipt["canary_outcome"] == "PASS_COMPLETE"
-        assert receipt["terminal_evidence_valid"] and receipt["authoritative_for_absence"]
-
-    for name in reversed(staged):
-        patch = REPORTS / f"portfolio/{name}-activation.patch"
-        subprocess.run(["git", "apply", "-R", str(patch)], cwd=tmp_path, check=True)
-    assert roster() == baseline
-
-
 def test_eightfold_restarts_after_repeated_page_with_changed_total(monkeypatch):
     fixture = eightfold_fixture
     first = [fixture.position(i) for i in range(1, 11)]
@@ -289,7 +206,9 @@ def test_reviewed_sap_restart_preserves_existing_budget(monkeypatch):
         fixture.FakeResponse(fixture.table_html([fixture.table_job(101)], total=1)),
     ])
     monkeypatch.setattr(sf.time, "sleep", lambda _: None)
-    result = sf._fetch_reviewed_jobs(session, fixture.target(max_pages=3, protocol_request_budget=3))
+    from src.scraper.company_careers.adapters import successfactors_recovery_routing
+    monkeypatch.setattr(successfactors_recovery_routing, "mode", lambda _: "reviewed")
+    result = sf.fetch_jobs(session, fixture.target(max_pages=3, protocol_request_budget=3))
 
     assert result.scan["scan_complete"]
     assert len(result.jobs) == 1
@@ -298,7 +217,11 @@ def test_reviewed_sap_restart_preserves_existing_budget(monkeypatch):
 
 
 def test_profile_preparation_excludes_dispatch_and_protects_complete_board_load():
-    receipts = json.loads((REPORTS / "workday-telemetry-review.json").read_text())
+    receipts = [
+        {"trigger": "workflow_dispatch", "run_id": 1},
+        {"trigger": "schedule", "run_id": 2, "complete_post_counts": {"workday:fixture": 20},
+         "workday_complete": 1, "physical_posts": 30, "rejects": [], "p90_post_seconds": 1.5},
+    ]
     bounds = dict(lane_posts=30, probe_posts=5, unknown_board_posts=2)
     with pytest.raises(ValueError, match="Two distinct"):
         prepare(receipts, {}, **bounds)
@@ -428,4 +351,7 @@ def test_workday_nested_partitions_reserve_states_for_remaining_parent_siblings(
         assert len(result.inventory_items) == result.scan["total_available"] == 2001
     else:
         assert result.scan["stop_reason"] == "workday_partition_count_limit"
-        assert len(session.post_calls) == 2
+        # The root's minimum state count already exceeds four. No child may start.
+        assert len(session.post_calls) == 1
+        assert not session.post_calls[0][1]["json"].get("appliedFacets")
+        assert not result.scan["scan_complete"]

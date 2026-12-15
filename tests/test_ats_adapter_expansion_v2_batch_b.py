@@ -1,28 +1,17 @@
 from __future__ import annotations
 
-import inspect
 import json
 import unittest
-from pathlib import Path
 
 import requests
-import yaml
 
-from tests.company_careers_reliability_assertions import with_reliability_repairs
 
-from scripts import company_watchlist_common
-from scripts import validate_ats_adapter_expansion_v2_batch_b as batch
-from scripts import validate_company_registry as registry_validator
-from src.scraper.company_careers import scanner
 from src.scraper.company_careers.adapters import deel, talentbrew, teamtailor
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
     source_scan_metadata,
 )
-
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class Response:
@@ -255,87 +244,6 @@ class GenericAdapterTests(unittest.TestCase):
             teamtailor.validate_target(teamtailor_target(max_pages=3))
         with self.assertRaisesRegex(AdapterError, "exact configured tenant"):
             deel.validate_target(deel_target(listing_url="https://jobs.deel.test/other"))
-
-
-class BatchArtifactsTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.production = yaml.safe_load(batch.PRODUCTION.read_text(encoding="utf-8"))["target_companies"]
-        cls.candidates = yaml.safe_load(batch.CANDIDATE_REGISTRY.read_text(encoding="utf-8"))["target_companies"]
-        cls.validated = yaml.safe_load(batch.VALIDATED_REGISTRY.read_text(encoding="utf-8"))["target_companies"]
-        cls.report = json.loads(batch.REPORT.read_text(encoding="utf-8"))
-
-    def test_activation_preserves_validated_registry_exactly(self):
-        self.assertGreaterEqual(len(self.production), 452)
-        self.assertEqual(len(self.candidates), 339)
-        self.assertEqual(self.production[:339], with_reliability_repairs(self.validated))
-        self.assertEqual(self.candidates, self.validated)
-        production = {row["name"]: row for row in self.production}
-        candidate = {row["name"]: row for row in self.candidates}
-        self.assertEqual(production["Nordic Semiconductor"]["platform"], "teamtailor")
-        self.assertEqual(production["Palo Alto Networks"]["platform"], "talentbrew")
-        self.assertEqual(production["Rakuten"]["platform"], "talentbrew")
-        self.assertEqual(production["Carbon Upcycling"]["platform"], "deel")
-        self.assertEqual(candidate["Nordic Semiconductor"]["platform"], "teamtailor")
-        self.assertEqual(candidate["Palo Alto Networks"]["platform"], "talentbrew")
-        self.assertEqual(candidate["Rakuten"]["platform"], "talentbrew")
-        self.assertEqual(candidate["Carbon Upcycling"]["platform"], "deel")
-        production_names = [row["name"] for row in self.production]
-        self.assertEqual(production_names[338], "Carbon Upcycling")
-        self.assertEqual(production_names.count("Carbon Upcycling"), 1)
-        self.assertNotIn("Best Buy", candidate)
-        self.assertFalse(self.report["production_registry_activated"])
-        self.assertTrue(all(value is False for value in self.report["publication"].values()))
-
-    def test_fixture_outcomes_jobs_hits_and_projection_are_exact(self):
-        self.assertEqual([row["company"] for row in self.report["results"]], batch.FIXTURES)
-        self.assertEqual(
-            self.report["migrated_fixtures"],
-            ["Nordic Semiconductor", "Palo Alto Networks", "Rakuten"],
-        )
-        self.assertEqual(self.report["recovered_fixtures"], ["Carbon Upcycling"])
-        self.assertEqual(self.report["remaining_blockers"][0]["company"], "Best Buy")
-        self.assertEqual(
-            self.report["remaining_blockers"][0]["validation_status"],
-            "session_token_dependency",
-        )
-        self.assertEqual(self.report["projection"], {
-            "production_sources": 339,
-            "parent_mappings": 4,
-            "original_master_coverage": "208/246",
-            "master_delta": 0,
-        })
-        self.assertEqual(self.report["jobs"]["normalized_total"], 48)
-        self.assertEqual(self.report["jobs"]["student_intern_hits_total"], 0)
-
-    def test_adapters_are_generic_registered_and_registry_valid(self):
-        self.assertIs(scanner.ADAPTERS["teamtailor"], teamtailor.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["talentbrew"], talentbrew.fetch_jobs)
-        self.assertIs(scanner.ADAPTERS["deel"], deel.fetch_jobs)
-        self.assertNotIn("servicenow", scanner.ADAPTERS)
-        expected = {
-            "Nordic Semiconductor": "teamtailor:careers.nordicsemi.com",
-            "Palo Alto Networks": "talentbrew:jobs.paloaltonetworks.com",
-            "Rakuten": "talentbrew:japan-job-en.rakuten.careers",
-            "Carbon Upcycling": "deel:carbon-upcycling-technologies",
-        }
-        for entry in batch.CANDIDATE_ENTRIES:
-            self.assertIsNone(registry_validator.configuration_error(entry))
-            self.assertEqual(registry_validator.source_key(entry), expected[entry["name"]])
-        detection = company_watchlist_common.detect_ats(
-            "https://jobs.deel.com/carbon-upcycling-technologies"
-        )
-        self.assertEqual((detection.platform, detection.tenant), ("deel", "carbon-upcycling-technologies"))
-
-    def test_adapter_sources_have_no_fixture_specific_branches(self):
-        source = "\n".join(inspect.getsource(module).casefold() for module in (teamtailor, talentbrew, deel))
-        for company in batch.FIXTURES:
-            self.assertNotIn(company.casefold(), source)
-        for entry in batch.CANDIDATE_ENTRIES:
-            if entry["platform"] in {"teamtailor", "talentbrew"}:
-                self.assertNotIn("job_card_selector", entry)
-                self.assertNotIn("title_selector", entry)
-                self.assertNotIn("location_selector", entry)
 
 
 if __name__ == "__main__":

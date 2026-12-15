@@ -11,11 +11,12 @@ import re
 import time
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
-from html import unescape
-from typing import Any, Iterable, List, Mapping
+from typing import Any, List, Mapping
 from urllib.parse import parse_qs, quote, urljoin, urlparse, urlunparse
 
 import requests
+
+from src.scraper.company_careers.adapters import clean_text, html_to_text, unique_strings
 
 from src.scraper.company_careers.models import (
     AdapterError,
@@ -469,27 +470,27 @@ def _raise_unrecognized_html(text: str, error: Exception) -> None:
 
 
 def _validate_page_identity(config: Mapping[str, Any], target: CompanyTarget) -> None:
-    if _clean_text(config.get("refNum")).casefold() != str(target.ref_num).casefold():
+    if clean_text(config.get("refNum")).casefold() != str(target.ref_num).casefold():
         raise AdapterError("Phenom response refNum does not match the configured tenant")
-    if _clean_text(config.get("locale")).casefold() != str(target.locale).casefold():
+    if clean_text(config.get("locale")).casefold() != str(target.locale).casefold():
         raise AdapterError("Phenom response locale does not match the configured locale")
-    if _clean_text(config.get("siteType")).casefold() != "external":
+    if clean_text(config.get("siteType")).casefold() != "external":
         raise AdapterError("Phenom response is not an external careers site")
-    if _clean_text(config.get("pageName")).casefold() != "search-results":
+    if clean_text(config.get("pageName")).casefold() != "search-results":
         raise AdapterError("Phenom response is not a search-results page")
     search_host = (urlparse(str(target.search_url)).hostname or "").casefold()
-    base_host = (urlparse(_clean_text(config.get("baseDomain"))).hostname or "").casefold()
+    base_host = (urlparse(clean_text(config.get("baseDomain"))).hostname or "").casefold()
     if base_host != search_host:
         raise AdapterError("Phenom response baseDomain does not match the configured search host")
 
 
 def _normalize_item(item: Mapping[str, Any], target: CompanyTarget) -> JobRecord:
-    title = _clean_text(item.get("title"))
+    title = clean_text(item.get("title"))
     apply_url = _official_apply_url(item, target)
     external_id = (
-        _clean_text(item.get("reqId"))
-        or _clean_text(item.get("jobId"))
-        or _clean_text(item.get("jobSeqNo"))
+        clean_text(item.get("reqId"))
+        or clean_text(item.get("jobId"))
+        or clean_text(item.get("jobSeqNo"))
         or _url_identifier(apply_url)
     )
     if not title or not external_id:
@@ -534,9 +535,9 @@ def _normalize_item(item: Mapping[str, Any], target: CompanyTarget) -> JobRecord
 
 
 def _official_apply_url(item: Mapping[str, Any], target: CompanyTarget) -> str:
-    value = _clean_text(item.get("applyUrl"))
+    value = clean_text(item.get("applyUrl"))
     if not value and target.apply_url_template:
-        job_seq_no = _clean_text(item.get("jobSeqNo"))
+        job_seq_no = clean_text(item.get("jobSeqNo"))
         if job_seq_no:
             value = str(target.apply_url_template).replace(
                 "{job_seq_no}", quote(job_seq_no, safe="")
@@ -563,18 +564,18 @@ def _official_apply_url(item: Mapping[str, Any], target: CompanyTarget) -> str:
 def _url_identifier(url: str) -> str:
     parsed = urlparse(url)
     query_id = (parse_qs(parsed.query).get("career_job_req_id") or [""])[0]
-    if _clean_text(query_id):
-        return _clean_text(query_id)
+    if clean_text(query_id):
+        return clean_text(query_id)
     match = re.search(r"_([A-Z0-9-]+)/(?:apply)?/?$", parsed.path, re.I)
-    return _clean_text(match.group(1)) if match else ""
+    return clean_text(match.group(1)) if match else ""
 
 
 def _item_identity(item: Mapping[str, Any]) -> str:
     return (
-        _clean_text(item.get("reqId"))
-        or _clean_text(item.get("jobId"))
-        or _clean_text(item.get("jobSeqNo"))
-        or _clean_text(item.get("applyUrl"))
+        clean_text(item.get("reqId"))
+        or clean_text(item.get("jobId"))
+        or clean_text(item.get("jobSeqNo"))
+        or clean_text(item.get("applyUrl"))
     )
 
 
@@ -599,7 +600,7 @@ def _location_values(item: Mapping[str, Any]) -> list[str]:
             else:
                 values.append(value)
     locations: list[str] = []
-    for value in _unique_strings(values):
+    for value in unique_strings(values):
         folded = value.casefold()
         if any(
             folded in existing.casefold() or existing.casefold() in folded
@@ -619,7 +620,7 @@ def _work_modes(item: Mapping[str, Any]) -> list[str]:
     ]
     return [
         value
-        for value in _unique_strings(values)
+        for value in unique_strings(values)
         if "remote" in value.casefold() or "hybrid" in value.casefold()
     ]
 
@@ -641,7 +642,7 @@ def _metadata_groups(item: Mapping[str, Any]) -> list[str]:
     if isinstance(multi_category, list):
         for value in multi_category:
             values.append(value.get("category") if isinstance(value, Mapping) else value)
-    return _unique_strings(values)
+    return unique_strings(values)
 
 
 def _description(item: Mapping[str, Any]) -> str:
@@ -656,8 +657,8 @@ def _description(item: Mapping[str, Any]) -> str:
             ]
         )
     for value in values:
-        if _clean_text(value):
-            return _html_to_text(value)
+        if clean_text(value):
+            return html_to_text(value)
     return ""
 
 
@@ -669,7 +670,7 @@ def _normalize_posting_date(value: Any) -> str:
             return datetime.fromtimestamp(float(value), tz=timezone.utc).date().isoformat()
         except (OverflowError, OSError, ValueError):
             return ""
-    text = _clean_text(value)
+    text = clean_text(value)
     try:
         return datetime.fromisoformat(text.replace("Z", "+00:00")).date().isoformat()
     except ValueError:
@@ -677,32 +678,6 @@ def _normalize_posting_date(value: Any) -> str:
             return date.fromisoformat(text).isoformat()
         except ValueError:
             return ""
-
-
-def _html_to_text(value: Any) -> str:
-    text = unescape(str(value or ""))
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
-    text = re.sub(r"</(?:li|p|h[1-6]|div)>", "\n", text, flags=re.I)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s+", "\n", text)
-    return text.strip()
-
-
-def _clean_text(value: Any) -> str:
-    return " ".join(str(value or "").split())
-
-
-def _unique_strings(values: Iterable[Any]) -> list[str]:
-    result: list[str] = []
-    seen: set[str] = set()
-    for value in values:
-        text = _clean_text(value)
-        key = text.casefold()
-        if text and key not in seen:
-            seen.add(key)
-            result.append(text)
-    return result
 
 
 def _record_page(

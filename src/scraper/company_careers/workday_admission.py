@@ -121,7 +121,8 @@ def has_authoritative_workday_binding(target: CompanyTarget) -> bool:
 
 
 def order_workday_candidates(indexed_targets, state, as_of, profile):
-    ordered = sorted(indexed_targets, key=lambda pair: source_health_key(pair[1]))
+    ordered = [(source_health_key(target), index, target) for index, target in indexed_targets]
+    ordered.sort(key=lambda row: row[0])
     if not ordered:
         return []
     # Rotate the stable roster, including held boards. Eligibility changes do
@@ -132,8 +133,7 @@ def order_workday_candidates(indexed_targets, state, as_of, profile):
     offset = (int(as_of.timestamp()) // SCAN_INTERVAL_SECONDS * stride) % len(ordered)
     ordered = ordered[offset:] + ordered[:offset]
     warm, recovery, unverified = [], [], []
-    for rank, (index, target) in enumerate(ordered):
-        key = source_health_key(target)
+    for rank, (key, index, target) in enumerate(ordered):
         host = workday._expected_workday_host(target)
         expected = profile.post_estimate(key)
         if not _verified(target, host):
@@ -231,10 +231,11 @@ class WorkdayAdmission(WorkdayThrottle):
         warm = [candidate for candidate in candidates if candidate.tier == "warm"]
         rest = [candidate for candidate in candidates if candidate.tier != "warm"]
         ceiling = min(self.profile.probe_posts, self.profile.lane_posts // 2)
+        seconds_per_post = max(SPACING, self.profile.p90_post_seconds)
         eligible = (
             candidate for candidate in rest
             if candidate.tier == "recovery" and candidate.expected_posts <= ceiling
-            and candidate.expected_posts * max(SPACING, self.profile.p90_post_seconds) < self.remaining_seconds
+            and candidate.expected_posts * seconds_per_post < self.remaining_seconds
             and not cooldown_active(source_health.get(candidate.source_key), as_of=as_of)
             and self.known_host_deadline(candidate.host) is None
         )
@@ -242,9 +243,7 @@ class WorkdayAdmission(WorkdayThrottle):
         if reserved is not None:
             self.reserved_source = reserved.source_key
             self.warm_post_limit -= reserved.expected_posts
-            self.warm_time_reserve = reserved.expected_posts * max(
-                SPACING, self.profile.p90_post_seconds,
-            )
+            self.warm_time_reserve = reserved.expected_posts * seconds_per_post
             rest.remove(reserved)
             # Return to measured cost priority after the rotated opportunity.
             rest.sort(key=lambda candidate: (
@@ -274,7 +273,8 @@ class WorkdayAdmission(WorkdayThrottle):
             return seed
         return None
 
-    def _post_limit(self):
+    def _check_budget(self):
+        self.check_clock()
         if self.posts >= self.profile.lane_posts:
             raise WorkdayLaneStopped("workday_lane_post_budget")
         if self.candidate.tier == "warm" and (
@@ -288,8 +288,7 @@ class WorkdayAdmission(WorkdayThrottle):
     def start_source(self, candidate, source_health, as_of):
         self.candidate = candidate
         self.source_retry_at = None
-        self.check_clock()
-        self._post_limit()
+        self._check_budget()
         if cooldown_active(source_health.get(candidate.source_key), as_of=as_of):
             raise WorkdayLaneStopped("cooldown_active")
         if self.known_host_deadline(candidate.host) is not None:
@@ -329,13 +328,11 @@ class WorkdayAdmission(WorkdayThrottle):
             self.pause_waited += pause
 
     def admit(self, host):
-        self.check_clock()
-        self._post_limit()
+        self._check_budget()
         if self.known_host_deadline(host) is not None:
             raise WorkdayLaneStopped("workday_lane_host_cooldown")
         super().admit(host)
-        self.check_clock()
-        self._post_limit()
+        self._check_budget()
         self.posts += 1
         if self.candidate.tier != "warm":
             self.probe_posts += 1

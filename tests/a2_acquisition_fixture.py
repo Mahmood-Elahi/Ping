@@ -94,7 +94,8 @@ def fixture_scan(monkeypatch, emit):
         targets=targets, parent_source_mappings=[], max_workers=1, session_factory=throttle.session,
         cooldown_states=states, as_of=AS_OF, workday_telemetry=telemetry,
     )
-    staged, overflow = current._stage_workday_recovery()
+    plan = current._plan_workday_recovery()
+    staged, overflow = plan.staged, plan.overflow
     initial_eligibility = {name: not cooldown_active(states[key], as_of=AS_OF) for name, key in keys.items()}
     report = current.scan()
     assert all(type(result) is CompanyScanResult for result in report.results)

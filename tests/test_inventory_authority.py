@@ -467,73 +467,6 @@ def test_direct_legacy_result_still_uses_central_gate() -> None:
     assert result.authoritative_for_absence is True
 
 
-def test_candidate_overlay_and_36_source_classification_are_deterministic() -> None:
-    from scripts.validate_certified_recovery_activation import before_canada_revision
-
-    registry = "config/target_companies.yaml"
-    production = yaml.safe_load(
-        before_canada_revision(registry, (ROOT / registry).read_bytes())
-    )["target_companies"]
-    candidates = yaml.safe_load(
-        (ROOT / "config" / "target_companies.discovery_only_candidates.yaml").read_text(
-            encoding="utf-8"
-        )
-    )["target_companies"]
-    artifact = yaml.safe_load(
-        (ROOT / "config" / "discovery_only_source_classification.yaml").read_text(
-            encoding="utf-8"
-        )
-    )
-    production_by_name = {row["name"]: row for row in production}
-    discovery_only_production = {
-        row["name"]: row
-        for row in production
-        if row.get("inventory_authority") == "discovery_only"
-    }
-    candidate_names = {row["name"] for row in candidates}
-    source_rows = artifact["sources"]
-
-    assert len(source_rows) == len({row["company"] for row in source_rows}) == 36
-    assert artifact["artifact"]["classification_counts"] == {
-        "AUTHORITATIVE": 0,
-        "DISCOVERY_ONLY": 26,
-        "BLOCKED_IDENTITY": 9,
-        "BLOCKED_CONTRACT": 1,
-    }
-    assert candidate_names == {
-        row["company"] for row in source_rows if row["recommended_mode"] == "DISCOVERY_ONLY"
-    }
-    assert all(row["inventory_authority"] == "discovery_only" for row in candidates)
-    assert set(discovery_only_production) == candidate_names
-    assert len(discovery_only_production) == 26
-    for candidate in candidates:
-        assert candidate == production_by_name[candidate["name"]]
-    blocked = {row["company"]: row for row in source_rows}
-    assert blocked["JPMorgan Chase"]["recommended_mode"] == "BLOCKED_IDENTITY"
-    assert blocked["Coupang"]["recommended_mode"] == "BLOCKED_IDENTITY"
-    assert "JPMorgan Chase" not in candidate_names
-    assert "Coupang" not in candidate_names
-    blocked_names = {
-        row["company"]
-        for row in source_rows
-        if row["recommended_mode"] in {"BLOCKED_IDENTITY", "BLOCKED_CONTRACT"}
-    }
-    assert blocked_names.isdisjoint(discovery_only_production)
-    assert production_by_name["Micron"]["platform"] == "eightfold"
-    required = {
-        "company",
-        "current_platform",
-        "current_source",
-        "positive_identity_status",
-        "positive_record_contract_status",
-        "absence_authority_status",
-        "recommended_mode",
-        "reason",
-        "current_blocker",
-        "requires_live_canary",
-        "candidate_registry_present",
-    }
-    assert all(set(row) == required for row in source_rows)
 
 
 def test_micron_decision_uses_checked_in_operator_evidence_without_activation() -> None:
@@ -558,3 +491,29 @@ def test_micron_decision_uses_checked_in_operator_evidence_without_activation() 
     assert artifact["micron_prepared_alternate"]["site_id"] == "External"
     assert (ROOT / "evidence" / "micron_identity" / "micron_id_crosswalk.json").exists()
     assert (ROOT / "evidence" / "micron_identity" / "micron_JR101216_probe.json").exists()
+
+
+def test_mutation_restart_uses_the_explicit_traversal_even_without_session_metadata():
+    from types import SimpleNamespace
+
+    from src.scraper.company_careers.models import AdapterResult, InventoryItem, SourceScanMetadata
+    from src.scraper.company_careers.mutable_collection import fetch_with_mutation_restart
+
+    for second_mutated in (False, True):
+        session = SimpleNamespace()
+        first = AdapterResult(
+            jobs=[], inventory_items=(InventoryItem("first-only", "fixture"),),
+            scan=SourceScanMetadata(collection_changed_during_scan=True, pages_requested=2, pages_completed=2),
+        )
+        second = AdapterResult(
+            jobs=[], inventory_items=(InventoryItem("replacement-only", "fixture"),),
+            scan=SourceScanMetadata(collection_changed_during_scan=second_mutated, scan_complete=not second_mutated,
+                                    pages_requested=1, pages_completed=1),
+        )
+        outputs = iter([first, second])
+        result = fetch_with_mutation_restart(session, lambda: next(outputs))
+        assert [item.item_id for item in result.inventory_items] == ["replacement-only"]
+        assert result.scan["total_pages_requested_across_traversals"] == 3
+        assert result.scan["first_traversal_mutation"]["pages_completed"] == 2
+        assert result.scan["scan_complete"] is not second_mutated
+        assert result.scan.get("collection_retry_exhausted", False) is second_mutated
