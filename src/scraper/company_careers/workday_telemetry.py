@@ -11,11 +11,24 @@ from src.scraper.company_careers.source_cooldown import _parse_timestamp, source
 
 
 class WorkdayTelemetry:
-    def __init__(self, emit):
+    def __init__(self, emit, receipt=None):
+        self._receipt = receipt
         self._emit = emit
         self._sources = {}
         self._acquisition = None
         self._lock = Lock()
+
+    def receipt(self, kind, source, *facts):
+        if self._receipt is not None:
+            try:
+                self._receipt(kind, source, *facts)
+            except Exception:
+                # Independent from legacy summaries and provider behavior.
+                pass
+
+    def terminal_receipt(self, result, index):
+        source = index + 1 if index is not None else self._sources.get(id(result.target))
+        self.receipt("terminal", source, result)
 
     def start_acquisition(self, targets, overflow, *, adaptive, identity_blocked=None,
                           recovery_admitted=()):
@@ -34,9 +47,19 @@ class WorkdayTelemetry:
 
     def observe_acquisition(self, method, *args):
         acquisition = self._acquisition
+        if method == "enumeration_result" and acquisition is None and self._receipt is not None:
+            # The isolated lane has no local aggregate collector.
+            from src.scraper.company_careers.acquisition_reporting import enumeration_completed
+            try:
+                self.receipt("enumerated", self.source(args[0]), enumeration_completed(*args[1:]))
+            except Exception:
+                pass
         if acquisition is not None:
             try:
                 getattr(acquisition, method)(*args)
+                if method == "enumeration_result":
+                    index = acquisition.index[id(args[0])]
+                    self.receipt("enumerated", index + 1, acquisition.enumeration[index])
             except Exception:
                 # A broken collector must never turn missing evidence into zero.
                 self._acquisition = None
@@ -54,7 +77,7 @@ class WorkdayTelemetry:
             pass
 
     def queue(self, *, staged, shared, deferred, recovery_limit, identity_blocked=()):
-        self._sources.clear()
+        self._sources = {id(target): index + 1 for index, target in (*shared, *staged)}
         self._sequence = 0
         self._first_start = None
         self._last_start = None

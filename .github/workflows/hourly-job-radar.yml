@@ -105,6 +105,7 @@ jobs:
 
       - name: Update student dashboard
         env:
+          PING_ACQUISITION_RECEIPTS: ${{ runner.temp }}/ping-acquisition.jsonl
           PING_RESUME_SCAN_ID: ${{ inputs.resume_scan_id }}
           PING_WORKDAY_ADAPTIVE_SCHEDULER: ${{ vars.PING_WORKDAY_ADAPTIVE_SCHEDULER }}
           PING_WORKDAY_RECOVERY_IDENTITY_GATE: ${{ vars.PING_WORKDAY_RECOVERY_IDENTITY_GATE }}
@@ -121,10 +122,20 @@ jobs:
           python scripts/run_public_ci_step.py --stage dashboard-update -- \
             python scripts/update_student_dashboard.py "${opts[@]}"
 
+      - name: Retain sanitized acquisition receipts
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ping-acquisition-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ping-acquisition.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Remove temporary private files
         if: ${{ always() }}
         shell: bash
         run: |
+          rm -f "${RUNNER_TEMP}/ping-acquisition.jsonl"
           rm -f "${RUNNER_TEMP}/google-service-account.json"
           rm -f "${RUNNER_TEMP}/ping-private-ci/production-preflight.log"
           rm -f "${RUNNER_TEMP}/ping-private-ci/dashboard-update.log"

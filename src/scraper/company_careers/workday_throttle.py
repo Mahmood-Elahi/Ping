@@ -127,9 +127,20 @@ class WorkdayListingSession(requests.Session):
 
     def send_admitted(self, request, **kwargs):
         """Dispatch one admitted request, including redirect hops re-entering send()."""
-        if self._listing_host(request) is not None:
+        listing = self._listing_host(request) is not None
+        if listing:
             self.listing_posts_dispatched += 1
-        return super().send(request, **kwargs)
+        if self.telemetry is None or self.telemetry_source is None:
+            return super().send(request, **kwargs)
+        channel = request.method if request.method in {"GET", "POST"} else "other"
+        self.telemetry.receipt("dispatch", self.telemetry_source, "listing" if listing else channel)
+        # Redirects re-enter send. Inspect the first response only, since
+        # subsequent hops have already recorded their own status.
+        response = super().send(request, **kwargs)
+        first = response.history[0] if getattr(response, "history", None) else response
+        self.telemetry.receipt("response", self.telemetry_source, first.status_code,
+                               urlsplit(request.url).hostname, "Retry-After" in first.headers)
+        return response
 
     def send(self, request, **kwargs):
         host = self._listing_host(request)
