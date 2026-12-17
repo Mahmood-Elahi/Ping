@@ -17,7 +17,7 @@ from src.scraper.company_careers.models import (
 from src.scraper.company_careers.source_cooldown import _parse_timestamp, cooldown_active, source_health_key
 from src.scraper.company_careers.workday_throttle import (
     CORRELATED_SPACING, HOST, LISTING, SPACING, WINDOW,
-    WorkdayListingSession, WorkdayRateLimit, WorkdayThrottle, retry_seconds,
+    WorkdayListingSession, WorkdayRateLimit, WorkdayThrottle,
 )
 
 
@@ -61,11 +61,9 @@ class WorkdayAdmissionProfile:
             raise ValueError("Invalid reviewed Workday admission profile")
 
     def post_estimate(self, key):
-        if key in self.expected_posts:
-            return self.expected_posts[key]
-        # Historical job counts provide a page floor only. A cold board must
-        # still fit the reviewed fallback and every physical request is metered.
-        return max(self.unknown_board_posts, self.historical_post_floors.get(key, 0))
+        # An old estimate cannot make a measured floor affordable.
+        return max(self.expected_posts.get(key, self.unknown_board_posts),
+                   self.historical_post_floors.get(key, 0))
 
     def has_cost_evidence(self, key):
         return key in self.expected_posts or key in self.historical_post_floors
@@ -136,7 +134,7 @@ def order_workday_candidates(indexed_targets, state, as_of, profile):
     for rank, (key, index, target) in enumerate(ordered):
         host = workday._expected_workday_host(target)
         expected = profile.post_estimate(key)
-        if not _verified(target, host):
+        if not has_authoritative_workday_binding(target):
             unverified.append(WorkdayCandidate(index, target, key, host, "unverified", expected, rank))
             continue
         success = _parse_timestamp(state.get(key, {}).get("last_successful_authoritative_inventory"))
@@ -189,6 +187,7 @@ class WorkdayAdmission(WorkdayThrottle):
         self.warm_post_limit = profile.lane_posts
         self.warm_time_reserve = 0.0
         self.reserved_source = None
+        self.early_probe_limit = None
         self.candidate = None
         self._latencies = []
         self._host_cooldowns = {}
@@ -252,10 +251,21 @@ class WorkdayAdmission(WorkdayThrottle):
                 candidate.expected_posts,
                 candidate.rotation_rank,
             ))
+            # Only take an early turn when a measured incumbent dominates
+            # the lane and all warm work plus the trial fits. A stale probe
+            # estimate must never borrow the incumbent allowance.
+            cost = sum(c.expected_posts for c in warm) + reserved.expected_posts
+            if (any(c.expected_posts * 2 > self.profile.lane_posts for c in warm)
+                    and all(c.source_key in self.profile.expected_posts for c in [*warm, reserved])
+                    and cost <= self.profile.lane_posts
+                    and cost * seconds_per_post < self.remaining_seconds):
+                self.early_probe_limit = reserved.expected_posts
+                return [reserved, *warm, *rest]
             rest.insert(0, reserved)
         return warm + rest
 
     def release_recovery_reserve(self):
+        self.early_probe_limit = None
         self.warm_post_limit = self.profile.lane_posts
         self.warm_time_reserve = 0.0
         self.reserved_source = None
@@ -273,6 +283,12 @@ class WorkdayAdmission(WorkdayThrottle):
             return seed
         return None
 
+    def remaining_posts(self):
+        available = self.profile.lane_posts - self.posts
+        if self.candidate.tier == "warm":
+            return min(available, self.warm_post_limit - self.posts)
+        return min(available, (self.early_probe_limit or self.profile.probe_posts) - self.probe_posts)
+
     def _check_budget(self):
         self.check_clock()
         if self.posts >= self.profile.lane_posts:
@@ -282,7 +298,7 @@ class WorkdayAdmission(WorkdayThrottle):
             or self.remaining_seconds <= self.warm_time_reserve
         ):
             raise WorkdayLaneStopped("workday_lane_recovery_reserve")
-        if self.candidate.tier != "warm" and self.probe_posts >= self.profile.probe_posts:
+        if self.candidate.tier != "warm" and self.remaining_posts() <= 0:
             raise WorkdayLaneStopped("workday_lane_probe_budget")
 
     def start_source(self, candidate, source_health, as_of):
@@ -305,12 +321,7 @@ class WorkdayAdmission(WorkdayThrottle):
         samples = sorted(self._latencies)
         observed_p90 = samples[math.ceil(len(samples) * 0.9) - 1] if samples else 0.0
         latency = max(self.profile.p90_post_seconds, observed_p90)
-        available = self.profile.lane_posts - self.posts
-        if candidate.tier == "warm":
-            available = min(available, self.warm_post_limit - self.posts)
-        else:
-            available = min(available, self.profile.probe_posts - self.probe_posts)
-        if candidate.expected_posts > available:
+        if candidate.expected_posts > self.remaining_posts():
             raise WorkdayLaneStopped("workday_lane_board_post_estimate")
         now = self.clock()
         ready = max(now + pause, self._next_start)
@@ -350,19 +361,16 @@ class WorkdayAdmission(WorkdayThrottle):
             self.report_hold(self.candidate.index, status, deadline)
 
     def observe_service_retry_after(self, host, header):
-        wall_now = self.wall_clock()
-        delay = retry_seconds(header, wall_now)
-        if delay is None:
-            return
-        now = self.clock()
-        if now + delay > self._retry_at.get(host, (float("-inf"), 0))[0]:
-            self._retry_at[host] = now + delay, wall_now + delay
-        deadline = self.known_host_deadline(host)
+        deadline = super().observe_service_retry_after(host, header)
         if deadline is not None:
-            self._record_hold(503, deadline.isoformat())
+            self._record_hold(503, deadline)
+        return deadline
 
 
 class WorkdayBudgetSession(WorkdayListingSession):
+    def remaining_listing_posts(self):
+        return self.throttle.remaining_posts()
+
     def send(self, request, **kwargs):
         self.throttle.check_clock()
         if request.method == "POST":
@@ -384,8 +392,6 @@ class WorkdayBudgetSession(WorkdayListingSession):
         def honor_retry_after(response, **_kwargs):
             host = urlsplit(request.url).hostname
             retry_after = response.headers.get("Retry-After")
-            if response.status_code == 503:
-                self.throttle.observe_service_retry_after(host, retry_after)
             if response.status_code == 429:
                 _, self.rejection_deadline = self.throttle.throttled(host, retry_after)
                 error = WorkdayRateLimit(

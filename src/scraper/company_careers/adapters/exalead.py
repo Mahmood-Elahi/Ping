@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -77,6 +78,7 @@ def fetch_jobs(
         except (ValueError, requests.RequestException) as exc:
             raise AdapterError(f"Exalead Careers returned invalid JSON: {exc}") from exc
         items, total = _inventory(payload)
+        record_listing_route(metadata, response, target.endpoint_url)
         metadata["pages_completed"] += 1
         if observed_total is None:
             observed_total = total

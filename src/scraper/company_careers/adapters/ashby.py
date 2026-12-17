@@ -8,14 +8,17 @@ from typing import Any, List, Mapping
 from urllib.parse import urlparse
 
 import requests
+from lxml import html
 
-from src.scraper.company_careers.adapters import retryable_detail_error
+from src.scraper.company_careers.adapters import retryable_detail_error, static_html
+from src.scraper.company_careers.listing_completion import check_atomic_collection
 from src.scraper.company_careers.models import (
     ADAPTER_SAFETY_BUDGET_DEFAULTS,
     AdapterError,
     AdapterResult,
     CompanyTarget,
     InventoryItem,
+    InventoryAuthority,
     ItemFailure,
     JobRecord,
     SourceScanMetadata,
@@ -34,6 +37,11 @@ MAX_RESPONSE_BYTES = 3_000_000
 MAX_DETAIL_RESPONSE_BYTES = 1_000_000
 MAX_TIMEOUT_SECONDS = 60
 POSTING_API_VARIANT = "posting_api_v1"
+OUSTER_VARIANT = "ouster_initial_jobs"
+OUSTER_CAREERS = "https://ouster.com/company/careers"
+OUSTER_BOARD = "https://jobs.ashbyhq.com/Ouster"
+OUSTER_API = "https://api.ashbyhq.com/posting-api/job-board/Ouster"
+OUSTER_UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 READ_CHUNK_BYTES = 64 * 1024
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$")
@@ -51,6 +59,8 @@ def fetch_jobs(
     metadata = SourceScanMetadata(stop_reason="not_started")
     publish_source_scan_metadata(session, metadata)
     try:
+        if target.endpoint_variant == OUSTER_VARIANT:
+            return _ouster_positives(session, target, timeout, metadata)
         jobs, inventory_items, item_failures, capabilities = _fetch_jobs(
             session, target, timeout, metadata
         )
@@ -91,6 +101,57 @@ def fetch_jobs(
     )
 
 
+def _ouster_positives(session, target, timeout, metadata):
+    """The corporate snapshot has literal Ashby applications but no all-open claim."""
+    _validate_target(target)
+    metadata.update(pages_requested=1, request_method="GET", endpoint_variant=OUSTER_VARIANT)
+    response = session.get(
+        OUSTER_CAREERS, headers=HEADERS, timeout=min(max(1, timeout), MAX_TIMEOUT_SECONDS),
+        stream=True, allow_redirects=False,
+    )
+    document = static_html.read_listing_html(response, OUSTER_CAREERS, target)
+    try:
+        root = html.fromstring(document.decode("utf-8"))
+        if (root.xpath('//link[@rel="canonical"]/@href') != [OUSTER_CAREERS]
+                or not root.xpath('//a[@href=$url]', url=OUSTER_BOARD)):
+            raise AdapterError("Ouster corporate handoff changed")
+        script, = root.xpath('//script[@id="__NEXT_DATA__" and @type="application/json" and not(@src)]')
+        data = json.loads(script.text)
+        if (data["query"] != {"uri": ["company", "careers"]}
+                or data["locale"] != "en" or data["isFallback"] is not False):
+            raise AdapterError("Ouster corporate scope changed")
+        sections = data["props"]["pageProps"]["sections"]
+        listing, = (s["sectionContent"] for s in sections if
+                    s["sectionContent"]["_type"] == "ouster.pageBuilder.section.openJobPositions")
+        rows = listing["initialJobs"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AdapterError("Ouster snapshot schema changed") from exc
+    if not isinstance(rows, list) or not rows or len(rows) > target.max_jobs:
+        raise AdapterError("Ouster snapshot empty or outside reviewed bounds")
+    jobs = []
+    for row in rows:
+        if (not isinstance(row, dict)
+                or not all(isinstance(row.get(k), str) and row[k].strip()
+                           for k in ("id", "title", "location", "applyUrl"))
+                or not OUSTER_UUID.fullmatch(row["id"])
+                or row["applyUrl"] != f"{OUSTER_BOARD}/{row['id']}/application"
+                or row.get("isListed", True) is not True
+                or row.get("isConfidential", False) is not False):
+            raise AdapterError("Ouster posting identity or visibility mismatch")
+        # Keep the API's provider key. Never copy embedded application forms.
+        jobs.append(_normalize_legacy({
+            "id": row["id"], "title": row["title"], "location": row["location"],
+            "jobUrl": row["applyUrl"].removesuffix("/application"),
+            "department": row.get("department"), "employmentType": row.get("employmentType"),
+        }, target))
+    _reject_duplicate_ids(jobs)
+    metadata.update(pages_completed=1, jobs_normalized=len(jobs), listing_bytes=len(document),
+                    source_identity_status="validated", scan_complete=False,
+                    stop_reason="corporate_snapshot", zero_job_contract=False)
+    return AdapterResult(jobs=jobs, scan=metadata,
+                         inventory_items=tuple(InventoryItem(j.job_id, j.source) for j in jobs))
+
+
 def _fetch_jobs(
     session: requests.Session,
     target: CompanyTarget,
@@ -116,6 +177,7 @@ def _fetch_jobs(
         int(target.max_response_bytes),
         target.slug,
         "response",
+        posting_api=target.endpoint_variant == POSTING_API_VARIANT,
     )
 
     # Retain compatibility with older cached fixtures. Production hosted-board
@@ -127,6 +189,9 @@ def _fetch_jobs(
                 raise AdapterError("Ashby posting API response has an unsupported apiVersion")
             if set(legacy_data) != {"apiVersion", "jobs"}:
                 raise AdapterError("Ashby full-list response has unreviewed collection metadata")
+            if target.slug == "Ouster" and not legacy_data["jobs"]:
+                raise AdapterError("Ouster empty board lacks independent evidence")
+        check_atomic_collection(legacy_data, provider="Ashby", size=len(legacy_data["jobs"]), metadata=metadata)
         jobs = _legacy_jobs(session, target, legacy_data, listing_bytes)
         metadata.update(
             source_identity_status="validated",
@@ -152,6 +217,7 @@ def _fetch_jobs(
     ):
         raise AdapterError("Ashby response is missing its compact job collection")
 
+    check_atomic_collection(job_board, provider="Ashby", size=len(job_board["jobPostings"]), metadata=metadata)
     teams = _team_lookup(job_board.get("teams"))
     summaries = [
         (item, _listing_record(item, target, teams))
@@ -294,18 +360,30 @@ def _get_document(
     byte_limit: int,
     slug: str,
     label: str,
+    *,
+    posting_api: bool = False,
 ) -> tuple[str, int]:
     """Read one UTF-8 response without consuming past its byte budget."""
     response = session.get(
         url,
-        headers=HEADERS,
+        headers={**HEADERS, "Accept": "application/json"} if posting_api else HEADERS,
+        allow_redirects=False,
         timeout=min(max(1, int(timeout)), MAX_TIMEOUT_SECONDS),
         stream=True,
     )
+    if getattr(response, "history", ()) or (getattr(response, "url", None) and response.url != url):
+        _close(response)
+        raise AdapterError("Ashby response identity mismatch or unreviewed redirect")
     if response.status_code != 200:
         _close(response)
         raise AdapterError(f"Ashby HTTP {response.status_code} for {slug}")
 
+    if posting_api and (
+        response.url != url or "Retry-After" in response.headers
+        or response.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json"
+    ):
+        _close(response)
+        raise AdapterError("Ashby posting API expected a direct JSON response without Retry-After")
     iter_content = getattr(response, "iter_content", None)
     if callable(iter_content):
         body = bytearray()
@@ -388,7 +466,7 @@ def _legacy_jobs(
         listing_bytes=listing_bytes,
         detail_bytes=0,
         detail_requests=0,
-        transport="legacy_expanded_fixture",
+        transport=POSTING_API_VARIANT if target.endpoint_variant == POSTING_API_VARIANT else "legacy_expanded_fixture",
     )
     return jobs
 
@@ -576,7 +654,19 @@ def _validate_target(target: CompanyTarget) -> None:
         raise AdapterError(
             "Ashby allowed_apply_hosts must contain only jobs.ashbyhq.com"
         )
-    if target.endpoint_variant:
+    if (target.endpoint_variant == OUSTER_VARIANT or target.name.casefold() == "ouster"
+            or str(target.slug).casefold() == "ouster"):
+        snapshot = target.endpoint_variant == OUSTER_VARIANT
+        if (target.name != "Ouster" or target.slug != "Ouster" or target.source_scope != "default"
+                or target.inventory_authority is not InventoryAuthority.DISCOVERY_ONLY
+                or target.careers_url != OUSTER_CAREERS or target.search_url != OUSTER_BOARD
+                or target.endpoint_variant not in {OUSTER_VARIANT, POSTING_API_VARIANT}
+                or target.endpoint_url != (OUSTER_CAREERS if snapshot else OUSTER_API)
+                or target.max_pages != 1 or target.max_response_bytes > MAX_RESPONSE_BYTES
+                or set(target.allowed_source_hosts) != {"ouster.com" if snapshot else "api.ashbyhq.com"}
+                or set(target.allowed_apply_hosts) != {"jobs.ashbyhq.com"}):
+            raise AdapterError("Unreviewed Ouster snapshot binding")
+    elif target.endpoint_variant:
         parsed = urlparse(str(target.endpoint_url or ""))
         allowed_source = {
             str(host).casefold() for host in target.allowed_source_hosts
@@ -619,7 +709,12 @@ def _normalize_legacy(item: Any, target: CompanyTarget) -> JobRecord:
     if target.endpoint_variant == POSTING_API_VARIANT:
         stable_url = f"https://jobs.ashbyhq.com/{target.slug}/{job_id}"
         if (
-            item.get("isListed") is not True
+            item.get("isListed") is not True or item.get("isConfidential", False) is not False
+            or (target.slug == "Ouster" and (
+                not OUSTER_UUID.fullmatch(job_id) or item.get("id") != job_id
+                or not isinstance(item.get("location"), str) or not item["location"].strip()
+                or not isinstance(item.get("title"), str)
+            ))
             or job_url != stable_url
             or apply_url != stable_url + "/application"
         ):

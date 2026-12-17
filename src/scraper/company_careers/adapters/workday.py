@@ -1214,6 +1214,13 @@ def _fetch_pages(
                     metadata["scan_completeness_reason"] = "premature_terminal_page"
                 break
 
+        if page == 0 and expected_total and isinstance(session, WorkdayListingSession):
+            remaining = session.remaining_listing_posts()
+            if remaining is not None and ceil(expected_total / PAGE_SIZE) - 1 > remaining:
+                metadata.update(scan_complete=False, safety_limit_reached=True,
+                                scan_completeness_reason="workday_request_budget_exhausted",
+                                stop_reason="workday_request_budget_exhausted")
+                break
         identities = tuple(_page_item_identity(item) for item in items)
         if items and not all(identities):
             metadata["stop_reason"] = "malformed_response"
@@ -1736,6 +1743,10 @@ def _choose_partition(
 ) -> tuple[str, List[_FacetValue]] | None:
     # One fresh root POST is mandatory after enumerating every leaf.
     available_requests = context.budget.limit - context.budget.used - pending_requests - 1
+    if isinstance(session, WorkdayListingSession):
+        remaining = session.remaining_listing_posts()
+        if remaining is not None:
+            available_requests = min(available_requests, remaining - pending_requests - 1)
     available_states = int(context.target.workday_max_partitions) - context.partition_count - pending_states
     max_depth = int(context.target.workday_max_partition_depth)
     ranked = []

@@ -9,6 +9,7 @@ import requests
 
 from src.scraper.company_careers.bounded_get_retry import BoundedGetRetry
 
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -136,6 +137,9 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
                 headers=HEADERS,
                 timeout=timeout,
             )
+            record_listing_route(metadata, response, base_url)
+            # The configured query set is not an all-employer inventory.
+            metadata["scope_unproven"] = True
             if response.status_code != 200:
                 raise AdapterError(f"Amazon HTTP {response.status_code}")
 
@@ -183,6 +187,8 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
                         results_observed=raw_results_observed + len(items),
                         deterministic_terminal_contract=True,
                     )
+            if observed_total is not None and evidence.reported_total is None:
+                evidence = replace(evidence, conflicting_fields=(*evidence.conflicting_fields, "reported_total_missing"))
             publish_pagination_evidence(
                 term_state, evidence, prior_pagination=page > 0
             )
@@ -223,12 +229,18 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
             if signature in term_page_signatures:
                 raise AdapterError("Amazon pagination repeated a page for one search term")
             term_page_signatures.add(signature)
-            prior_term_ids = set(term_seen_ids)
 
+            prior_term_ids = set(term_seen_ids)
             for item in items:
                 job_id = str(item.get("id", "") or item.get("id_icims", ""))
                 if not job_id:
                     raise AdapterError("Amazon returned a job without a stable ID")
+                path = item.get("job_path")
+                if (not isinstance(path, str) or not path.startswith("/") or path.startswith("//")
+                        or not str(item.get("title") or "").strip()):
+                    raise AdapterError("Amazon job identity mismatch")
+                if job_id in term_seen_ids:
+                    metadata["repeated_stable_ids"] = True
                 if job_id in prior_term_ids:
                     raise AdapterError(
                         "Amazon pagination repeated a stable ID for one search term"
@@ -317,7 +329,7 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
         if term_state.get("pagination_evidence_conflicting"):
             metadata["pagination_evidence_conflicting"] = True
 
-    all_terms_terminal = bool(term_states) and all(
+    all_terms_terminal = not metadata.get("repeated_stable_ids") and bool(term_states) and all(
         state.get("status") == "terminal"
         and not state.get("pagination_evidence_conflicting")
         and not state.get("pagination_evidence_malformed")

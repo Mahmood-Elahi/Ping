@@ -9,6 +9,7 @@ from urllib.parse import quote, urlparse, urlunparse
 
 import requests
 
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -101,6 +102,7 @@ def _fetch_jobs_once(
             metadata["pages_requested"] += 1
             response = _get_page(session, target, offset, timeout)
             envelope = _parse_envelope(response, target, offset)
+            record_listing_route(metadata, response, target.endpoint_url)
             metadata["pages_completed"] += 1
             page_jobs = envelope["requisitionList"]
             total = envelope["TotalJobsCount"]
@@ -336,9 +338,9 @@ def _parse_envelope(response: Any, target: CompanyTarget, offset: int) -> Mappin
     for field in ("TotalJobsCount", "Offset", "Limit", "SiteNumber"):
         if field not in envelope:
             raise AdapterError(f"Oracle Recruiting search envelope is missing {field}")
-    if not isinstance(envelope["TotalJobsCount"], int) or envelope["TotalJobsCount"] < 0:
+    if type(envelope["TotalJobsCount"]) is not int or envelope["TotalJobsCount"] < 0:
         raise AdapterError("Oracle Recruiting TotalJobsCount must be a non-negative integer")
-    if envelope["Offset"] != offset:
+    if type(envelope["Offset"]) is not int or envelope["Offset"] != offset:
         raise AdapterError(
             f"Oracle Recruiting returned offset {envelope['Offset']} for requested offset {offset}"
         )

@@ -596,7 +596,7 @@ class LeverOfficialLinkRecoveryTests(unittest.TestCase):
         }
         session = Session([
             identity,
-            Response([row], url=str(target.endpoint_url), content_type="application/json"),
+            Response([row], url=f"{target.endpoint_url}?mode=json&limit=20", content_type="application/json"),
         ])
         jobs = lever.fetch_jobs(session, target)
         metadata = source_scan_metadata(session)

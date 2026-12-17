@@ -200,6 +200,7 @@ class AdditionalIncompleteSourceRecoveryTests(unittest.TestCase):
 
     def test_source_health_reconciles_only_independently_proven_terminal_state(self):
         proven = SourceScanMetadata(
+            source_identity_status="validated",
             scan_complete=False,
             scan_completeness_reason="safety_limit_reached",
             stop_reason="explicit_terminal_page",

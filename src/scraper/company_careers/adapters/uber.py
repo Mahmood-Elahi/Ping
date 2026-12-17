@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from src.scraper.company_careers.adapters import static_html
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -104,6 +105,7 @@ def _fetch_jobs_once(
             raise AdapterError(f"Uber Careers API returned malformed JSON: {exc}") from exc
 
         envelope = _job_envelope(payload, page)
+        record_listing_route(metadata, response, SEARCH_API_URL)
         if envelope:
             rows, total, total_pages, page_size = envelope
             metadata["pages_completed"] += 1

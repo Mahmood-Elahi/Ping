@@ -16,6 +16,7 @@ from lxml import html
 
 from .counted_html_profiles import counted_profile
 
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -168,6 +169,16 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
         metadata["html_truncated"] = metadata["html_truncated"] or truncated
         metadata["bytes_inspected"] += len(content)
         root = _parse_html(content, response)
+        if target.endpoint_variant == "server_rendered_cards":
+            record_listing_route(metadata, response, next_url)
+            headings = [" ".join(node.text_content().split()) for node in root.xpath("//title | //h1")]
+            marker = (_safe_regex(target.identity_regex) if target.identity_regex
+                      else re.compile(rf"(?<!\w){re.escape(target.name)}(?!\w)", re.I))
+            if not any(match.group().strip().casefold() not in {"", "job search", "jobs", "search jobs"}
+                       for text in headings for match in marker.finditer(text)):
+                metadata["employer_marker_missing"] = True
+            if metadata.get("employer_marker_missing"):
+                metadata["source_identity_status"] = "unproven"
         pagination_evidence = html_pagination_evidence(root)
         publish_pagination_evidence(
             metadata,
@@ -805,6 +816,26 @@ def _get(session: requests.Session, url: str, timeout: int) -> Any:
             raise AdapterError(f"Static HTML HTTP {status}")
         return response
     raise AdapterError("Static HTML request attempts exhausted")
+
+
+def read_listing_html(response, expected_url: str, target: CompanyTarget) -> bytes:
+    """Consume one bounded, non-redirected employer listing. No partial documents."""
+    try:
+        if (
+            response.status_code != 200
+            or getattr(response, "history", ())
+            or response.url != expected_url
+            or response.headers.get("content-type", "").split(";")[0].lower() != "text/html"
+            or "Retry-After" in response.headers
+        ):
+            raise AdapterError(f"Employer listing response rejected (HTTP {response.status_code})")
+        content = _response_bytes(response, target)
+        if response._job_radar_html_truncated:
+            raise AdapterError("Employer listing exceeded byte limit")
+        return content
+    finally:
+        if hasattr(response, "close"):
+            response.close()
 
 
 def _response_bytes(response: Any, target: CompanyTarget) -> bytes:
