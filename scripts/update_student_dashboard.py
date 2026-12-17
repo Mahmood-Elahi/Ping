@@ -398,7 +398,8 @@ def run_update(args: argparse.Namespace) -> int:
                 raise
             reporter.emit("run_summary", runtime_seconds=round(time.monotonic() - run_started, 3))
             return 0
-        journal.ensure_idle()
+        with reporter.stage("journal_check"):
+            journal.ensure_idle()
     with reporter.stage("lifecycle_state_retrieval"):
         source_health = job_store.fetch_source_health()
         if reporter.receipts is not None:
@@ -442,13 +443,14 @@ def run_update(args: argparse.Namespace) -> int:
 
     def freeze(plan: dict[str, Any]) -> None:
         nonlocal sealed_scan_id
-        journal.freeze({
-            "format_version": FORMAT_VERSION,
-            "stage_schema_version": STAGE_SCHEMA_VERSION,
-            "identity": identity,
-            "plan": plan,
-            "publication": publication,
-        }, workflow_run=os.environ.get("GITHUB_RUN_ID", ""))
+        with reporter.stage("journal_freeze"):
+            journal.freeze({
+                "format_version": FORMAT_VERSION,
+                "stage_schema_version": STAGE_SCHEMA_VERSION,
+                "identity": identity,
+                "plan": plan,
+                "publication": publication,
+            }, workflow_run=os.environ.get("GITHUB_RUN_ID", ""))
         sealed_scan_id = plan["scan_id"]
 
     try:

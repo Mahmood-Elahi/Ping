@@ -712,6 +712,8 @@ class CompanyCareersScanner:
             if not isinstance(adapter_output, AdapterResult):
                 raise AdapterError("AdapterResult must contain explicit scan observations")
             for job in adapter_output.jobs:
+                if not job.title.strip():
+                    raise AdapterError("Malformed record with missing job title")
                 job.source_scope = target.source_scope
             fetched_jobs = self._dedupe(adapter_output.jobs)
             scan_metadata = SourceScanMetadata.from_value(adapter_output.scan)

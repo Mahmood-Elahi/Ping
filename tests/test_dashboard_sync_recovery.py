@@ -326,3 +326,29 @@ def test_terminated_process_reuses_same_staged_session_and_exact_chunks():
             if name == "begin_student_job_source_sync" and params["p_company"] == "A"] == [session_id]
     assert not any(client.sync_stage.values())
     restart.complete(scan_id)
+
+
+def test_blank_title_cannot_leave_an_unsealed_journal():
+    client = JournalClient()
+    journal = recovery.DashboardSyncRecovery(client, now=lambda: START)
+    with pytest.raises(recovery.SyncRecoveryError, match="Invalid frozen"):
+        synchronize(store(client, START), jobs=[dict(posting("A"), title=" ")],
+                    freeze=freeze(journal, {}))
+    assert not client.storage[recovery.HEADER] and not client.storage[recovery.CHUNKS]
+    assert not client.rpc_calls
+    journal.ensure_idle()
+
+
+def test_empty_workday_title_is_contained_before_sync(monkeypatch):
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+    from tests import test_phase4_workday_protocol as protocol
+
+    original = protocol.item
+    monkeypatch.setattr(protocol, "item", lambda i: dict(original(i), title=" ") if i else original(i))
+    report = CompanyCareersScanner(
+        targets=[protocol.target()], session=protocol.DatasetSession(2),
+    ).scan()
+    result, = report.results
+    assert not result.authoritative_for_absence
+    assert result.scan_health == "failed"
+    assert not report.normalized_jobs and not report.jobs
