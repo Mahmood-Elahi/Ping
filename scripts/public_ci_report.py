@@ -39,6 +39,8 @@ MAX_COMPANY_NAME_LENGTH = 120
 STAGE_LABELS = {
     "configuration": "Configuration",
     "supabase_initialization": "Supabase initialization",
+    "journal_check": "Synchronization journal check",
+    "journal_freeze": "Synchronization journal freeze",
     "lifecycle_state_retrieval": "Lifecycle-state retrieval",
     "google_sheets_initialization": "Google Sheets initialization",
     "company_scanning": "Company scanning",
