@@ -42,7 +42,13 @@ class WorkflowSecurityTests(unittest.TestCase):
         self.assertNotIn("vars.GOOGLE_SHEET_ID", self.workflow)
 
     def test_public_workflow_does_not_publish_operational_artifacts(self):
-        self.assertNotIn("actions/upload-artifact", self.workflow)
+        self.assertEqual(self.workflow.count("actions/upload-artifact"), 1)
+        upload = self.workflow.split("uses: actions/upload-artifact@", 1)[1].split("      - name:", 1)[0]
+        self.assertEqual(re.findall(r"^ +path: (.*)$", upload, re.M),
+                         ["${{ runner.temp }}/ping-acquisition.jsonl"])
+        self.assertIn("retention-days: 30", upload)
+        self.assertIn("if-no-files-found: error", upload)
+        self.assertNotIn("ping-private-ci", upload)
         self.assertNotIn("job-radar-diagnostics", self.workflow)
 
     def test_operational_steps_use_the_public_logging_boundary(self):
