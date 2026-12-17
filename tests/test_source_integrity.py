@@ -81,7 +81,8 @@ class CanonicalSourceHealthTests(unittest.TestCase):
             stop_reason="maximum_results_reached",
             safety_limit_reached=True,
             authoritative_total_present=True,
-            total_available=71,
+            total_available=71, terminal_page_fully_processed=True,
+            source_identity_status="validated",
         )
         finalize_source_scan(metadata, jobs_collected=71)
 
@@ -90,7 +91,7 @@ class CanonicalSourceHealthTests(unittest.TestCase):
         self.assertEqual(metadata["terminal_evidence_type"], "authoritative_total")
         self.assertEqual(metadata["terminal_evidence_value"], 71)
         self.assertFalse(metadata["safety_limit_reached"])
-        self.assertEqual(metadata["source_identity_status"], "unproven")
+        self.assertEqual(metadata["source_identity_status"], "validated")
 
     def test_positive_progress_cannot_retain_not_started_stop_reason(self):
         for field in ("requests_started", "pages_requested", "jobs_normalized"):
@@ -184,7 +185,7 @@ class CanonicalSourceHealthTests(unittest.TestCase):
         self.assertEqual(unproven["source_health_code"], "unproven_empty")
 
         valid = SourceScanMetadata(
-            scan_complete=True,
+            source_identity_status="validated", scan_complete=True,
             scan_completeness_reason="validated_zero_jobs",
             stop_reason="validated_zero_jobs",
             authoritative_total_present=True,
@@ -648,7 +649,7 @@ class RegistryIntegrityGateTests(unittest.TestCase):
         ):
             validated_complete = run_canary(target, 1)
 
-        self.assertEqual(unproven_complete["scan_state"], "complete")
+        self.assertEqual(unproven_complete["scan_state"], "incomplete")
         self.assertEqual(unproven_complete["canary_outcome"], "FAIL_IDENTITY")
         self.assertEqual(validated_complete["canary_outcome"], "PASS_COMPLETE")
         self.assertEqual(validated_complete["source_identity_status"], "validated")

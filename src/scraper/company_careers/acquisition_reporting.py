@@ -37,8 +37,9 @@ def enumeration_completed(metadata, inventory_count):
     if any(evidence.get(key) is True for key in (
         "has_more", "next_url_present", "next_cursor_present",
         "collection_changed_during_scan", "total_count_changed", "pagination_evidence_malformed",
-        "pagination_evidence_conflicting", "safety_limit_reached",
-    )) or evidence.get("next_page") is not None:
+        "pagination_evidence_conflicting", "safety_limit_reached", "repeated_stable_ids",
+        "duplicate_ids", "repeated_page", "html_truncated", "response_truncated",
+    )) or evidence.get("terminal_page_fully_processed") is False or evidence.get("next_page") is not None:
         return False
     total = evidence.get("total_available")
     if evidence.get("authoritative_total_present") and (

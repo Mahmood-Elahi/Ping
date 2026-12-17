@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -62,6 +63,7 @@ def fetch_jobs(
         metadata["pages_requested"] += 1
         response = _get_page(session, endpoint, page_index, timeout)
         payload = _parse_page(response, page_index)
+        record_listing_route(metadata, response, endpoint)
         metadata["pages_completed"] += 1
         total = payload["totalCount"]
         if expected_total is None:

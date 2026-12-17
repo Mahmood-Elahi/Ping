@@ -307,3 +307,29 @@ def test_partition_telemetry_reports_costs_and_leaf_utilization_without_provider
 
 if __name__ == "__main__":
     print(json.dumps(benchmark(), indent=2, sort_keys=True))
+
+
+@pytest.mark.parametrize("allowance,expected", [(105, 1), (106, 106)])
+def test_lane_capacity_includes_root_recheck(monkeypatch, allowance, expected):
+    class NoWaitThrottle(WorkdayThrottle):
+        def admit(self, host):
+            return None
+
+    board = overlapping()
+
+    def send(self, request, **kwargs):
+        fixture = board.post(request.url, json=json.loads(request.body), headers={}, timeout=20)
+        response = requests.Response()
+        response.status_code = 200
+        response.url = request.url
+        response._content = json.dumps(fixture.json()).encode()
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    with WorkdayListingSession(NoWaitThrottle()) as session:
+        session.remaining_listing_posts = lambda: allowance - len(board.calls)
+        result = run(session)
+    assert len(board.calls) == expected
+    assert authoritative(result) == (allowance == 106)
+    if authoritative(result):
+        assert inventory_digest(result) == inventory_digest(run(overlapping()))

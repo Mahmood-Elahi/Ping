@@ -237,10 +237,10 @@ class AdapterResultTests(unittest.TestCase):
             clear=False,
         ):
             legacy_result = scanner._scan_target(
-                CompanyTarget(name="Legacy", platform="legacy_test"), **common
+                CompanyTarget(name="Example", platform="legacy_test"), **common
             )
             explicit_result = scanner._scan_target(
-                CompanyTarget(name="Explicit", platform="explicit_test"), **common
+                CompanyTarget(name="Example", platform="explicit_test"), **common
             )
 
         self.assertEqual(legacy_result.pages_requested, 4)
@@ -325,7 +325,7 @@ class AdapterResultTests(unittest.TestCase):
 
         def scan(platform: str):
             return scanner._scan_target(
-                CompanyTarget(name=platform, platform=platform), **common
+                CompanyTarget(name="Example", platform=platform), **common
             )
 
         adapters = {

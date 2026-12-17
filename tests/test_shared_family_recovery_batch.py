@@ -180,7 +180,7 @@ class GenericLinkCompletenessTests(unittest.TestCase):
     </body></html>
     """
 
-    def test_single_page_flag_can_make_unproven_identity_fully_complete(self):
+    def test_single_page_flag_cannot_prove_identity(self):
         target = replace(
             self.target(),
             single_page_collection=True,
@@ -193,8 +193,8 @@ class GenericLinkCompletenessTests(unittest.TestCase):
         self.assertTrue(metadata["scan_complete"])
 
         finalize_source_scan(metadata, jobs_collected=len(jobs))
-        self.assertEqual(metadata["scan_state"], "complete")
-        self.assertEqual(metadata["source_health_code"], "healthy")
+        self.assertEqual(metadata["scan_state"], "incomplete")
+        self.assertEqual(metadata["source_health_code"], "identity_failure")
 
     def test_generic_link_configuration_remains_incomplete_without_attribution(self):
         target = self.target()

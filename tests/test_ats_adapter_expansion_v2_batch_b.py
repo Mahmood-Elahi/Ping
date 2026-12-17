@@ -239,7 +239,7 @@ class GenericAdapterTests(unittest.TestCase):
             teamtailor.fetch_jobs(Session([Response(wrong_identity)]), teamtailor_target())
         challenge = "<html><title>Access denied</title>Cloudflare challenge CAPTCHA</html>"
         with self.assertRaisesRegex(AdapterError, "blocked"):
-            talentbrew.fetch_jobs(Session([Response(challenge)]), talentbrew_target())
+            talentbrew.fetch_jobs(Session([Response(challenge, url=talentbrew_target().listing_url)]), talentbrew_target())
         with self.assertRaisesRegex(AdapterError, "page limit"):
             teamtailor.validate_target(teamtailor_target(max_pages=3))
         with self.assertRaisesRegex(AdapterError, "exact configured tenant"):

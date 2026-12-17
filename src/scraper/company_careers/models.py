@@ -775,6 +775,10 @@ class CompanyScanResult:
     def authoritative_for_absence(self) -> bool:
         from src.scraper.company_careers.source_health import can_reconcile_absence
 
+        if (self.host_remained_approved is False or self.has_more or self.next_url_present
+                or self.next_cursor_present or self.next_page is not None
+                or self.rejected_items or self.rejected_record_count):
+            return False
         return can_reconcile_absence(
             inventory_authority=self.target.inventory_authority,
             status=self.status,

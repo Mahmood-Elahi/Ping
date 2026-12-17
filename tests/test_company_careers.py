@@ -893,7 +893,8 @@ class CompanyCareersTests(unittest.TestCase):
         )
         result = CompanyCareersScanner(targets=[target], session=session).scan().results[0]
 
-        self.assertTrue(result.authoritative_for_absence)
+        self.assertFalse(result.authoritative_for_absence)
+        self.assertEqual(result.source_health_code, "identity_failure")
         self.assertEqual(result.inventory_items_collected, 2)
         self.assertEqual(session.get_calls[1], session.get_calls[2])
         pause.assert_called_once_with(2)
@@ -1485,7 +1486,7 @@ class CompanyCareersTests(unittest.TestCase):
                                 }
                             ]
                         }
-                    }
+                    }, url=ibm_search.SEARCH_URL
                 )
             ]
         )
@@ -1523,7 +1524,7 @@ class CompanyCareersTests(unittest.TestCase):
                                 }
                             ],
                         }
-                    }
+                    }, url=ibm_search.SEARCH_URL
                 )
             ]
         )
@@ -1539,7 +1540,7 @@ class CompanyCareersTests(unittest.TestCase):
         metadata = source_scan_metadata(session)
 
         self.assertEqual(len(jobs), 1)
-        self.assertTrue(metadata["scan_complete"])
+        self.assertFalse(metadata["scan_complete"])
         self.assertEqual(metadata["total_available"], 1)
         self.assertTrue(metadata["terminal_page_observed"])
 
@@ -1745,7 +1746,7 @@ class CompanyCareersTests(unittest.TestCase):
         scanner_module.ADAPTERS["unproven"] = unproven_adapter
         try:
             target = CompanyTarget(
-                name="Unproven Co", platform="unproven", max_jobs=20
+                name="Example", platform="unproven", max_jobs=20
             )
             report = CompanyCareersScanner(
                 targets=[target], session=FakeSession()
@@ -1769,6 +1770,7 @@ class CompanyCareersTests(unittest.TestCase):
             publish_source_scan_metadata(
                 session,
                 SourceScanMetadata(
+                    source_identity_status="validated",
                     scan_complete=True,
                     scan_completeness_reason="natural_terminal_page",
                     total_available=None,
@@ -1788,7 +1790,7 @@ class CompanyCareersTests(unittest.TestCase):
         scanner_module.ADAPTERS["terminal"] = terminal_adapter
         try:
             report = CompanyCareersScanner(
-                targets=[CompanyTarget(name="Terminal Co", platform="terminal")],
+                targets=[CompanyTarget(name="Example", platform="terminal")],
                 session=FakeSession(),
             ).scan()
         finally:
@@ -1816,6 +1818,8 @@ class CompanyCareersTests(unittest.TestCase):
             publish_source_scan_metadata(
                 session,
                 SourceScanMetadata(
+                    source_identity_status="validated",
+                    terminal_page_fully_processed=True,
                     scan_complete=False,
                     scan_completeness_reason="safety_limit_reached",
                     total_available=1,
@@ -1832,7 +1836,7 @@ class CompanyCareersTests(unittest.TestCase):
         scanner_module.ADAPTERS["exact_cap"] = capped_adapter
         try:
             report = CompanyCareersScanner(
-                targets=[CompanyTarget(name="Exact Cap", platform="exact_cap")],
+                targets=[CompanyTarget(name="Example", platform="exact_cap")],
                 session=FakeSession(),
             ).scan()
         finally:
@@ -1853,6 +1857,7 @@ class CompanyCareersTests(unittest.TestCase):
             publish_source_scan_metadata(
                 session,
                 SourceScanMetadata(
+                    source_identity_status="validated",
                     scan_complete=True,
                     scan_completeness_reason="complete_collection_response",
                     total_available=2,
@@ -1874,7 +1879,7 @@ class CompanyCareersTests(unittest.TestCase):
         try:
             report = CompanyCareersScanner(
                 targets=[
-                    CompanyTarget(name="Limited Co", platform="complete_for_limit")
+                    CompanyTarget(name="Example", platform="complete_for_limit")
                 ],
                 session=FakeSession(),
             ).scan(max_jobs_per_company=1)
@@ -1999,6 +2004,7 @@ class CompanyCareersTests(unittest.TestCase):
                 publish_source_scan_metadata(
                     session,
                     SourceScanMetadata(
+                        source_identity_status="validated",
                         scan_complete=True,
                         scan_completeness_reason="natural_terminal_page",
                         stop_reason="natural_terminal_page",
@@ -2053,6 +2059,7 @@ class CompanyCareersTests(unittest.TestCase):
             publish_source_scan_metadata(
                 session,
                 SourceScanMetadata(
+                    source_identity_status="validated",
                     scan_complete=True,
                     scan_completeness_reason="natural_terminal_page",
                     stop_reason="natural_terminal_page",
@@ -2116,6 +2123,7 @@ class CompanyCareersTests(unittest.TestCase):
                     else "no_pagination_configured"
                 )
                 scan = SourceScanMetadata(
+                    source_identity_status="validated",
                     scan_complete=stop == "no_next_page",
                     scan_completeness_reason=(
                         "validated_html_terminal" if stop == "no_next_page"
@@ -2185,6 +2193,7 @@ class CompanyCareersTests(unittest.TestCase):
                     "No Growth": {"stop_reason": "no_new_stable_ids"},
                 }[target.name]
                 scan = SourceScanMetadata(
+                    source_identity_status="validated",
                     scan_complete=target.name == "Disabled Load More",
                     scan_completeness_reason=(
                         "validated_browser_terminal" if values.get("disabled_next_control")

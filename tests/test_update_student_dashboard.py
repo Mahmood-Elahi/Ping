@@ -176,6 +176,7 @@ class UpdateStudentDashboardTests(unittest.TestCase):
             jobs=[self.job],
             status=CoverageStatus.FETCHED,
             fetched_count=2,
+            source_identity_status="validated",
             scan_complete=True,
             scan_completeness_reason="reported_total_reached",
             exclusion_counts={"job_type": 1},

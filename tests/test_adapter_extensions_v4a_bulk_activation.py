@@ -33,7 +33,9 @@ class Session:
 
     def get(self, url, **kwargs):
         self.calls.append(("get", url, kwargs))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        response.url = url
+        return response
 
     def post(self, url, **kwargs):
         self.calls.append(("post", url, kwargs))

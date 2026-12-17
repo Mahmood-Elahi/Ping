@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from html import unescape
 from typing import Any, List, Optional
 
 import requests
 
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -86,6 +88,9 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
                 },
                 timeout=timeout,
             )
+            record_listing_route(metadata, response, SEARCH_URL)
+            # The configured query set is not an all-employer inventory.
+            metadata["scope_unproven"] = True
             if response.status_code != 200:
                 raise AdapterError(f"Google Careers HTTP {response.status_code}")
 
@@ -161,7 +166,11 @@ def _extract_jobs(html: str, company: str) -> List[JobRecord]:
         job_id = str(item[0] or "")
         title = str(item[1] or "")
         url = str(item[2] or "")
-        if not job_id or not title or not url:
+        parsed = urlsplit(url)
+        if (not job_id.strip() or not title.strip() or parsed.scheme != "https"
+                or parsed.netloc != "www.google.com" or not parsed.path.startswith(
+                    ("/about/careers/applications/jobs/results/", "/about/careers/jobs/")
+                )):
             raise AdapterError("Google Careers job row lacked identity, title, or URL")
         locations = _locations(item[9])
         description = _text_from_html(_safe_nested_text(item, 10) or _safe_nested_text(item, 3))

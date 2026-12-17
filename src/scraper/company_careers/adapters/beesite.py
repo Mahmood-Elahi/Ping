@@ -11,6 +11,7 @@ from urllib.parse import urlparse, urlunparse
 import requests
 
 from src.scraper.company_careers.adapters import static_html
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -109,6 +110,7 @@ def fetch_jobs(
         metadata["pages_requested"] += 1
         response = _get(session, target, payload, timeout)
         items, total, zero_contract = _parse_response(response, target)
+        record_listing_route(metadata, response, target.endpoint_url)
         metadata["pages_completed"] += 1
         if metadata["total_available"] is None:
             metadata["total_available"] = total
