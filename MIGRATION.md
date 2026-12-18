@@ -106,3 +106,17 @@ subtests in 142.26 seconds. It captured additional provider, scoring, time,
 lifecycle, persistence and presentation examples for comparison. These raw
 records are temporary. Only reviewed deterministic public examples belong
 in the repository.
+
+### SAP SuccessFactors
+
+41 families pass focused replay. The 44 repaired student RMK profiles divide into
+22 baseline, nine first-stage reviewed and 13 second-stage reviewed contracts.
+Tests enforce exact contract selection and reject drift before transport. The
+two sealed profile JSON files are copied byte for byte for Go embedding. Move
+the originals at cleanup. The geographic scalar labels and supplemental locale
+menus come from the tagged adapter constants. Added 29 public replays covering
+reviewed pagination, table/cell shapes, columnized location projection and
+canonical detail matching, the 0-to-2 page sequence, caps, and Scotiabank
+before and after adding its reviewed marker. One captured adapter returned
+a row that the Python finalizer then rejected. Verify both stages independently.
+Replay now checks recorded inventory and health wherever supplied.

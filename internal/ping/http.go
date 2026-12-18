@@ -150,6 +150,10 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 		}
 		req.Header.Set("User-Agent", "job-radar/1.0")
 		req.Header.Set("Accept", "application/json, text/html, application/xml;q=0.9, */*;q=0.8")
+		if s.Target.Family() == "sap_successfactors" {
+			req.Header.Set("User-Agent", "Mozilla/5.0")
+			req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		}
 		if data != nil {
 			req.Header.Set("Content-Type", "application/json")
 			if _, ok := data.(url.Values); ok {
@@ -265,6 +269,16 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 				pause = 100 * time.Millisecond
 			}
 			if e = s.wait(s.ctx, pause); e != nil {
+				return r, e
+			}
+			continue
+		}
+		if s.Target.Family() == "sap_successfactors" && method == "GET" && r.status != 429 && r.header.Get("Retry-After") == "" {
+			if attempt > 0 {
+				return r, errTransient
+			}
+			attempt++
+			if e = s.wait(s.ctx, 500*time.Millisecond); e != nil {
 				return r, e
 			}
 			continue

@@ -282,6 +282,9 @@ func (r *Result) finalize(err error) {
 		code = err.Error()
 		switch err {
 		case errLimit:
+			if codeBefore := r.check(len(r.Inventory), len(r.Jobs), r.Unreadable, r.RejectedItems); codeBefore == totalMissing {
+				code = codeBefore
+			}
 			r.Limited = true
 		case errMutation:
 			r.Changed = true
