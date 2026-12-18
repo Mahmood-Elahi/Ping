@@ -164,6 +164,8 @@ class DashboardSyncRecovery:
                secrets: tuple[str, ...] = ()) -> None:
         scan_id = snapshot["plan"]["scan_id"]
         digest, compressed = encode_snapshot(snapshot, secrets=secrets)
+        # Reject invalid plans before acquiring the single active upload slot.
+        decode_snapshot(compressed, digest, scan_id=scan_id, identity=snapshot["identity"])
         chunks = [compressed[offset:offset + CHUNK_BYTES]
                   for offset in range(0, len(compressed), CHUNK_BYTES)]
         if not re.fullmatch(r"[0-9]{1,20}", workflow_run):
@@ -184,7 +186,8 @@ class DashboardSyncRecovery:
                 "payload": base64.b64encode(payload).decode("ascii"),
             }).select("chunk_number"))
         stored = self._load_chunks(scan_id, len(chunks))
-        decode_snapshot(stored, digest, scan_id=scan_id, identity=snapshot["identity"])
+        if stored != compressed:
+            raise SyncRecoveryError("Frozen synchronization input checksum mismatch")
         self._transition(scan_id, "uploading", {"status": "pending"})
 
     def _load_chunks(self, scan_id: str, count: int) -> bytes:

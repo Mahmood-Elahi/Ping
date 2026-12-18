@@ -414,6 +414,15 @@ class CompanyCareersScanner:
                     recovery_limit=WORKDAY_RECOVERY_SOURCES_PER_SCAN,
                     identity_blocked=identity_blocked or (),
                 )
+                recovery = {i for i, _ in recovery_plan.admitted} if recovery_plan else set()
+                for decision, entries in (
+                    ("adaptive" if adaptive_candidates else "selected", workday_targets),
+                    ("selected", indexed_targets), ("overflow", deferred), ("excluded", identity_blocked or ()),
+                ):
+                    for position, (i, target) in enumerate(entries, 1):
+                        state = self.cooldown_states.get(source_health_key(target), {})
+                        self.workday_telemetry.receipt("plan", i + 1, "admitted" if i in recovery else decision,
+                                                       position, state.get("cooldown_until"))
             except Exception:
                 # The existing queues can run without a telemetry report.
                 pass
@@ -577,6 +586,7 @@ class CompanyCareersScanner:
     ) -> CompanyScanResult:
         if self.workday_telemetry is not None:
             self.workday_telemetry.observe_acquisition("terminal", result, index)
+            self.workday_telemetry.terminal_receipt(result, index)
         if self.workday_telemetry is not None and result.target.platform == "workday":
             try:
                 self.workday_telemetry.result(result, self.cooldown_states)
@@ -677,9 +687,13 @@ class CompanyCareersScanner:
             adapter_session = (
                 self.session if self.session is not None else self._session_factory()
             )
-            if self.workday_telemetry is not None and isinstance(adapter_session, WorkdayListingSession):
+            if self.workday_telemetry is not None:
                 source = self.workday_telemetry.source(target)
-                if source is not None:
+                managed = isinstance(adapter_session, WorkdayListingSession)
+                self.workday_telemetry.receipt("invoke", source, managed or use_browser_batch)
+                if use_browser_batch:
+                    browser_batch.dispatch = lambda: self.workday_telemetry.receipt("dispatch", source, "browser")
+                elif managed and source is not None:
                     adapter_session.telemetry = self.workday_telemetry
                     adapter_session.telemetry_source = source
             clear_source_scan_metadata(adapter_session)
@@ -698,6 +712,8 @@ class CompanyCareersScanner:
             if not isinstance(adapter_output, AdapterResult):
                 raise AdapterError("AdapterResult must contain explicit scan observations")
             for job in adapter_output.jobs:
+                if not job.title.strip():
+                    raise AdapterError("Malformed record with missing job title")
                 job.source_scope = target.source_scope
             fetched_jobs = self._dedupe(adapter_output.jobs)
             scan_metadata = SourceScanMetadata.from_value(adapter_output.scan)
@@ -967,6 +983,7 @@ class CompanyCareersScanner:
         finally:
             if self.workday_telemetry is not None and isinstance(adapter_session, WorkdayListingSession):
                 adapter_session.acquisition_observer = None
+                adapter_session.telemetry = adapter_session.telemetry_source = None
             if close_adapter_session and adapter_session is not None:
                 close = getattr(adapter_session, "close", None)
                 if callable(close):
