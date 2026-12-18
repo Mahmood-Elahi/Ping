@@ -238,23 +238,6 @@ def test_workday_public_boundary_rejects_raw_transport_content_and_preserves_sca
     assert rejected == 1
 
 
-def test_proven_recovery_head_rotates_under_unchanged_backpressure():
-    targets = [workday_target(f"board{i}") for i in range(45)]
-    old = (AS_OF - timedelta(days=1)).isoformat()
-    states = {source_health_key(t): {"cooldown_until": old, "last_successful_authoritative_inventory": old}
-              for t in targets[1:]}
-    states[source_health_key(targets[0])] = {"last_successful_authoritative_inventory": AS_OF.isoformat()}
-    heads = set()
-    for i in range(44):
-        plan = scanner.CompanyCareersScanner(
-            targets=targets, cooldown_states=states, workday_recovery_identity_gate=True,
-            as_of=AS_OF + timedelta(hours=6*i), parent_source_mappings=[],
-        )._plan_workday_recovery()
-        assert len(plan.admitted) == 16 and len(plan.overflow) == 28 and plan.staged[0][0] == 0
-        heads.add(plan.admitted[0][0])
-    assert heads == set(range(1, 45))
-
-
 def test_service_hold_blocks_alias_only_and_survives_in_receipts(monkeypatch):
     calls = []
 

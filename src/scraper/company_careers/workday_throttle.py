@@ -133,9 +133,6 @@ class WorkdayListingSession(requests.Session):
         self.acquisition_observer = None
         self.listing_posts_dispatched = 0
 
-    def remaining_listing_posts(self):
-        return None
-
     @staticmethod
     def _listing_host(request):
         url = urlsplit(request.url)
