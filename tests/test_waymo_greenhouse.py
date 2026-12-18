@@ -47,7 +47,9 @@ class StreamingSession:
         self.last_final_url = url
         if not self.responses:
             raise AssertionError(f"Unexpected GET: {url}")
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        response.url = url
+        return response
 
     def close(self):
         pass

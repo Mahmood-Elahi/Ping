@@ -40,6 +40,7 @@ def successful_result() -> CompanyScanResult:
     return CompanyScanResult(
         target=target(),
         status=CoverageStatus.FETCHED,
+        source_identity_status="validated",
         scan_complete=True,
         scan_state="complete",
         source_health_code="healthy",

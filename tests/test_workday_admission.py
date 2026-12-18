@@ -517,3 +517,25 @@ def test_unused_recovery_reserve_is_returned_to_warm_boards_before_other_probes(
     results = [result for kind, (_, result) in (item for item in messages if item[0] == "result")]
     assert len(results) == 3 and all(result.authoritative_for_absence for result in results)
     assert policy.posts == 3 and policy.probe_posts == 1
+
+
+def test_measured_dominant_board_and_bounded_early_turn_both_fit():
+    keys = [source_health_key(workday_target(name)) for name in ("large", "small")]
+    profile = WorkdayAdmissionProfile(
+        1, dict(zip(keys, (107, 1))), 1, lane_posts=392, probe_posts=16,
+        historical_post_floors={keys[0]: 352},
+    )
+    states = {keys[0]: {"last_successful_authoritative_inventory": AS_OF.isoformat()}}
+    policy = admission(profile, Clock())
+    queue = candidates(["large", "small"], profile, states)
+    probe, incumbent = policy.reserve_recovery_capacity(queue, states, AS_OF)
+    assert incumbent.expected_posts == 352 and probe.tier == "recovery"
+    policy.start_source(probe, states, AS_OF)
+    policy.admit(probe.host)
+    with pytest.raises(WorkdayLaneStopped, match="probe_budget"):
+        policy.admit(probe.host)
+    policy.release_recovery_reserve()
+    policy.start_source(incumbent, states, AS_OF)
+    for _ in range(352):
+        policy.admit(incumbent.host)
+    assert policy.posts == 353 and policy.remaining_posts() == 39

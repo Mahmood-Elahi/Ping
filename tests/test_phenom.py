@@ -161,6 +161,7 @@ def html_response(
     page_name="search-results",
     base_domain="https://careers.example.com",
     ddo_overrides=None,
+    offset=0,
 ):
     config = {
         "widgetApiEndpoint": "https://careers.example.com/widgets",
@@ -183,7 +184,8 @@ def html_response(
         + json.dumps(config)
         + "; phApp.ddo = "
         + json.dumps(ddo)
-        + "; phApp.sessionParams = {\"from\":\"0\"}; /*--&gt;*/</script></head></html>"
+        + "; phApp.sessionParams = " + json.dumps({"from": str(offset)}, separators=(",", ":"))
+        + "; /*--&gt;*/</script></head></html>"
     )
     return FakeResponse(text)
 
@@ -323,7 +325,7 @@ class PhenomAdapterTests(unittest.TestCase):
         first = [job(index) for index in range(1, 11)]
         second = [job(index) for index in range(11, 16)]
         jobs, session = self.fetch(
-            [html_response(page(first, total=15)), html_response(page(second, total=15))]
+            [html_response(page(first, total=15)), html_response(page(second, total=15), offset=10)]
         )
         self.assertEqual(len(jobs), 15)
         self.assertEqual([call[1]["params"] for call in session.calls], [{}, {"from": "10", "s": "1"}])
@@ -335,7 +337,7 @@ class PhenomAdapterTests(unittest.TestCase):
         postings[24].update(reqId="20646", jobId="20646")
         postings[28].update(reqId="20626", jobId="20626")
         responses = [
-            html_response(page(postings[offset : offset + 10], total=71))
+            html_response(page(postings[offset : offset + 10], total=71), offset=offset)
             for offset in range(0, 71, 10)
         ]
 
@@ -369,8 +371,8 @@ class PhenomAdapterTests(unittest.TestCase):
         adaptive_jobs, adaptive_session = self.fetch(
             [
                 html_response(page(first, total=30)),
-                html_response(page([job(index) for index in range(11, 21)], total=30)),
-                html_response(page([job(index) for index in range(21, 31)], total=30)),
+                html_response(page([job(index) for index in range(11, 21)], total=30), offset=10),
+                html_response(page([job(index) for index in range(21, 31)], total=30), offset=20),
             ],
             max_pages=1,
             max_jobs=100,
@@ -404,9 +406,9 @@ class PhenomAdapterTests(unittest.TestCase):
         inconsistent_session = FakeSession(
             [
                 html_response(page(first, total=20)),
-                html_response(page(second, total=21)),
+                html_response(page(second, total=21), offset=10),
                 html_response(page(first, total=20)),
-                html_response(page(second, total=21)),
+                html_response(page(second, total=21), offset=10),
             ]
         )
         with patch.object(phenom.time, "sleep", return_value=None):
@@ -430,7 +432,7 @@ class PhenomAdapterTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected):
                 jobs, session = self.fetch(
-                    [html_response(page(first, total=30)), html_response(page(second, total=30))]
+                    [html_response(page(first, total=30)), html_response(page(second, total=30), offset=10)]
                 )
                 self.assertEqual(len(jobs), 10)
                 self.assertEqual(session.phenom_pagination["stop_reason"], expected)
@@ -441,8 +443,8 @@ class PhenomAdapterTests(unittest.TestCase):
         clean_first = [job(index) for index in range(21, 31)]
         clean_last = [job(index) for index in range(31, 41)]
         session = FakeSession([
-            html_response(page(rows, total=20))
-            for rows in (first, overlapping, clean_first, clean_last)
+            html_response(page(rows, total=20), offset=i % 2 * 10)
+            for i, rows in enumerate((first, overlapping, clean_first, clean_last))
         ])
         with patch.object(phenom.time, "sleep", return_value=None):
             report = CompanyCareersScanner(
@@ -460,7 +462,7 @@ class PhenomAdapterTests(unittest.TestCase):
     def test_total_changes_keep_both_attempts_numeric_boundary(self):
         jobs = [job(index) for index in range(1, 11)]
         session = FakeSession([
-            html_response(page(jobs, total=total)) for total in (20, 21, 30, 31)
+            html_response(page(jobs, total=total), offset=i % 2 * 10) for i, total in enumerate((20, 21, 30, 31))
         ])
         with patch.object(phenom.time, "sleep", return_value=None):
             result, = CompanyCareersScanner(
@@ -483,7 +485,7 @@ class PhenomAdapterTests(unittest.TestCase):
     def test_maximum_pages_results_and_configuration_are_enforced(self):
         responses = [
             html_response(
-                page([job(p * 10 + i) for i in range(1, 11)], total=20_001)
+                page([job(p * 10 + i) for i in range(1, 11)], total=20_001), offset=p * 10
             )
             for p in range(5)
         ]
@@ -494,15 +496,24 @@ class PhenomAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(AdapterError, "max_pages cannot exceed"):
             phenom.fetch_jobs(FakeSession([]), target(max_pages=phenom.MAX_PAGES + 1))
 
-    def test_network_and_rate_limit_retries_are_bounded_and_respect_retry_after(self):
-        for first in (
-            requests.Timeout("timed out"),
-            FakeResponse("", 429, headers={"Retry-After": "0"}),
-        ):
-            with self.subTest(first=first):
-                jobs, session = self.fetch([first, html_response(page([], total=0))])
-                self.assertEqual(jobs, [])
-                self.assertEqual(len(session.calls), 2)
+    def test_timeout_retries_but_pressure_stops(self):
+        jobs, session = self.fetch([requests.Timeout("timed out"), html_response(page([], total=0))])
+        self.assertEqual(jobs, [])
+        self.assertEqual(len(session.calls), 2)
+        for status in (200, 429, 503):
+            first = FakeResponse("", status, headers={"Retry-After": "60"})
+            session = FakeSession([first])
+            with self.assertRaises(AdapterError):
+                phenom.fetch_jobs(session, target())
+            self.assertEqual(len(session.calls), 1)
+
+    def test_wrong_echo_and_terminal_contradictions_stop(self):
+        first = html_response(page([job(i) for i in range(10)], total=11))
+        for last in [html_response(page([job(11)], total=11)),
+                     html_response(page([job(11), job(12)], total=11), offset=10),
+                     html_response(dict(page([job(11)], total=11), hasMore=True), offset=10)]:
+            with self.assertRaises(AdapterError):
+                self.fetch([first, last])
 
     def test_nonretry_client_authentication_and_invalid_endpoint_failures(self):
         cases = [

@@ -409,8 +409,8 @@ class EightfoldAdapterTests(unittest.TestCase):
             eightfold.fetch_jobs(session, target(max_pages=eightfold.MAX_PAGES + 1))
         self.assertEqual(session.calls, [])
 
-    def test_retryable_network_and_rate_limit_failures_are_bounded(self):
-        for first in (requests.Timeout("timed out"), FakeResponse(None, 429)):
+    def test_retryable_network_and_server_failures_are_bounded(self):
+        for first in (requests.Timeout("timed out"), FakeResponse(None, 503)):
             with self.subTest(first=first):
                 jobs, session = self.fetch([first, FakeResponse(payload([], count=0))])
                 self.assertEqual(jobs, [])

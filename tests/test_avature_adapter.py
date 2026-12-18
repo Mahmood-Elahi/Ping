@@ -3,6 +3,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
+import requests
+
 from src.scraper.company_careers.adapters import avature
 from src.scraper.company_careers.models import AdapterError, CompanyTarget
 
@@ -12,7 +14,6 @@ class Response:
         self.text = text
         self.status_code = status
         self.headers = {"content-type": content_type}
-        self.url = "https://jobs.example.com/search"
 
 
 class Session:
@@ -22,7 +23,9 @@ class Session:
 
     def get(self, url, **kwargs):
         self.calls.append((url, kwargs))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        response.url = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
+        return response
 
 
 def target(**overrides):

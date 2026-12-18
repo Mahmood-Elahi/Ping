@@ -39,6 +39,8 @@ MAX_COMPANY_NAME_LENGTH = 120
 STAGE_LABELS = {
     "configuration": "Configuration",
     "supabase_initialization": "Supabase initialization",
+    "journal_check": "Synchronization journal check",
+    "journal_freeze": "Synchronization journal freeze",
     "lifecycle_state_retrieval": "Lifecycle-state retrieval",
     "google_sheets_initialization": "Google Sheets initialization",
     "company_scanning": "Company scanning",
@@ -710,7 +712,7 @@ def _validate_workday_event(event_type: str, event: dict[str, Any]) -> dict[str,
         event["retry_after_seconds"] = round(delay, 3)
     elif event["retry_after"] not in ("missing", "invalid", "out_of_range") or delay is not None:
         return None
-    if status != 429 and event["cooldown_until"] is not None:
+    if status not in {429, 503} and event["cooldown_until"] is not None:
         return None
     return event
 
@@ -1062,6 +1064,7 @@ class PublicCIReporter:
 
     def __init__(self, path: Path | None):
         self.path = path
+        self.receipts = None
         self._lock = threading.Lock()
         self._reported_sources: set[tuple[str, str]] = set()
 
@@ -1072,13 +1075,21 @@ class PublicCIReporter:
 
     @property
     def enabled(self) -> bool:
-        return self.path is not None
+        return self.path is not None or self.receipts is not None
 
     def emit(self, event_type: str, **fields: Any) -> bool:
-        if self.path is None:
+        if self.path is None and self.receipts is None:
             return False
         event = validate_public_event({"v": REPORT_VERSION, "type": event_type, **fields})
         if event is None:
+            return False
+        if self.receipts is not None:
+            try:
+                self.receipts.public(event)
+            except Exception:
+                # A receipt gap must not suppress the existing report.
+                pass
+        if self.path is None:
             return False
         payload = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         if len(payload) > MAX_EVENT_BYTES:

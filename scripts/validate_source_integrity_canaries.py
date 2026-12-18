@@ -692,6 +692,8 @@ def _incomplete_outcome(metadata: dict[str, Any]) -> str:
     code = str(metadata.get("source_health_code") or "")
     if code == "source_migration_suspected":
         return "MIGRATION_SUSPECTED"
+    if code == "identity_failure":
+        return "FAIL_IDENTITY"
     if (
         metadata.get("endpoint_variant") == "source_jobs_v1"
         and code in {"pagination_unproven", "authoritative_total_not_reached"}

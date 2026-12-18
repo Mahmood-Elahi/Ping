@@ -21,7 +21,7 @@ from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry
 
 class _LaneTelemetry(WorkdayTelemetry):
     def __init__(self, send, admission):
-        super().__init__(self._observe)
+        super().__init__(self._observe, lambda *facts: send(("receipt", facts)))
         self.send = send
         self.admission = admission
 
@@ -57,6 +57,9 @@ def _run_isolated_lane(pipe, deadline, *, candidates, profile, states, as_of, ti
     remaining = deque(candidates)
     deferred_warm = []
     with pipe:
+        for position, item in enumerate(candidates, 1):
+            state = states.get(item.source_key, {})
+            telemetry.receipt("plan", item.index + 1, item.tier, position, state.get("cooldown_until"))
         while remaining:
             candidate = remaining.popleft()
             posts_before = admission.posts
@@ -208,6 +211,9 @@ class WorkdayLane:
                     index, result = payload
                     received.add(index)
                     yield index, result
+                elif kind == "receipt":
+                    if telemetry is not None:
+                        telemetry.receipt(*payload)
                 elif kind == "post_started":
                     pending = payload
                 elif kind == "provider_hold":

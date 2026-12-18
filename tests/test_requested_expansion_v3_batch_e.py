@@ -33,7 +33,10 @@ class Session:
 
     def get(self, url: str, **kwargs: object) -> Response:
         self.calls.append((url, dict(kwargs)))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if response.url in {"https://example.test", "https://jobs.example.test"}:
+            response.url = url
+        return response
 
 
 class RequestedExpansionV3BatchEAdapterTests(unittest.TestCase):

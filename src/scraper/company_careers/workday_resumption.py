@@ -248,8 +248,12 @@ class ResumptionThrottle(WorkdayThrottle):
                 elif kind == "post_started":
                     observed_posts += 1
                     pending = _PostObservation(target, telemetry, data)
+                    if telemetry is not None:
+                        telemetry.receipt("dispatch", source, "listing")
                 elif kind == "headers":
                     status, hint, _, retry_at = data
+                    if telemetry is not None:
+                        telemetry.receipt("response", source, status)
                     additional_429 |= status == 429
                     restricted |= status != 429 and (status != 200 or hint)
                     if retry_at is not None:
@@ -261,6 +265,7 @@ class ResumptionThrottle(WorkdayThrottle):
                         # optional transport-start observation was lost.
                         observed_posts += 1
                         if telemetry is not None:
+                            telemetry.receipt("dispatch", source, "listing")
                             telemetry.observe_acquisition("post", target, status, False, False)
                 elif kind == "request_finished" and pending is not None:
                     pending.finish(*data)

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from threading import Event
 from typing import Any, Mapping
 from urllib.parse import parse_qs, parse_qsl, urlparse, urlunparse
 
 import requests
 
-from src.scraper.company_careers.adapters import retryable_detail_error
+from src.scraper.company_careers.adapters import provider_hold, retryable_detail_error
 
 from src.scraper.company_careers.bounded_get_retry import BoundedGetRetry
 from src.scraper.company_careers.mutable_collection import (
@@ -21,6 +22,8 @@ from src.scraper.company_careers.incremental import (
     IncrementalCapability,
     IncrementalPolicy,
 )
+from src.scraper.company_careers.source_health import record_listing_route
+from src.scraper.company_careers.listing_completion import check_atomic_collection
 from src.scraper.company_careers.models import (
     ADAPTER_SAFETY_BUDGET_DEFAULTS,
     AdapterError,
@@ -70,12 +73,35 @@ def _secure_apply_url(value: object) -> str:
     return str(value or "")
 
 
+class _BoardHeld(AdapterError):
+    """No further requests to this provider during the current scan."""
+
+
+class _BoardTransport(BoundedGetRetry):
+    """Share the provider stop signal across workers, including bounded retries."""
+
+    def __init__(self, session, hold):
+        super().__init__(session)
+        self.hold = hold
+
+    def get_once(self, url, **kwargs):
+        if self.hold.is_set():
+            raise _BoardHeld("Greenhouse request held by provider backpressure")
+        response = self.session.get(url, allow_redirects=False, **kwargs)
+        if provider_hold(response):
+            self.hold.set()
+            if hasattr(response, "close"):
+                response.close()
+            raise _BoardHeld(f"Greenhouse HTTP {response.status_code} provider hold")
+        return response
+
+
 @explicit_adapter_result
 def fetch_jobs(
-    session: requests.Session, target: CompanyTarget, timeout: int = 20
+    session: requests.Session, target: CompanyTarget, timeout: int = 20, *, hold: Event | None = None
 ) -> AdapterResult:
     """Fetch a compact board index and enrich at most 20 postings."""
-    transport = BoundedGetRetry(session)
+    transport = _BoardTransport(session, hold or Event())
     return fetch_with_mutation_restart(
         session,
         lambda: _fetch_traversal(session, target, timeout, transport, detect_stale_listing=True),
@@ -115,8 +141,8 @@ def _fetch_jobs(
     transport: BoundedGetRetry,
     detect_stale_listing: bool,
 ) -> AdapterResult:
-    if not target.slug:
-        raise AdapterError("Greenhouse target is missing slug")
+    if not target.slug or not re.fullmatch(r"[a-zA-Z0-9_-]+", target.slug):
+        raise AdapterError("Greenhouse target is missing slug or has an invalid board route")
     if not 1 <= int(target.max_jobs) <= MAX_RESULTS:
         raise AdapterError(f"Greenhouse max_jobs cannot exceed {MAX_RESULTS}")
     if not 1 <= int(target.max_response_bytes) <= MAX_RESPONSE_BYTES:
@@ -146,12 +172,12 @@ def _fetch_jobs(
     base_url = f"https://boards-api.greenhouse.io/v1/boards/{target.slug}"
     metadata["pages_requested"] = 1
     data, listing_bytes, listing_streamed = _get_json(
-        transport,
+        transport.get,
         f"{base_url}/jobs",
         timeout,
         int(target.max_response_bytes),
         target.slug,
-        "response",
+        "response", listing_metadata=metadata,
     )
     if not isinstance(data, Mapping) or not isinstance(data.get("jobs"), list):
         raise AdapterError("Greenhouse response is missing its stable job_id collection")
@@ -167,7 +193,7 @@ def _fetch_jobs(
     expanded_listing = not listing_streamed
     if allowed_departments and not expanded_listing:
         department_data, department_bytes, _ = _get_json(
-            session,
+            transport.get_once,
             f"{base_url}/departments",
             timeout,
             int(target.max_response_bytes),
@@ -212,7 +238,7 @@ def _fetch_jobs(
                 "its configured path/query contract"
             )
         metadata.update(
-            source_identity_status="validated",
+            source_identity_status="validated" if metadata.get("host_remained_approved") else "unproven",
             source_identity_diagnostic=source_identity_diagnostic,
         )
     metadata["pages_completed"] = 1
@@ -238,9 +264,11 @@ def _fetch_jobs(
     detail_candidate_ids = {
         summary.job_id
         for _item, summary in detail_priority[:MAX_DETAIL_REQUESTS]
+        if not target.selective_detail_enrichment or student_job_signals(summary)["matching_rule"]
     }
     jobs: list[JobRecord] = []
     item_failures: list[ItemFailure] = []
+    held = False
     detail_requests = 0
     detail_bytes = 0
     for item, summary in selected_summaries:
@@ -251,7 +279,7 @@ def _fetch_jobs(
             requests_fetched += 1
             try:
                 detail, response_bytes, _ = _get_json(
-                    transport,
+                    transport.get,
                     f"{base_url}/jobs/{summary.job_id}",
                     timeout,
                     detail_limit,
@@ -272,7 +300,10 @@ def _fetch_jobs(
                 jobs.append(summary)
                 continue
             except AdapterError as exc:
-                if (
+                if isinstance(exc, _BoardHeld):
+                    held = True
+                    detail_candidate_ids.clear()
+                elif (
                     detect_stale_listing
                     and isinstance(exc, _GreenhouseHTTPError)
                     and exc.status in {404, 410}
@@ -347,6 +378,9 @@ def _fetch_jobs(
             _retain_greenhouse_listing(summary, target)
             jobs.append(summary)
 
+    stop_reason = "maximum_results_reached" if safety_limit_reached else "complete_collection_response"
+    if held:
+        stop_reason = "rate_limited"
     setattr(
         session,
         "greenhouse_pagination",
@@ -363,11 +397,7 @@ def _fetch_jobs(
             "job_attribution_field": target.job_attribution_field,
             "attribution_filtered": attribution_filtered,
             "zero_job_contract": not data["jobs"],
-            "stop_reason": (
-                "maximum_results_reached"
-                if safety_limit_reached
-                else "complete_collection_response"
-            ),
+            "stop_reason": stop_reason,
             "listing_requests": 1,
             "department_requests": int(bool(allowed_departments) and not expanded_listing),
             "detail_requests": detail_requests,
@@ -379,18 +409,10 @@ def _fetch_jobs(
         },
     )
     metadata.update(
-        scan_complete=not safety_limit_reached,
-        scan_completeness_reason=(
-            "safety_limit_reached"
-            if safety_limit_reached
-            else "complete_collection_response"
-        ),
+        scan_complete=not (held or safety_limit_reached),
+        scan_completeness_reason="safety_limit_reached" if safety_limit_reached else stop_reason,
         total_available=len(summaries),
-        stop_reason=(
-            "maximum_results_reached"
-            if safety_limit_reached
-            else "complete_collection_response"
-        ),
+        stop_reason=stop_reason,
         safety_limit_reached=safety_limit_reached,
     )
     return AdapterResult(
@@ -429,15 +451,16 @@ def _has_exact_attribution(
 
 
 def _get_json(
-    session: requests.Session,
+    get,
     url: str,
     timeout: int,
     byte_limit: int,
     slug: str,
     label: str,
+    listing_metadata: SourceScanMetadata | None = None,
 ) -> tuple[Any, int, bool]:
     """Read one JSON response without consuming more than its byte budget."""
-    response = session.get(url, headers=HEADERS, timeout=timeout, stream=True)
+    response = get(url, headers=HEADERS, timeout=timeout, stream=True)
     _validate_response_identity(response, url)
     if response.status_code != 200:
         close = getattr(response, "close", None)
@@ -445,6 +468,8 @@ def _get_json(
             close()
         raise _GreenhouseHTTPError(response.status_code, slug)
 
+    if listing_metadata is not None:
+        record_listing_route(listing_metadata, response, url)
     iter_content = getattr(response, "iter_content", None)
     if callable(iter_content):
         body = bytearray()
@@ -461,7 +486,7 @@ def _get_json(
                 close()
         try:
             value = json.loads(bytes(body))
-            _reject_hidden_continuation(value)
+            _check_collection(value, listing_metadata)
             return value, len(body), True
         except (TypeError, ValueError, UnicodeError) as exc:
             raise AdapterError(f"Greenhouse {label} is malformed JSON: {exc}") from exc
@@ -473,7 +498,7 @@ def _get_json(
             raise AdapterError(f"Greenhouse {label} exceeded the byte limit")
         try:
             value = response.json()
-            _reject_hidden_continuation(value)
+            _check_collection(value, listing_metadata)
             return value, len(body), False
         except (TypeError, ValueError) as exc:
             raise AdapterError(f"Greenhouse {label} is malformed JSON: {exc}") from exc
@@ -484,7 +509,7 @@ def _get_json(
         raise AdapterError(f"Greenhouse {label} exceeded the byte limit")
     try:
         value = response.json()
-        _reject_hidden_continuation(value)
+        _check_collection(value, listing_metadata)
         return value, encoded_size, False
     except (TypeError, ValueError) as exc:
         raise AdapterError(f"Greenhouse {label} is malformed JSON: {exc}") from exc
@@ -504,24 +529,11 @@ def _validate_response_identity(response: Any, requested_url: str) -> None:
         raise AdapterError("Greenhouse response violated the exact request identity")
 
 
-def _reject_hidden_continuation(value: Any) -> None:
-    """An atomic board response must not quietly introduce continuation state."""
-    if not isinstance(value, Mapping):
-        return
-    direct = ("next", "next_url", "next_cursor", "next_page")
-    if any(value.get(field) not in (None, "", False) for field in direct):
-        raise AdapterError("Greenhouse response exposed an unsupported continuation")
-    if value.get("has_more") is True:
-        raise AdapterError("Greenhouse response exposed an unsupported continuation")
-    pagination = value.get("pagination")
-    if isinstance(pagination, Mapping) and (
-        pagination.get("has_more") is True
-        or any(
-            pagination.get(field) not in (None, "", False)
-            for field in direct
-        )
-    ):
-        raise AdapterError("Greenhouse response exposed an unsupported continuation")
+def _check_collection(value, metadata):
+    size = None
+    if metadata is not None and isinstance(value, Mapping) and isinstance(value.get("jobs"), list):
+        size = len(value["jobs"])
+    check_atomic_collection(value, provider="Greenhouse", size=size, metadata=metadata)
 
 
 def _summary_identity(item: Any) -> tuple[str, str]:
@@ -529,7 +541,7 @@ def _summary_identity(item: Any) -> tuple[str, str]:
         raise AdapterError("Greenhouse job must be a JSON object")
     job_id = str(item.get("id") or "").strip()
     title = str(item.get("title") or "").strip()
-    if not job_id or not title:
+    if isinstance(item.get("id"), bool) or not job_id or not title:
         raise AdapterError("Greenhouse job is missing a stable ID or title")
     return job_id, title
 
@@ -772,6 +784,13 @@ def _listing_record(
         or parsed.password is not None
     ):
         raise AdapterError("Greenhouse canonical job URL is malformed")
+    if target.endpoint_variant != STRICT_BOARD_VARIANT:
+        # Legacy custom domains without a reviewed mapping can supply
+        # positives, but cannot independently bind this board for absence.
+        allowed = target.allowed_apply_hosts or ["boards.greenhouse.io", "job-boards.greenhouse.io"]
+        if (hostname not in allowed or parsed.path != f"/{target.slug}/jobs/{job_id}"
+                or parsed.query or parsed.fragment):
+            metadata["source_identity_status"] = "unproven"
     if target.endpoint_variant == STRICT_BOARD_VARIANT:
         parts = [part for part in parsed.path.split("/") if part]
         query_parameter: str | None = None
