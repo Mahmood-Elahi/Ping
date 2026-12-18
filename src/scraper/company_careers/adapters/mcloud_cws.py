@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, unquote, urljoin, urlparse, urlunparse
 
 import requests
 
-from src.scraper.company_careers.adapters import static_html
+from src.scraper.company_careers.adapters import provider_hold, static_html
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -383,7 +383,7 @@ def _get(
         try:
             response = session.get(
                 url,
-                headers=dict(headers),
+                headers=dict(headers), allow_redirects=False,
                 timeout=timeout,
                 **({"params": dict(params)} if params is not None else {}),
             )
@@ -393,6 +393,8 @@ def _get(
             time.sleep(RETRY_DELAY_SECONDS)
             continue
         status = getattr(response, "status_code", None)
+        if provider_hold(response):
+            raise AdapterError(f"M-Cloud HTTP {status} provider hold")
         if status in TRANSIENT_STATUSES and attempt + 1 < MAX_ATTEMPTS:
             time.sleep(RETRY_DELAY_SECONDS)
             continue
@@ -402,6 +404,9 @@ def _get(
             raise AdapterError(f"M-Cloud endpoint access was blocked (HTTP {status})")
         if status != 200:
             raise AdapterError(f"M-Cloud HTTP {status}")
+        expected = requests.Request("GET", url, params=params).prepare().url
+        if getattr(response, "url", None) != expected or getattr(response, "history", ()):
+            raise AdapterError("M-Cloud response identity mismatch")
         return response
     raise AdapterError("M-Cloud request attempts exhausted")
 
