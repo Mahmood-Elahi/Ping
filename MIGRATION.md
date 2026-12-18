@@ -34,3 +34,15 @@ Offline examples cannot establish current provider health, private history, live
 permissions, or performance under actual rate limits. Do not enable scheduled collection
 on the strength of these tests. Keep the tag and use the original checkout for historical
 validators and benchmark reproduction.
+
+### Registry and authority checkpoint
+
+Both raw production and repaired student targets match all 533 scope keys, health keys
+and canonical effective target digests from the tag. Central finalization passes 95
+Python decision vectors and independent ownership/accounting tests. Nine exact
+identity vectors and six HTML normalizations match. A second instrumented copy of the
+public suite passed all 3,429 tests. Its mock sessions supplied the provider corpus
+(72 positive, 21 empty, 30 invalid), supplemented by Apple, ClearCompany and browser
+examples using tagged test helpers. No private responses are used. Provider replay is
+still pending. Fake response URLs in these tests may be generic or missing, unlike real
+HTTP responses. Verify request routes separately and retain explicit redirect tests.
