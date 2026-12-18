@@ -1,6 +1,12 @@
 package ping
 
 var adapters = map[string]adapter{
+	"source_xml":       sourceXML,
+	"first_party_json": bytedance, "hawksearch_v2": hawksearch,
+	"shopify": shopify,
+	"meta":    meta,
+	"amazon":  amazon, "google": google, "ibm_search": ibmSearch,
+	"atlassian": atlassian, "uber": uber,
 	"dayforce": dayforce,
 	"adp":      adp,
 	"beesite":  beesite, "ukg_pro": ukg, "mcloud_cws": mcloud, "cornerstone_csod": csod,
@@ -12,7 +18,7 @@ var adapters = map[string]adapter{
 
 func (s *scan) collect(fn adapter) {
 	p := s.Target.Family()
-	restart := contains(p, "greenhouse", "workday", "adp", "smartrecruiters", "sap_successfactors", "dayforce", "eightfold", "phenom", "static_html", "browser_rendered_html", "icims", "avature", "oracle_recruiting", "public_json", "mcloud_cws", "beesite", "talentbrew", "apple")
+	restart := contains(p, "first_party_json", "uber", "greenhouse", "workday", "adp", "smartrecruiters", "sap_successfactors", "dayforce", "eightfold", "phenom", "static_html", "browser_rendered_html", "icims", "avature", "oracle_recruiting", "public_json", "mcloud_cws", "beesite", "talentbrew", "apple")
 	partial := contains(p, "lever", "cornerstone_csod", "adp", "dayforce")
 	s.run(fn, restart, partial)
 }

@@ -23,14 +23,15 @@ import (
 type adapter func(*scan) error
 type scan struct {
 	*Result
-	ctx      context.Context
-	client   *http.Client
-	clock    func() time.Time
-	wait     func(context.Context, time.Duration) error
-	throttle *throttle
-	budget   int
-	retried  bool
-	emit     func(string, Object)
+	ctx        context.Context
+	client     *http.Client
+	clock      func() time.Time
+	wait       func(context.Context, time.Duration) error
+	throttle   *throttle
+	budget     int
+	retried    bool
+	retryAfter bool
+	emit       func(string, Object)
 }
 
 func delay(ctx context.Context, d time.Duration) error {
@@ -133,6 +134,8 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 	default:
 		body = []byte(compact(v))
 	}
+	attempt := 0
+	original := raw
 	for {
 		if s.ctx.Err() != nil {
 			return response{}, s.ctx.Err()
@@ -179,10 +182,20 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 		if e == nil {
 			r.status = res.StatusCode
 			r.header = res.Header
+			s.retryAfter = r.header.Get("Retry-After") != ""
 			s.HTTPStatus = r.status
 			s.emit("response", Object{"status": r.status, "host_sha256": digest(host(raw)), "retry_after": r.header.Get("Retry-After") != ""})
 			if wd && (r.status == 429 || r.status == 503) {
 				s.RetryAt = s.throttle.signal(host(raw), r.status, r.header.Get("Retry-After"), s.clock())
+			}
+			if r.status >= 300 && r.status < 400 && method == "GET" && original == s.Target.CareersURL && s.Target.Family() == "first_party_json" && s.Redirects < 3 {
+				next := absolute(raw, res.Header.Get("Location"))
+				if allowed(next, append([]string{host(original)}, s.Target.AllowedApplyHosts...)...) {
+					res.Body.Close()
+					s.Redirects++
+					raw = next
+					continue
+				}
 			}
 			if res.Request == nil || res.Request.URL.String() != raw || r.status >= 300 && r.status < 400 {
 				res.Body.Close()
@@ -234,10 +247,27 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			return r, blocked
 		}
 		transient := e != nil || r.status == 408 || r.status == 425 || r.status == 429 || r.status == 500 || r.status == 502 || r.status == 503 || r.status == 504
+		if s.Target.Family() == "source_xml" && r.status == 202 {
+			transient = true
+		}
 		if !transient {
 			return r, errSchema
 		}
-		if method != "GET" || s.retried || r.status == 429 || r.header.Get("Retry-After") != "" || s.Requests >= s.budget {
+		if s.Target.Family() == "first_party_json" || s.Target.Family() == "source_xml" {
+			if attempt > 0 || s.Requests >= s.budget || s.Target.Family() == "source_xml" && r.status == 429 {
+				return r, errTransient
+			}
+			attempt++
+			pause := 250 * time.Millisecond
+			if s.Target.Family() == "source_xml" {
+				pause = 100 * time.Millisecond
+			}
+			if e = s.wait(s.ctx, pause); e != nil {
+				return r, e
+			}
+			continue
+		}
+		if method != "GET" || s.Target.Family() == "meta" || s.retried || r.status == 429 || r.header.Get("Retry-After") != "" || s.Requests >= s.budget {
 			return r, errTransient
 		}
 		s.retried = true

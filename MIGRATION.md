@@ -69,3 +69,15 @@ request URL as response.url and retained the old mock health in the corpus.
 Identity checks bind both ADP variants, Dayforce site-info and the independent
 official employer evidence. Missing structured locations and transient details
 remain separate outcomes. Broader pagination and detail tests are pending.
+
+### Employer APIs, keyword search and legacy candidate feeds
+
+28 of 43 reviewed dispatch families now pass focused replay. Shopify checks both
+React Router and RoleBrowser hydration against the canonical listing, mount and
+visible role prefix. XML uses encoding/xml with direct-child fields, no directives
+or entity expansion, optional same-run official listing counts and continuation
+checks. ByteDance test responses used a literal body of "json" with a separate
+decoded payload. The replay stores the actual payload from the tagged helpers.
+Keyword exhaustion on Google, Amazon, IBM and Meta cannot prove employer scope.
+Exclude unverified IBM ownership at the scanner boundary. HawkSearch has no
+activation proof. No source or SQL file has been changed.
