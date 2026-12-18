@@ -31,6 +31,11 @@ def unique_strings(values: Iterable[Any]) -> list[str]:
     return result
 
 
+def provider_hold(response: Any) -> bool:
+    headers = getattr(response, "headers", {})
+    return response.status_code == 429 or "Retry-After" in headers or "retry-after" in headers
+
+
 def retryable_detail_error(exc: BaseException) -> bool:
     message = str(exc).casefold()
     return any(

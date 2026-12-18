@@ -289,9 +289,9 @@ def configure_student_targets(
         changes: dict[str, Any] = {}
         if target.platform in ROLE_QUERY_PLATFORMS:
             changes["search_terms"] = list(queries)
-        # Only columnized RMK reads this option. Changing unused table/tile
-        # fields would invalidate their exact reviewed source contracts.
-        if (
+        # Keep the full board inventory. Skip optional detail backfill for
+        # postings that cannot pass the listing-based student role filter.
+        if target.platform == "greenhouse" or (
             target.platform in SELECTIVE_DETAIL_ENRICHMENT_PLATFORMS
             and target.endpoint_variant == "rmk_columnized"
         ):

@@ -80,9 +80,10 @@ def _fetch_jobs_once(
 
     for page in range(1, listing_budget.hard_request_ceiling + 1):
         metadata["pages_requested"] += 1
+        params = {"page": page, "pagesize": PAGE_SIZE}
         response = session.get(
             SEARCH_API_URL,
-            params={"page": page, "pagesize": PAGE_SIZE},
+            params=params,
             headers=HEADERS,
             timeout=timeout,
         )
@@ -105,7 +106,7 @@ def _fetch_jobs_once(
             raise AdapterError(f"Uber Careers API returned malformed JSON: {exc}") from exc
 
         envelope = _job_envelope(payload, page)
-        record_listing_route(metadata, response, SEARCH_API_URL)
+        record_listing_route(metadata, response, SEARCH_API_URL, params=params)
         if envelope:
             rows, total, total_pages, page_size = envelope
             metadata["pages_completed"] += 1

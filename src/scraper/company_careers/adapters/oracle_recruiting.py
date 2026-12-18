@@ -100,9 +100,9 @@ def _fetch_jobs_once(
                 _mark_safety_limit(metadata, "maximum_results_reached")
                 break
             metadata["pages_requested"] += 1
-            response = _get_page(session, target, offset, timeout)
+            response, params = _get_page(session, target, offset, timeout)
             envelope = _parse_envelope(response, target, offset)
-            record_listing_route(metadata, response, target.endpoint_url)
+            record_listing_route(metadata, response, target.endpoint_url, params=params)
             metadata["pages_completed"] += 1
             page_jobs = envelope["requisitionList"]
             total = envelope["TotalJobsCount"]
@@ -273,7 +273,7 @@ def _get_page(
     target: CompanyTarget,
     offset: int,
     timeout: int,
-) -> Any:
+) -> tuple[Any, dict]:
     finder_parts = [
         f"siteNumber={target.site_number}",
         "facetsList=NONE",
@@ -317,7 +317,7 @@ def _get_page(
                 f"Oracle Recruiting HTTP {response.status_code} for {target.name} "
                 f"site={target.site_number} offset={offset}"
             )
-        return response
+        return response, params
     raise AdapterError(f"Oracle Recruiting request attempts exhausted for {target.name}")
 
 

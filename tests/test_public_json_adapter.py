@@ -388,3 +388,24 @@ class PublicJsonAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_aurora_exact_routing_and_apply_uuid_are_both_required():
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+
+    target = next(t for t in load_target_companies(apply_reliability_repairs=True)
+                  if t.name == "Aurora Innovation")
+    row = aurora_row()
+    row["applyLink"] = f"{target.careers_url}?ashby_jid={row['id']}"
+    payload = aurora_payload(row)
+    for url, data, expected in (
+        (target.endpoint_url, payload, True),
+        ("", payload, False),
+        (target.endpoint_url + "?team=1", payload, False),
+        (target.endpoint_url, dict(payload, hasMore=True), False),
+        (target.endpoint_url, aurora_payload(dict(row, applyLink=row["applyLink"] + "0")), False),
+    ):
+        result, = CompanyCareersScanner(
+            targets=[target], session=Session([Response(data, url=url)]), parent_source_mappings=[]
+        ).scan().results
+        assert result.authoritative_for_absence == expected

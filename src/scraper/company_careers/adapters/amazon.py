@@ -126,18 +126,19 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
             offset = page * 100
             metadata["pages_requested"] += 1
             term_state["pages_requested"] = int(term_state["pages_requested"]) + 1
+            params = {
+                "base_query": term,
+                "result_limit": 100,
+                "offset": offset,
+                "sort": "recent",
+            }
             response = transport.get(
                 base_url,
-                params={
-                    "base_query": term,
-                    "result_limit": 100,
-                    "offset": offset,
-                    "sort": "recent",
-                },
+                params=params,
                 headers=HEADERS,
                 timeout=timeout,
             )
-            record_listing_route(metadata, response, base_url)
+            record_listing_route(metadata, response, base_url, params=params)
             # The configured query set is not an all-employer inventory.
             metadata["scope_unproven"] = True
             if response.status_code != 200:

@@ -39,7 +39,7 @@ class FakeSession:
         if not self.responses:
             raise AssertionError("Unexpected live network request")
         response = self.responses.pop(0)
-        response.url = response.url or url
+        response.url = response.url or requests.Request("GET", url, params=kwargs.get("params")).prepare().url
         return response
 
 

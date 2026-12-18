@@ -10,6 +10,7 @@ from urllib.parse import urlencode, urlparse, urlunparse
 import requests
 from lxml import html
 
+from src.scraper.company_careers.adapters import provider_hold
 from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
@@ -366,13 +367,15 @@ def _validate_official_identity(
 def _get(session: requests.Session, url: str, timeout: int) -> Any:
     for attempt in range(MAX_ATTEMPTS):
         try:
-            response = session.get(url, headers=HEADERS, timeout=timeout)
+            response = session.get(url, headers=HEADERS, timeout=timeout, allow_redirects=False)
         except requests.RequestException:
             if attempt + 1 >= MAX_ATTEMPTS:
                 raise
             time.sleep(RETRY_DELAY_SECONDS)
             continue
         status = getattr(response, "status_code", None)
+        if provider_hold(response):
+            raise AdapterError(f"Lever HTTP {status} provider hold")
         if status in TRANSIENT_STATUSES and attempt + 1 < MAX_ATTEMPTS:
             time.sleep(RETRY_DELAY_SECONDS)
             continue

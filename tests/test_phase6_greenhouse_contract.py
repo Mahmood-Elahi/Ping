@@ -412,3 +412,48 @@ def test_listed_detail_404_requires_independent_replacement_inventory(removed):
     assert result.authoritative_for_absence == removed
     assert {item.item_id for item in result.inventory_items} == expected_ids
     assert session.calls[0] == session.calls[2]
+
+
+@pytest.mark.parametrize("status,headers", [(429, {}), (503, {"Retry-After": "90"})])
+def test_pressure_stops_detail_backfill_and_other_boards_without_absence(status, headers):
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+    from src.scraper.company_careers.source_cooldown import reconcile_source_health
+
+    pressure = Response({}, status=status)
+    pressure.headers = headers
+    first, second = target(), target(name="Other", slug="other")
+    session = Session([
+        Response({"jobs": [listing("1"), listing("2")]}), pressure,
+        Response({"jobs": [detail()]}),
+        Response({"jobs": [detail(absolute_url="https://job-boards.greenhouse.io/other/jobs/1")]}),
+    ])
+    scanner = CompanyCareersScanner(targets=[first, second], session=session, parent_source_mappings=[])
+    report = scanner.scan()
+    interrupted, deferred = report.results
+    assert pressure.closed and len(session.calls) == 2
+    assert {item.item_id for item in interrupted.inventory_items} == {"1", "2"}
+    assert interrupted.stop_reason == "rate_limited" and not interrupted.scan_complete
+    assert deferred.error_type == "rate_limit_backpressure"
+    assert not reconcile_source_health([deferred], {}, as_of=NOW)
+    assert report.authoritative_source_scopes() == ()
+    # There is no global switch or permanent disablement.
+    resumed = scanner.scan().results
+    assert len(resumed) == 2 and all(result.authoritative_for_absence for result in resumed)
+
+
+def test_student_enrichment_uses_listing_signals_and_retains_the_entire_inventory():
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+    from src.scraper.company_careers.student_roles import configure_student_targets
+    from src.scraper.company_careers.source_cooldown import source_health_key
+
+    original = target()
+    selected, = configure_student_targets([original])
+    assert source_health_key(original) == source_health_key(selected)
+    rows = [listing(str(i)) for i in range(1, 23)]
+    rows[20]["title"] = "Engineering Intern"
+    rows[21]["metadata"] = [{"name": "Job Type", "value": "Co-op"}]
+    session = Session([Response({"jobs": rows}), Response(detail("21")), Response(detail("22"))])
+    result, = CompanyCareersScanner(targets=[selected], session=session, parent_source_mappings=[]).scan().results
+    assert result.authoritative_for_absence and result.inventory_items_collected == 22
+    assert [url.rsplit("/", 1)[1] for url, _ in session.calls] == ["jobs", "21", "22"]
+    assert {j.job_id for j in result.normalized_jobs if j.description} == {"21", "22"}

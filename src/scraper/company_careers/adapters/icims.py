@@ -15,6 +15,8 @@ from urllib.parse import parse_qs, urljoin, urlparse, urlunparse
 import requests
 from lxml import html
 
+from src.scraper.company_careers.adapters import provider_hold
+from src.scraper.company_careers.bounded_get_retry import BoundedGetRetry
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -50,11 +52,8 @@ MAX_PAGES = 2
 MAX_RESULTS = 20
 MAX_PAGE_SIZE = 50
 MAX_TIMEOUT_SECONDS = 30
-MAX_ATTEMPTS = 2
-RETRY_DELAY_SECONDS = 0.5
 PAGE_DELAY_SECONDS = 0.2
 MAX_REJECTED_RECORD_DIAGNOSTICS = 5
-TRANSIENT_STATUSES = {408, 425, 429, 500, 502, 503, 504}
 HEADERS_JSON = {
     "Accept": "application/json",
     "User-Agent": "job-radar/1.0 (read-only public careers scan)",
@@ -77,12 +76,13 @@ def fetch_jobs(
 ) -> List[JobRecord]:
     """Return one internally consistent traversal, with one mutation restart."""
     page_budget = ListingPageBudget()
+    transport = BoundedGetRetry(session)
     return fetch_with_mutation_restart(
         session,
         lambda: _fetch_jobs_once(
-            session, target, timeout, page_budget, restart_on_mutation=True
+            session, target, timeout, page_budget, transport, restart_on_mutation=True
         ),
-        fetch_replacement=lambda: _fetch_jobs_once(session, target, timeout, page_budget),
+        fetch_replacement=lambda: _fetch_jobs_once(session, target, timeout, page_budget, transport),
     )
 
 
@@ -91,6 +91,7 @@ def _fetch_jobs_once(
     target: CompanyTarget,
     timeout: int,
     page_budget: ListingPageBudget,
+    transport: BoundedGetRetry,
     *,
     restart_on_mutation: bool = False,
 ) -> List[JobRecord]:
@@ -157,7 +158,7 @@ def _fetch_jobs_once(
             break
         params = _page_params(target, page_index)
         metadata["pages_requested"] += 1
-        response = _get_page(session, target, params, timeout)
+        response = _get_page(transport, target, params, timeout)
         items, total, zero_contract, has_more, listing_contract = _parse_page(
             response, target, page_index
         )
@@ -423,6 +424,11 @@ def _fetch_jobs_once(
             "explicit_next_page_exhausted",
         }:
             metadata["stop_reason"] = "terminal_reached_with_rejected_records"
+    elif target.endpoint_variant == LEGACY_HTML and not indexed_legacy_traversal:
+        metadata.update(
+            source_identity_status="unproven",
+            source_identity_diagnostic="The legacy iCIMS traversal did not preserve the configured scope and page indices",
+        )
     elif (
         target.endpoint_variant == JIBE_API
         and jobs
@@ -543,40 +549,38 @@ def _page_params(target: CompanyTarget, page_index: int) -> dict[str, str]:
 
 
 def _get_page(
-    session: requests.Session,
+    session: BoundedGetRetry,
     target: CompanyTarget,
     params: Mapping[str, str],
     timeout: int,
 ) -> Any:
     headers = HEADERS_JSON if target.endpoint_variant == JIBE_API else HEADERS_HTML
-    for attempt in range(MAX_ATTEMPTS):
-        try:
-            response = session.get(_endpoint(target), params=dict(params), headers=headers, timeout=timeout)
-        except requests.RequestException:
-            if attempt + 1 >= MAX_ATTEMPTS:
-                raise
-            time.sleep(RETRY_DELAY_SECONDS)
-            continue
-        status = getattr(response, "status_code", None)
-        if status in TRANSIENT_STATUSES and attempt + 1 < MAX_ATTEMPTS:
-            time.sleep(RETRY_DELAY_SECONDS)
-            continue
-        if status in {401, 407}:
-            raise AdapterError(f"iCIMS authentication required (HTTP {status})")
-        if status in {403, 429, 451}:
-            raise AdapterError(f"iCIMS endpoint access was blocked (HTTP {status})")
-        if status != 200:
-            raise AdapterError(f"iCIMS HTTP {status} for {target.name}")
-        requested = urlparse(_endpoint(target))
-        final = urlparse(str(getattr(response, "url", "") or _endpoint(target)))
-        if (
-            final.scheme != "https"
-            or not final.hostname
-            or final.hostname.casefold() != (requested.hostname or "").casefold()
-        ):
-            raise AdapterError("iCIMS response left the configured source host")
-        return response
-    raise AdapterError(f"iCIMS request attempts exhausted for {target.name}")
+    response = session.get(
+        _endpoint(target), params=dict(params), headers=headers, timeout=timeout, allow_redirects=False
+    )
+    status = response.status_code
+    if status in {401, 407}:
+        raise AdapterError(f"iCIMS authentication required (HTTP {status})")
+    if status in {403, 451} or provider_hold(response):
+        raise AdapterError(f"iCIMS endpoint access was blocked (HTTP {status})")
+    if status != 200:
+        raise AdapterError(f"iCIMS HTTP {status} for {target.name}")
+    requested = urlparse(_endpoint(target))
+    final = urlparse(str(getattr(response, "url", "") or ""))
+    if (
+        final.scheme != "https"
+        or not final.hostname
+        or final.hostname.casefold() != (requested.hostname or "").casefold()
+        or getattr(response, "history", ())
+    ):
+        raise AdapterError("iCIMS response left the configured source host")
+    # Legacy HTML has its own indexed route contract. Jibe and Radancy must
+    # return the exact requested listing, even when every row names the tenant.
+    if target.endpoint_variant != LEGACY_HTML:
+        expected = requests.Request("GET", _endpoint(target), params=params).prepare().url
+        if response.url != expected:
+            raise AdapterError("iCIMS listing response identity mismatch")
+    return response
 
 
 def _parse_page(

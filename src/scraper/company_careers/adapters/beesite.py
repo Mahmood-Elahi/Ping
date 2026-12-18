@@ -110,7 +110,7 @@ def fetch_jobs(
         metadata["pages_requested"] += 1
         response = _get(session, target, payload, timeout)
         items, total, zero_contract = _parse_response(response, target)
-        record_listing_route(metadata, response, target.endpoint_url)
+        record_listing_route(metadata, response, target.endpoint_url, params={"data": payload})
         metadata["pages_completed"] += 1
         if metadata["total_available"] is None:
             metadata["total_available"] = total
