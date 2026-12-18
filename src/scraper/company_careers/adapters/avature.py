@@ -150,7 +150,7 @@ def _fetch_jobs_once(
         params = _page_params(target, page_index, page_size, positions_seen)
         metadata["pages_requested"] += 1
         response = _get_page(session, target, params, timeout)
-        record_listing_route(metadata, response, target.search_url)
+        record_listing_route(metadata, response, target.search_url, params=params)
         items, total, zero_contract, has_more = _parse_page(
             response, target, page_index
         )

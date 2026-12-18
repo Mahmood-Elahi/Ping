@@ -61,9 +61,9 @@ def fetch_jobs(
 
     for page_index in range(listing_budget.hard_request_ceiling):
         metadata["pages_requested"] += 1
-        response = _get_page(session, endpoint, page_index, timeout)
+        response, params = _get_page(session, endpoint, page_index, timeout)
         payload = _parse_page(response, page_index)
-        record_listing_route(metadata, response, endpoint)
+        record_listing_route(metadata, response, endpoint, params=params)
         metadata["pages_completed"] += 1
         total = payload["totalCount"]
         if expected_total is None:
@@ -127,7 +127,7 @@ def _get_page(
     endpoint: str,
     page_index: int,
     timeout: int,
-) -> Any:
+) -> tuple[Any, dict]:
     params = {"pageIndex": page_index, "pageSize": PAGE_SIZE, "source": ""}
     headers = {"Accept": "application/json", "User-Agent": "job-radar/1.0"}
     for attempt in range(MAX_ATTEMPTS):
@@ -147,7 +147,7 @@ def _get_page(
             raise AdapterError(f"ClearCompany blocked response (HTTP {response.status_code})")
         if response.status_code != 200:
             raise AdapterError(f"ClearCompany HTTP {response.status_code}")
-        return response
+        return response, params
     raise AdapterError("ClearCompany request attempts exhausted")
 
 

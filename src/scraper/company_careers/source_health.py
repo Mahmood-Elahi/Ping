@@ -13,6 +13,8 @@ import re
 from typing import Any, MutableMapping, Sequence
 from urllib.parse import urlparse
 
+from requests import Request
+
 
 class SourceScanState(str, Enum):
     COMPLETE = "complete"
@@ -654,7 +656,7 @@ class SourceResponseAssessment:
     reason: str
 
 
-def record_listing_route(metadata, response, endpoint):
+def record_listing_route(metadata, response, endpoint, *, params=None):
     """Bind a reviewed listing to its actual HTTPS route on every page.
 
     Provider code still validates the tenant, scope and item contract. None of
@@ -663,7 +665,7 @@ def record_listing_route(metadata, response, endpoint):
     from src.scraper.company_careers.models import AdapterError
 
     final = getattr(response, "url", None)
-    requested = urlparse(str(endpoint))
+    requested = urlparse(Request("GET", endpoint, params=params).prepare().url)
     actual = urlparse(str(final or ""))
     if not final:
         metadata["host_remained_approved"] = False
@@ -672,8 +674,7 @@ def record_listing_route(metadata, response, endpoint):
     if (requested.scheme != "https" or not requested.hostname or requested.username is not None
             or (actual.scheme, actual.netloc, actual.path) !=
             (requested.scheme, requested.netloc, requested.path)
-            or (requested.query and actual.query != requested.query
-                and not actual.query.startswith(requested.query + "&"))
+            or actual.query != requested.query
             or actual.params != requested.params
             or getattr(response, "history", ()) or actual.fragment):
         metadata.update(host_remained_approved=False, source_identity_status="failed")

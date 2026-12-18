@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 import re
+from threading import Event
 from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence
 
 import requests
@@ -486,10 +487,11 @@ class CompanyCareersScanner:
                 )
                 results[index] = self._observe_result(result, index=index)
 
+        greenhouse_hold = Event()
         if self.max_workers == 1:
             scan_workday()
             for index, target in indexed_targets:
-                results[index] = scan_local_target(target)
+                results[index] = scan_local_target(target, greenhouse_hold=greenhouse_hold)
         else:
             browser_targets = [
                 pair for pair in indexed_targets
@@ -506,7 +508,7 @@ class CompanyCareersScanner:
             ) as executor:
                 workday_future = executor.submit(scan_workday) if workday_targets else None
                 futures: dict[Future[CompanyScanResult], int] = {
-                    executor.submit(scan_http_target, target): index
+                    executor.submit(scan_http_target, target, greenhouse_hold=greenhouse_hold): index
                     for index, target in worker_targets
                 }
                 # Playwright's sync API stays on the owning thread and reuses a
@@ -639,6 +641,7 @@ class CompanyCareersScanner:
         location_filter: Optional[LocationFilterFn],
         browser_batch: Optional[browser_rendered_html.BrowserBatch],
         browser_batch_error: Optional[Exception],
+        greenhouse_hold: Event | None = None,
     ) -> CompanyScanResult:
         """Scan one source and contain every adapter/session failure to it."""
         cooldown_state = self.cooldown_states.get(source_health_key(target))
@@ -659,6 +662,17 @@ class CompanyCareersScanner:
                 ),
             )
         adapter = ADAPTERS.get(target.platform)
+        if adapter is greenhouse.fetch_jobs and greenhouse_hold is not None:
+            if greenhouse_hold.is_set():
+                return CompanyScanResult(
+                    target=target, status=CoverageStatus.COOLDOWN_SKIPPED,
+                    scan_complete=False, scan_state="incomplete",
+                    source_health_code="cooldown_skipped", error_type="rate_limit_backpressure",
+                    stop_reason="rate_limit_backpressure",
+                    scan_completeness_reason="rate_limit_backpressure",
+                    source_activation_state=target.source_activation,
+                )
+            adapter = partial(adapter, hold=greenhouse_hold)
         use_browser_batch = target.platform == "browser_rendered_html" and browser_batch is not None
         if target.platform == "browser_rendered_html" and browser_batch_error is not None:
             message = f"{browser_batch_error.__class__.__name__}: {browser_batch_error}"

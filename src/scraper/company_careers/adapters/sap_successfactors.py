@@ -19,6 +19,8 @@ from urllib.parse import urlencode, parse_qsl, quote, unquote, urljoin, urlparse
 
 import requests
 
+from src.scraper.company_careers.adapters import provider_hold
+
 from src.scraper.company_careers.diagnostics import (
     bounded_scalar_sample,
     diagnostic_shape,
@@ -1618,6 +1620,8 @@ def _get_page(
             time.sleep(RETRY_DELAY_SECONDS)
             continue
         _validate_response_destination(response, prepared_url)
+        if provider_hold(response):
+            raise AdapterError(f"SAP SuccessFactors HTTP {response.status_code} provider hold")
         if response.status_code in TRANSIENT_STATUSES and attempt + 1 < MAX_ATTEMPTS:
             time.sleep(RETRY_DELAY_SECONDS)
             continue

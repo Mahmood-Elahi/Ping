@@ -4,6 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+import requests
 
 from src.scraper.company_careers.adapters import beesite, embedded_data, mcloud_cws
 from src.scraper.company_careers.models import AdapterError, AdapterResult, CompanyTarget
@@ -72,6 +73,7 @@ class BeeSiteAdapterTests(unittest.TestCase):
                         "UserArea": {},
                     },
                 }
+                url = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
                 return Response(json.dumps(body), url=url, content_type="application/json")
 
         session = Session()
@@ -106,6 +108,7 @@ class BeeSiteAdapterTests(unittest.TestCase):
                         "UserArea": {},
                     },
                 }
+                url = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
                 return Response(json.dumps(body), url=url, content_type="application/json")
 
         session = Session()
@@ -142,6 +145,7 @@ class BeeSiteAdapterTests(unittest.TestCase):
                         "UserArea": {},
                     },
                 }
+                url = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
                 return Response(json.dumps(body), url=url, content_type="application/json")
 
         session = Session()
@@ -167,7 +171,8 @@ class BeeSiteAdapterTests(unittest.TestCase):
         }
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
+                url = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
                 return Response(json.dumps(body), url=url, content_type="application/json")
 
         with self.assertRaisesRegex(AdapterError, "exact source attribution"):

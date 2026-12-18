@@ -79,16 +79,17 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
                 safety_limited = True
                 break
             metadata["pages_requested"] += 1
+            params = {"q": term, "page": page}
             response = session.get(
                 SEARCH_URL,
-                params={"q": term, "page": page},
+                params=params,
                 headers={
                     "User-Agent": "Mozilla/5.0",
                     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 },
                 timeout=timeout,
             )
-            record_listing_route(metadata, response, SEARCH_URL)
+            record_listing_route(metadata, response, SEARCH_URL, params=params)
             # The configured query set is not an all-employer inventory.
             metadata["scope_unproven"] = True
             if response.status_code != 200:
