@@ -58,3 +58,14 @@ and Workday. Tests cover provider holds, retry accounting, cancellation-aware pa
 health progression and a 2,000-job facet traversal with a mandatory root recheck,
 one discarded traversal and repeated mutation. Full provider replay is deliberately
 red until every remaining family is registered.
+
+### Eighteen families
+
+Focused replay passes the first five plus Apple, Oracle Recruiting, Eightfold,
+BambooHR, ClearCompany, HiBob, StartDate, BeeSite, UKG Pro, mCloud, Cornerstone,
+ADP and Dayforce. For ClearCompany, Amazon and Exalead the original test doubles
+omitted response.url. Replayed the same bodies through Python with the actual
+request URL as response.url and retained the old mock health in the corpus.
+Identity checks bind both ADP variants, Dayforce site-info and the independent
+official employer evidence. Missing structured locations and transient details
+remain separate outcomes. Broader pagination and detail tests are pending.
