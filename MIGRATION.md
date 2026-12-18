@@ -46,3 +46,15 @@ public suite passed all 3,429 tests. Its mock sessions supplied the provider cor
 examples using tagged test helpers. No private responses are used. Provider replay is
 still pending. Fake response URLs in these tests may be generic or missing, unlike real
 HTTP responses. Verify request routes separately and retain explicit redirect tests.
+
+### Transport and first five adapters
+
+The mock recorder now prefers actual text for HTML and streamed bodies, and actual
+decoded objects for JSON doubles with empty text. Repeated instrumented suite passed
+3,429 tests. Selected explicit streamed compact Greenhouse + detail cases, including
+both ordinary and templated Waymo links. Corpus now has 74 positive, 23 empty and
+31 invalid examples. Focused replay passes Greenhouse, Lever, Ashby, SmartRecruiters
+and Workday. Tests cover provider holds, retry accounting, cancellation-aware pacing,
+health progression and a 2,000-job facet traversal with a mandatory root recheck,
+one discarded traversal and repeated mutation. Full provider replay is deliberately
+red until every remaining family is registered.
