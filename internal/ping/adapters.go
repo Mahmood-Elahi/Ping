@@ -1,6 +1,9 @@
 package ping
 
 var adapters = map[string]adapter{
+	"talentbrew": talentBrew,
+	"icims":      portal, "avature": portal,
+	"phenom":     phenom,
 	"deel":       deel,
 	"peoplesoft": peoplesoft, "paycor": paycor,
 	"exalead": exalead, "jobvite": jobvite, "teamtailor": teamtailor,

@@ -93,3 +93,16 @@ range. Deel binds ItemList positions and organization to detail schema.
 Remaining dispatch work covers Phenom, Avature, iCIMS, SAP SuccessFactors,
 TalentBrew, static listings and the browser worker. Expand coverage after
 dispatch, including multi-page mutations, partial data and reviewed profiles.
+
+### HTML pagination and portals
+
+40 dispatch families pass their selected provider examples. Phenom, Avature,
+iCIMS and TalentBrew cover embedded state, Jibe, legacy and counted pages.
+The harness now also passes through duplicate query parameters in the Jibe
+final URL fixture. Controls, ranges, visible totals and the five TalentBrew
+counters are checked for consistency. A new instrumented run of the tagged
+public tests, still restricted to Unix sockets, passed 3,429 tests and 842
+subtests in 142.26 seconds. It captured additional provider, scoring, time,
+lifecycle, persistence and presentation examples for comparison. These raw
+records are temporary. Only reviewed deterministic public examples belong
+in the repository.
