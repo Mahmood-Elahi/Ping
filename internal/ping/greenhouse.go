@@ -2,31 +2,9 @@ package ping
 
 import (
 	"net/url"
-	"slices"
 	"strings"
 )
 
-func prioritize(jobs []Job, limit int) []Job {
-	ordered := slices.Clone(jobs)
-	if len(ordered) > limit {
-		slices.SortStableFunc(ordered, func(a, b Job) int { return priority(a) - priority(b) })
-		ordered = ordered[:limit]
-	}
-	return ordered
-}
-func priority(j Job) int {
-	score := 4
-	if matches(`\b(intern(ship)?s?|student|co[- ]?op|undergraduate|summer analyst|industrial placement)\b`, j.Title+" "+compact(j.Raw["greenhouse_metadata"])) {
-		score = 0
-	}
-	if matches(`\b(Canada|Vancouver|Toronto|Calgary|Ottawa|Montreal|Edmonton|Waterloo)\b`, j.Location) {
-		return score
-	}
-	if matches(`\b(USA|US|United States|CA|NY|WA|TX)\b`, j.Location) {
-		return score + 1
-	}
-	return score + 2
-}
 func intersects(a, b []string) bool {
 	for _, x := range a {
 		for _, y := range b {
@@ -155,10 +133,10 @@ func greenhouse(s *scan) error {
 		j.Updated = field(a, "updated_at")
 		jobs = append(jobs, j)
 	}
-	selected := prioritize(jobs, t.MaxJobs)
+	selected := prioritizeBrands(jobs, t.MaxJobs, t.JobAttributionField)
 	enrich := map[string]bool{}
 	for _, j := range prioritize(selected, 20) {
-		enrich[j.ID] = !t.SelectiveDetailEnrichment || priority(j) < 4
+		enrich[j.ID] = !t.SelectiveDetailEnrichment || j.studentSignals().rule != ""
 	}
 	for _, j := range selected {
 		d := j.Raw

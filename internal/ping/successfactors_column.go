@@ -230,7 +230,7 @@ func sfColumnized(s *scan) error {
 			j.Offices = unique(locs...)
 			j.Updated = sfDate(field(row, "unifiedStandardStart"))
 			j.Raw = Object{"platform": t.Family(), "endpoint_variant": t.EndpointVariant, "external_job_id": id, "detail_url": link, "apply_url": link, "listing": row, "detail_enrichment": "not_requested"}
-			if !t.SelectiveDetailEnrichment || priority(j) < 4 {
+			if !t.SelectiveDetailEnrichment || j.studentSignals().rule != "" {
 				detail, e := s.detail(link)
 				if e == errTransient || e == errLimit {
 					s.unreadable(src, j.ID, errTransient)

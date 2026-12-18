@@ -145,3 +145,17 @@ host workspace sandbox also denies Linux shutdown on Unix sockets, so
 Chromium tests run outside it with the independent filter still in force.
 Four Node tests passed. The current Go suite passed in normal and race modes.
 The LinkedIn path, orchestration and broader contract coverage remain open.
+
+### Ranking and selection
+
+The profile and ordered domain rules come from the production YAML. Go translates
+the three Boolean alphanumeric boundary tests to RE2 without changing the stored
+patterns. Golden replay passed 330 education outcomes, 225 locations, 292 exclusions,
+60 preference explanations, 164 student scores, 267 general scores and 36 ranked
+lists. The general scores use captured job inputs with a fixed keyword and location
+query plus nine explicit boundaries evaluated at the tag. Other examples are
+captured public test calls, using 2026-12-18 UTC when no reference time was
+provided. Ranking preserves the relocation-disabled profile variant and rejects
+missing lifecycle annotations. Greenhouse, Ashby and selective detail requests
+now share the student signal and location rules. Standalone lifecycle and
+retention testing remains open.
