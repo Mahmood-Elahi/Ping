@@ -60,6 +60,9 @@ func TestProviders(t *testing.T) {
 						t.Errorf("body %s want %s", body, compact(op.Data))
 					}
 				}
+				if op.Error == "AdapterError" {
+					return reply(r, 422, ""), nil
+				}
 				if op.Error != "" {
 					return nil, fmt.Errorf("mock transport failure")
 				}
