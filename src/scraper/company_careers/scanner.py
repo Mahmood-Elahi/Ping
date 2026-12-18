@@ -90,7 +90,6 @@ from src.scraper.company_careers.parent_sources import (
     original_company_coverage,
 )
 from src.scraper.company_careers.workday_admission import (
-    SCAN_INTERVAL_SECONDS,
     has_authoritative_workday_binding,
     order_workday_candidates,
 )
@@ -583,21 +582,6 @@ class CompanyCareersScanner:
                 identity_blocked.append((index, target))
             else:
                 eligible.append((index, target))
-        # A pause leaves updated_at untouched. Replaying a fixed prefix can
-        # therefore starve the same boards indefinitely. Rotate one proven
-        # recovery opportunity, keeping warm priority and the other 15 ranks.
-        if identity_blocked is not None and len(eligible) > 1:
-            proven = sorted(
-                pair for pair in eligible
-                if (success := _parse_timestamp(self.cooldown_states[source_health_key(pair[1])].get(
-                    "last_successful_authoritative_inventory"
-                ))) is not None and success <= self.as_of
-            )
-            if proven:
-                slot = int(self.as_of.timestamp()) // SCAN_INTERVAL_SECONDS
-                head = proven[slot % len(proven)]
-                eligible.remove(head)
-                eligible.insert(0, head)
         admitted = eligible[:WORKDAY_RECOVERY_SOURCES_PER_SCAN]
         return _WorkdayRecoveryPlan(
             healthy + admitted + ordinary, eligible[WORKDAY_RECOVERY_SOURCES_PER_SCAN:],
