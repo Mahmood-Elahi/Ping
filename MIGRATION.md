@@ -81,3 +81,15 @@ decoded payload. The replay stores the actual payload from the tagged helpers.
 Keyword exhaustion on Google, Amazon, IBM and Meta cannot prove employer scope.
 Exclude unverified IBM ownership at the scanner boundary. HawkSearch has no
 activation proof. No source or SQL file has been changed.
+
+### Embedded data and employer-specific listings
+
+36 families now pass selected replay. All eight public JSON and eight embedded
+variants have at least one recorded positive case. The redirect test double now
+surfaces real cross-host changes, retaining the known generic jobs.test sentinel.
+Paycor and PeopleSoft preserve unreadable inventory, and the latter checks
+site, job, sequence and return route. Jobvite requires an exact tenant link and
+range. Deel binds ItemList positions and organization to detail schema.
+Remaining dispatch work covers Phenom, Avature, iCIMS, SAP SuccessFactors,
+TalentBrew, static listings and the browser worker. Expand coverage after
+dispatch, including multi-page mutations, partial data and reviewed profiles.

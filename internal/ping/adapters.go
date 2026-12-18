@@ -1,8 +1,13 @@
 package ping
 
 var adapters = map[string]adapter{
-	"source_xml":       sourceXML,
-	"first_party_json": bytedance, "hawksearch_v2": hawksearch,
+	"deel":       deel,
+	"peoplesoft": peoplesoft, "paycor": paycor,
+	"exalead": exalead, "jobvite": jobvite, "teamtailor": teamtailor,
+	"javascript_embedded_data": embeddedData,
+	"public_json":              publicJSON,
+	"source_xml":               sourceXML,
+	"first_party_json":         bytedance, "hawksearch_v2": hawksearch,
 	"shopify": shopify,
 	"meta":    meta,
 	"amazon":  amazon, "google": google, "ibm_search": ibmSearch,

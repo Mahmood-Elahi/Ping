@@ -64,6 +64,12 @@ func TestProviders(t *testing.T) {
 					return nil, fmt.Errorf("mock transport failure")
 				}
 				resp := reply(r, op.Status, op.Body)
+				// Some original doubles use a sentinel for every URL. Replay real
+				// cross-host changes as redirects before the body can be trusted.
+				if op.Final != "" && op.Final != "https://jobs.test" && host(op.Final) != host(op.URL) && a.Family() != "first_party_json" {
+					resp.StatusCode = 302
+					resp.Header.Set("Location", op.Final)
+				}
 				for k, v := range op.Headers {
 					resp.Header.Set(k, v)
 				}

@@ -11,7 +11,7 @@ import (
 
 const shopURL = "https://www.shopify.com/careers"
 const shopRole = `^/careers/[a-z0-9]+(?:-[a-z0-9]+)*_([a-f0-9-]{36})$`
-const shopUUID = `^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+const rfc4122ID = `^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
 const streamMarker = "window.__reactRouterContext.streamController.enqueue("
 
 func shopify(s *scan) error {
@@ -41,7 +41,7 @@ func shopify(s *scan) error {
 	for _, entry := range array(route["jobPostingsWithJobs"]) {
 		m := obj(at(entry, "jobPosting"))
 		id, ats, link := field(m, "id"), field(m, "jobId"), field(m, "externalLink")
-		if !matches(shopUUID, id) || !matches(shopUUID, ats) || field(entry, "job.id") != ats || !slices.Contains(labels(at(entry, "job.jobPostingIds"), ""), id) || m["isListed"] != true || m["status"] != "Published" || m["applyLink"] != link || !contains(link, shopURL+"?ashby_jid="+id, shopURL+"/?ashby_jid="+id) {
+		if !matches(rfc4122ID, id) || !matches(rfc4122ID, ats) || field(entry, "job.id") != ats || !slices.Contains(labels(at(entry, "job.jobPostingIds"), ""), id) || m["isListed"] != true || m["status"] != "Published" || m["applyLink"] != link || !contains(link, shopURL+"?ashby_jid="+id, shopURL+"/?ashby_jid="+id) {
 			return errIdentity
 		}
 		j := t.job("custom:shopify", id, clean(field(m, "title")), clean(field(m, "locationExternalName", "locationName", "workplaceType")), link)
@@ -111,7 +111,7 @@ func shopRoles(s *scan, doc *node) error {
 	paths := []string{}
 	for _, x := range roles {
 		id, href, loc := field(x, "id"), field(x, "href"), clean(field(x, "location"))
-		if !matches(shopUUID, id) || capture(shopRole, href) != id || loc == "" {
+		if !matches(rfc4122ID, id) || capture(shopRole, href) != id || loc == "" {
 			return errIdentity
 		}
 		paths = append(paths, href)
