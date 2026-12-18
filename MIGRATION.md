@@ -1,0 +1,36 @@
+# Ping migration
+
+Local branch `migration/go-js`. Resume from the first open box. No scan, deployment,
+workflow dispatch, remote write, canary, migration or source activation is part of this work.
+
+## Progress
+
+- [x] Audit README, architecture, source contracts, operations, workflow, source, tests, SQL, config and historical rollback records. The detached base was bfaa053. Tag `python-final` (ecfe371) includes the incoming changes to 84 files and four new acquisition/runtime tests and scripts. Untracked private audit data stays outside version control.
+- [x] Run public suite on an isolated copy with a seccomp socket filter permitting only AF_UNIX. CPython 3.11.17, pytest 9.1.1, external plugins disabled. 3,429 passed, 842 subtests passed, 11 deselected in 133.50 seconds. All eight inputs listed in tests/private_evidence_manifest.json are unavailable. The manifest refers to the tagged tests.
+- [x] Record baseline. 533 unique companies and scopes, 532 active, one parked, 27 discovery only. cloc 1.98 on tracked py/sql files counted 101,804 Python and 6,138 SQL lines. Nine warm single-core samples gave medians of 298.74 ms for dashboard registry + keys, 26.97 ms for 10k HTML conversions and 70.37 ms for 10k finalizations.
+- [ ] Save deterministic Python examples, compare effective targets, exact keys, scoring, dates and lifecycle.
+- [ ] Implement bounded transport, retries, health, central finalization and Workday scheduling.
+- [ ] Implement and replay provider variants and browser protocols. Reconcile dispatch to registry.
+- [ ] Verify persistence, resume, retention, Sheets and CLI with offline doubles.
+- [ ] Review deletion manifest and preserve evidence before removing superseded paths.
+- [ ] Update workflow and docs. Verify clean checkout, tests, race, lint, benchmark and tracked file audit.
+
+## Decisions
+
+Use one Go binary with in-process workers. Node ES modules own Playwright.
+No network service between the two. SQL remains authoritative for persisted lifecycle.
+No changes to production inputs. Keep private evidence out of tests and commits.
+
+Pin Go 1.27.5, Node 22.23.4 and Playwright 1.57.0. Go modules and npm lockfiles
+pin the resolved graph. yaml.v3 reads existing YAML and x/net/html parses employer HTML.
+Cascadia evaluates the existing CSS selector dialect including positional selectors.
+x/text provides Unicode NFKC and case folding needed by persisted keys.
+ncruces/go-sqlite3 preserves the existing local jobs database through database/sql
+without requiring a system SQLite or C compiler for normal builds.
+
+## Open verification
+
+Offline examples cannot establish current provider health, private history, live integration
+permissions, or performance under actual rate limits. Do not enable scheduled collection
+on the strength of these tests. Keep the tag and use the original checkout for historical
+validators and benchmark reproduction.

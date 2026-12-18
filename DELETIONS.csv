@@ -1,0 +1,286 @@
+path,reason
+.python-version,"Retire interpreter, dependency and packaging configuration in favor of Go modules and npm lock."
+main.py,"Replace runtime, orchestration or package plumbing with Go."
+pyproject.toml,"Retire interpreter, dependency and packaging configuration in favor of Go modules and npm lock."
+requirements.txt,"Retire interpreter, dependency and packaging configuration in favor of Go modules and npm lock."
+scripts/acquisition_receipts.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/analyze_incomplete_sources.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/build_targeted_terminal_source_table.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/check_public_release_secrets.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/company_watchlist_common.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/compare_source_sync_finalizer.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/enrich_company_watchlist.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/fingerprint_company_platforms.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/import_company_watchlist.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/investigate_remaining_companies.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/investigate_unknown_companies.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/prepare_workday_admission_profile.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/project_completeness_migration.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/prune_supabase_retention.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/public_ci_report.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/refingerprint_uncovered_companies.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/replay_candidate_profile.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/replay_freshness_v1.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/research_company_watchlist.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/run_public_ci_step.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/run_student_job_scan.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/simulate_workday_admission.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/update_student_dashboard.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/validate_company_registry.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/validate_large_board_recovery.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/validate_production_ci_preflight.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/validate_remaining_ats_failures.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/validate_source_integrity.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/validate_source_integrity_canaries.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/validate_supabase_dashboard_reads.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+scripts/validate_targeted_terminal_evidence.py,Supersede operator entry point in Go or retire one-off research and historical validation with its tagged inputs.
+src/acquisition_report_schema.py,"Replace runtime, orchestration or package plumbing with Go."
+src/integrations/__init__.py,Replace integration client or projection with Go and keep SQL unchanged.
+src/integrations/company_industries.py,Replace integration client or projection with Go and keep SQL unchanged.
+src/integrations/dashboard_sync_recovery.py,Replace integration client or projection with Go and keep SQL unchanged.
+src/integrations/google_sheets_publisher.py,Replace integration client or projection with Go and keep SQL unchanged.
+src/integrations/supabase_job_store.py,Replace integration client or projection with Go and keep SQL unchanged.
+src/scraper/__init__.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/__init__.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/acquisition_reporting.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/adapters/__init__.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/adp.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/amazon.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/apple.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/ashby.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/atlassian.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/avature.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/bamboohr.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/beesite.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/browser_rendered_html.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/clearcompany.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/cornerstone_csod.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/counted_html_profiles.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/counted_radancy.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/dayforce.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/deel.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/eightfold.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/embedded_data.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/etsy.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/exalead.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/first_party_json.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/google.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/greenhouse.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/hawksearch_v2.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/hibob.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/ibm_search.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/icims.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/jobvite.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/lever.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/mcloud_cws.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/meta.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/oracle_recruiting.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/paycor.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/peoplesoft.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/phenom.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/public_json.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/sap_successfactors.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/shopify.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/smartrecruiters.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/smartrecruiters_profiles.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/source_xml.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/startdate.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/static_html.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/successfactors_recovery_routing.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/successfactors_table_recovery.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/talentbrew.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/teamtailor.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/uber.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/ukg_pro.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/workable.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/adapters/workday.py,Provider acquisition moves to Go and browser navigation to Node. Retain historical code at python-final.
+src/scraper/company_careers/bounded_get_retry.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/canary_diagnostics.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/candidate_profile.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/coverage_report.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/diagnostics.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/education_eligibility.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/failure_diagnostics.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/freshness.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/incremental.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/listing_completion.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/models.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/mutable_collection.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/parent_sources.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/phase5_coverage.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/phase5_rollout.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/registry.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/relevance.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/scanner.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/source_cooldown.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/source_health.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/source_integrity.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/source_retirement.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/student_roles.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/workday_admission.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/workday_lane.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/workday_resumption.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/workday_telemetry.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/workday_throttle.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/company_careers/xml_security.py,"Replace runtime, orchestration or package plumbing with Go."
+src/scraper/search/__init__.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/__init__.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/__main__.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/auth.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/browser.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/cli.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/config.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/extractors/__init__.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/extractors/job_details.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/extractors/job_links.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/extractors/selectors.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/filters.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/scraper.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/scraper/search/linkedin_scraper/utils.py,LinkedIn browser acquisition moves to Playwright ES modules.
+src/source_failure_schema.py,"Replace runtime, orchestration or package plumbing with Go."
+src/utils/__init__.py,"Replace runtime, orchestration or package plumbing with Go."
+src/utils/job_database.py,"Replace runtime, orchestration or package plumbing with Go."
+src/utils/job_retention.py,"Replace runtime, orchestration or package plumbing with Go."
+src/utils/job_search_pipeline.py,"Replace runtime, orchestration or package plumbing with Go."
+src/utils/source_scope.py,"Replace runtime, orchestration or package plumbing with Go."
+tests/a2_acquisition_fixture.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/conftest.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/successfactors_activation_fixtures.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_acquisition_exception_invariance.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_acquisition_receipts.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_acquisition_reporting.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_acquisition_safety.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_adapter_extensions_v4a_bulk_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_adapter_extensions_v4b_bulk_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_adapter_result.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_additional_incomplete_source_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_alberta_energy_expansion_v1_batch_a.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_apple_adapter.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_ashby_byte_limit_regression.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_ats_adapter_expansion_v2_batch_a.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_ats_adapter_expansion_v2_batch_b.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_ats_completeness.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_avature_adapter.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_batch10_five_company_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_batch10_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_batch8_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_bounded_diagnostics.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_bounded_get_retry.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_browser_collector.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_calgary_alberta_expansion_v2_batch_b.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_canada_priority_source_recovery_batch1.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_canada_priority_source_recovery_batch2.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_canada_scotiabank_candidate.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_candidate_profile.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_certified_recovery_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_charset_repair.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_closeout_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_company_careers.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_company_careers_adapter_expansion_v1_batch_a.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_company_careers_adapter_expansion_v1_batch_b.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_company_careers_adapter_expansion_v1_batch_c.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_company_careers_reliability_repair_v1.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_company_industries.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_company_watchlist.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_current_twenty_source_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_dashboard_sync_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_dayforce.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_education_eligibility.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_eightfold.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_eightfold_terminal.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_embedded_data_adapter.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_employer_listings.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_existing_adapter_v4_bulk_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_fingerprint_company_platforms.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_first_party_json_adapter.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_five_followup_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_flagship_source_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_freshness.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_freshness_replay.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_google_sheets_publisher.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_greenhouse_byte_limit_regression.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_icims_adapter.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_identity_recovery_pass.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_incomplete_source_pareto.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_incomplete_source_recovery_batch.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_inventory_authority.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_inventory_hydration.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_investigate_remaining_companies.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_investigate_unknown_companies.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_job_ranking_v2.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_jobseek_smartrecruiters_adaptation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_lever_adapter.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_listing_completion.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_listing_identity_regressions.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_ontario_canada_expansion_v1_batch_b.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_oracle_recruiting.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_original_master_recovery_batch_g.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_original_master_recovery_batch_h.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_original_master_recovery_batch_i.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_original_master_recovery_batch_j.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_pagination_completeness_batch3.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_pagination_completeness_batch4.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_parent_source_integration.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase1_ats_candidates.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase4_adp_browser_protocol.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase4_workday_protocol.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase5_batch4_rollout.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase5_multi_scope_lifecycle.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase6_capability_triage.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase6_greenhouse_contract.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase6_incremental_optimization.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phase6_smartrecruiters_contract.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_phenom.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_psp_workday_locale_candidate.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_public_ci_reporting.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_public_json_adapter.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_public_release_security.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_quick_wins_validation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_recovery_board_contracts.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_recovery_three_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_refingerprint_uncovered_v4.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_remaining_source_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_remaining_twenty_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_requested_expansion_v3_batch_e.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_requested_expansion_v3_batch_f.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_retention.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_rmk_candidate_pagination.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_robotics_expansion_v1_batch_a.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_sap_successfactors.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_search_cli.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_search_scope_expansion_v1.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_seven_browser_source_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_shared_family_recovery_batch.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_shopify_role_browser_candidate.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_software_expansion_v1_batch_a.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_source_cooldown.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_source_expansion_v2_batch_c.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_source_failure_diagnostics.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_source_integrity.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_source_sync_preflight_remediation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_source_xml.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_static_html_adapter.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_static_html_shared_host_namespace.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_successfactors_production_configuration.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_successfactors_ten_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_supabase_job_store.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_sustained_coverage_calix.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_sustained_recovery_portfolio.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_targeted_twenty_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_twelve_source_recovery_batch.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_twenty_source_recovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_update_student_dashboard.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_validate_company_registry.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_validate_supabase_dashboard_reads.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_waymo_greenhouse.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_workday_admission.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_workday_identity_recovery_batch1.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_workday_identity_recovery_batch2.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_workday_partition_cost.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_workday_recovery_activation.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_workday_resumption.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_workday_telemetry.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_workday_throttle.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/test_yyc_current_discovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+tests/workday_resumption_worker.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
+uv.lock,"Retire interpreter, dependency and packaging configuration in favor of Go modules and npm lock."

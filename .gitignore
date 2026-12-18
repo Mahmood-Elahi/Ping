@@ -63,3 +63,7 @@ docs/PIPELINE_CONSOLIDATION.md
 docs/STATUS_SUMMARY.md
 docs/TODO.md
 docs/WEBSOCKET_IMPROVEMENTS.md
+
+# Local builds and dependencies
+/node_modules/
+/ping
