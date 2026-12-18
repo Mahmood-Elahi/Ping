@@ -136,6 +136,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 	}
 	attempt := 0
 	original := raw
+	redirects := 0
 	for {
 		if s.ctx.Err() != nil {
 			return response{}, s.ctx.Err()
@@ -188,9 +189,10 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			if wd && (r.status == 429 || r.status == 503) {
 				s.RetryAt = s.throttle.signal(host(raw), r.status, r.header.Get("Retry-After"), s.clock())
 			}
-			if r.status >= 300 && r.status < 400 && method == "GET" && original == s.Target.CareersURL && s.Target.Family() == "first_party_json" && s.Redirects < 3 {
+			if r.status >= 300 && r.status < 400 && method == "GET" && redirects < 3 {
 				next := absolute(raw, res.Header.Get("Location"))
-				if allowed(next, append([]string{host(original)}, s.Target.AllowedApplyHosts...)...) {
+				if s.Target.redirect(original, next, listing) {
+					redirects++
 					res.Body.Close()
 					s.Redirects++
 					raw = next
