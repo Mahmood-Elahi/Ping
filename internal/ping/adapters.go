@@ -1,6 +1,7 @@
 package ping
 
 var adapters = map[string]adapter{
+	"static_html":        staticHTML,
 	"sap_successfactors": successFactors,
 	"talentbrew":         talentBrew,
 	"icims":              portal, "avature": portal,

@@ -219,7 +219,10 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 				res.Body.Close()
 				if len(b) > s.Target.MaxResponseBytes {
 					s.Truncated = true
-					return r, errLimit
+					if s.Target.Family() != "static_html" {
+						return r, errLimit
+					}
+					b = b[:s.Target.MaxResponseBytes]
 				}
 				e = readErr
 				if !utf8.Valid(b) {
@@ -253,7 +256,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			return r, blocked
 		}
 		transient := e != nil || r.status == 408 || r.status == 425 || r.status == 429 || r.status == 500 || r.status == 502 || r.status == 503 || r.status == 504
-		if s.Target.Family() == "source_xml" && r.status == 202 {
+		if contains(s.Target.Family(), "source_xml", "static_html") && r.status == 202 {
 			transient = true
 		}
 		if !transient {
@@ -279,6 +282,16 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			}
 			attempt++
 			if e = s.wait(s.ctx, 500*time.Millisecond); e != nil {
+				return r, e
+			}
+			continue
+		}
+		if s.Target.Family() == "static_html" {
+			if attempt > 0 || r.status == 429 || s.Target.ListingURL == yycURL || s.retryAfter || s.Requests >= s.budget {
+				return r, errTransient
+			}
+			attempt++
+			if e = s.wait(s.ctx, 100*time.Millisecond); e != nil {
 				return r, e
 			}
 			continue

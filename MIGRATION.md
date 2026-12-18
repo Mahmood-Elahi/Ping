@@ -120,3 +120,16 @@ canonical detail matching, the 0-to-2 page sequence, caps, and Scotiabank
 before and after adding its reviewed marker. One captured adapter returned
 a row that the Python finalizer then rejected. Verify both stages independently.
 Replay now checks recorded inventory and health wherever supplied.
+
+### Static HTML
+
+42 families pass focused dispatch tests. All 24 static and four rendered
+production configurations pass the common static parsing preflight.
+66 additional mock replays exercise link grouping, tracking parameters,
+fallback identity, title conflicts, tags, JSON-LD, approved hosts, pagination,
+challenge pages, truncation and the four sealed Etsy/Radancy profiles.
+Independent tests change the first page during both traversals of each
+counted board and require a non-authoritative result. An original browser
+double raising AdapterError before a response is modeled as a nonretryable
+transport rejection in the static harness. Browser-level failures have their
+own protocol tests.
