@@ -284,3 +284,5 @@ tests/test_workday_throttle.py,Tagged baseline test or helper. Preserve contract
 tests/test_yyc_current_discovery.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
 tests/workday_resumption_worker.py,Tagged baseline test or helper. Preserve contract via offline replay and behavioral Go or Node tests.
 uv.lock,"Retire interpreter, dependency and packaging configuration in favor of Go modules and npm lock."
+src/scraper/company_careers/adapters/successfactors_recovery_profiles.json,"Move exact sealed RMK source profiles into internal/ping for embedding."
+src/scraper/company_careers/adapters/successfactors_stage2_profiles.json,"Move exact sealed RMK stage-two profiles into internal/ping for embedding."

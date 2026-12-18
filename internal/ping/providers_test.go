@@ -87,6 +87,19 @@ func TestProviders(t *testing.T) {
 			if fn == nil {
 				t.Fatal("no dispatch")
 			}
+			if c.Outcome == "rejected" {
+				s.collect(func(s *scan) error {
+					err := fn(s)
+					if compact(c.Jobs) != compact(s.Jobs) {
+						t.Error("pre-finalization extraction differs")
+					}
+					return err
+				})
+				if s.Authoritative() || s.Usable || len(s.Jobs) != 0 || s.Health != c.Health {
+					t.Errorf("unverified inventory was published: %s", s.Health)
+				}
+				return
+			}
 			s.collect(fn)
 			if c.Outcome == "invalid" {
 				if s.Authoritative() || len(s.Jobs) > 0 {
@@ -96,6 +109,12 @@ func TestProviders(t *testing.T) {
 			}
 			if s.State == "failed" || len(s.Jobs) != len(c.Jobs) || n != len(c.Requests) {
 				t.Fatalf("state %s %s got %d jobs, %d requests, want %d jobs, %d requests", s.State, s.Health, len(s.Jobs), n, len(c.Jobs), len(c.Requests))
+			}
+			if c.Health != "" && c.Health != s.Health {
+				t.Errorf("health %s want %s", s.Health, c.Health)
+			}
+			if len(c.Inventory) > 0 && !reflect.DeepEqual(c.Inventory, s.Inventory) {
+				t.Errorf("inventory mismatch %.250s != %.250s", compact(s.Inventory), compact(c.Inventory))
 			}
 			if c.Outcome == "positive" && c.Complete != s.Authoritative() {
 				t.Errorf("authority %t (%s) want %t (%s)", s.Authoritative(), s.Health, c.Complete, c.Health)
