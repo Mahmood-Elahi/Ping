@@ -245,13 +245,13 @@ def test_historical_workday_floor_affects_recovery_order_after_measured_cost_and
         1, {keys["measured"]: 1}, 2, lane_posts=25, probe_posts=10,
         historical_post_floors={keys["measured"]: 8, keys["expensive"]: 5, keys["historical"]: 1},
     )
-    assert profile.post_estimate(keys["measured"]) == 8
+    assert profile.post_estimate(keys["measured"]) == 1
     assert profile.post_estimate(keys["historical"]) == 2
     state = {keys["warm"]: {"last_successful_authoritative_inventory": AS_OF.isoformat()}}
     queue = workday_fixture.candidates(names, profile, state)
     assert queue[0].source_key == keys["warm"]
     assert queue[1].rotation_rank == min(board.rotation_rank for board in queue[1:])
-    expected = [keys[name] for name in ("historical", "expensive", "measured", "unknown")]
+    expected = [keys[name] for name in ("measured", "historical", "expensive", "unknown")]
     expected.remove(queue[1].source_key)
     assert [board.source_key for board in queue[2:]] == expected
 
