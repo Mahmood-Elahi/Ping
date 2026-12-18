@@ -85,6 +85,9 @@ func TestProviders(t *testing.T) {
 				return resp, nil
 			})
 			s := newScan(t.Context(), a, rt, nil)
+			if a.Family() == "browser_rendered_html" {
+				s.browser = renderedReplay{rt}
+			}
 			s.wait = instant
 			fn := adapters[a.Family()]
 			if fn == nil {

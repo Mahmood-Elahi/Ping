@@ -133,3 +133,15 @@ counted board and require a non-authoritative result. An original browser
 double raising AdapterError before a response is modeled as a nonretryable
 transport rejection in the static harness. Browser-level failures have their
 own protocol tests.
+
+### Browser and provider dispatch
+
+All 43 reviewed families have a passing positive example. 223 provider cases
+now exercise Go, including the browser replay. The worker protocol is in
+docs/BROWSER_PROTOCOL.md. Go validates frames, accounts dispatches and checks
+the resulting document. Node reuses the browser and isolates contexts. Browser
+tests use in-memory Playwright routes and a process-wide socket filter. The
+host workspace sandbox also denies Linux shutdown on Unix sockets, so
+Chromium tests run outside it with the independent filter still in force.
+Four Node tests passed. The current Go suite passed in normal and race modes.
+The LinkedIn path, orchestration and broader contract coverage remain open.

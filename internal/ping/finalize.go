@@ -88,6 +88,7 @@ type Result struct {
 	Failures  []Failure       `json:"-"`
 	Evidence
 	Requests          int            `json:"requests_started"`
+	Actions           int            `json:"actions_consumed,omitempty"`
 	Posts             int            `json:"listing_posts"`
 	Restarts          int            `json:"collection_restart_count"`
 	RetryAt           *time.Time     `json:"provider_retry_at"`

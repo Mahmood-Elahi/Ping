@@ -1,10 +1,11 @@
 package ping
 
 var adapters = map[string]adapter{
-	"static_html":        staticHTML,
-	"sap_successfactors": successFactors,
-	"talentbrew":         talentBrew,
-	"icims":              portal, "avature": portal,
+	"browser_rendered_html": browserHTML,
+	"static_html":           staticHTML,
+	"sap_successfactors":    successFactors,
+	"talentbrew":            talentBrew,
+	"icims":                 portal, "avature": portal,
 	"phenom":     phenom,
 	"deel":       deel,
 	"peoplesoft": peoplesoft, "paycor": paycor,
@@ -29,6 +30,6 @@ var adapters = map[string]adapter{
 func (s *scan) collect(fn adapter) {
 	p := s.Target.Family()
 	restart := contains(p, "first_party_json", "uber", "greenhouse", "workday", "adp", "smartrecruiters", "sap_successfactors", "dayforce", "eightfold", "phenom", "static_html", "browser_rendered_html", "icims", "avature", "oracle_recruiting", "public_json", "mcloud_cws", "beesite", "talentbrew", "apple")
-	partial := contains(p, "lever", "cornerstone_csod", "adp", "dayforce", "sap_successfactors")
+	partial := contains(p, "lever", "cornerstone_csod", "adp", "dayforce", "sap_successfactors", "browser_rendered_html")
 	s.run(fn, restart, partial)
 }
