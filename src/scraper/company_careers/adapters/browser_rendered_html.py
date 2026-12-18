@@ -275,6 +275,7 @@ class BrowserBatch:
         self._manager: Optional[Any] = None
         self._playwright: Optional[Any] = None
         self._browser: Optional[Any] = None
+        self.dispatch = None
         self.last_run: dict[str, Any] = {}
 
     def __enter__(self) -> "BrowserBatch":
@@ -356,7 +357,14 @@ class BrowserBatch:
         started = time.monotonic()
         try:
             context = self._browser.new_context()
-            context.route("**/*", _route_resources)
+            def route_resource(route):
+                request = route.request
+                if (self.dispatch and request.resource_type.casefold() not in BLOCKED_RESOURCE_TYPES
+                        and request.url.startswith(("http://", "https://"))):
+                    self.dispatch()
+                _route_resources(route, request)
+
+            context.route("**/*", route_resource if self.dispatch else _route_resources)
             page = context.new_page()
             rendered_session = _RenderedSession(page, target, timeout, budget)
             try:
