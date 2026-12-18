@@ -4,6 +4,8 @@ import json
 import unittest
 from unittest.mock import patch
 
+import requests
+
 from src.scraper.company_careers.adapters import icims
 from src.scraper.company_careers.models import (
     AdapterError,
@@ -18,7 +20,7 @@ class Response:
         self.status_code = status
         self.headers = {"content-type": content_type}
         self.text = json.dumps(payload) if text is None else text
-        self.url = "https://jobs.example.com/api/jobs"
+        self.url = ""
 
     def json(self):
         if isinstance(self.payload, Exception):
@@ -33,7 +35,10 @@ class Session:
 
     def get(self, url, **kwargs):
         self.calls.append((url, kwargs))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if not response.url:
+            response.url = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
+        return response
 
 
 def target(**overrides):
@@ -79,6 +84,22 @@ def page(*items, total=None):
 
 
 class ICIMSAdapterTests(unittest.TestCase):
+    def test_jibe_verified_tenant_cannot_authorize_a_filtered_board(self):
+        from src.scraper.company_careers.scanner import CompanyCareersScanner
+
+        row = item()
+        row["data"]["client_code"] = "example"
+        for suffix in ("", "&department=Finance", "&page=2"):
+            with self.subTest(suffix=suffix):
+                response = page(row)
+                response.url = "https://jobs.example.com/api/jobs?page=1" + suffix
+                session = Session([response])
+                result, = CompanyCareersScanner(
+                    targets=[target()], session=session, parent_source_mappings=[],
+                ).scan().results
+                self.assertIs(session.calls[0][1]["allow_redirects"], False)
+                self.assertEqual(result.authoritative_for_absence, not suffix)
+
     def test_17_valid_listing_normalization(self):
         job = icims.fetch_jobs(Session([page(item(), total=1)]), target(page_size=10))[0]
         self.assertEqual((job.title, job.company), ("Engineer", "Example"))
@@ -382,7 +403,9 @@ class ICIMSAdapterTests(unittest.TestCase):
             <h3>Engineer</h3></a></div>
         </li></ul></body></html>
         """
-        session = Session([Response(text=body, content_type="text/html")])
+        response = Response(text=body, content_type="text/html")
+        response.url = "https://jobs.example.com/jobs/search"
+        session = Session([response])
         icims.fetch_jobs(
             session,
             target(

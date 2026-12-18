@@ -10,6 +10,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -77,6 +78,7 @@ def fetch_jobs(
         zero_job_contract=not payload,
     )
     setattr(session, "startdate_pagination", metadata)
+    record_listing_route(metadata, response, contract["endpoint_url"])
     publish_source_scan_metadata(session, metadata)
     listing_budget.record(metadata)
     return jobs

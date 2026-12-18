@@ -91,6 +91,8 @@ class LeverAdapterTests(unittest.TestCase):
     def test_04_apply_host_board_and_id_are_validated(self):
         cases = [
             posting(hostedUrl="https://evil.test/example/abc"),
+            posting(hostedUrl="https://unreviewed.jobs.lever.co/example/abc"),
+            posting(hostedUrl="https://jobs.lever.co/example/abc/other"),
             posting(hostedUrl="https://jobs.lever.co/other/abc"),
             posting(hostedUrl="https://jobs.lever.co/example/other"),
         ]
@@ -323,3 +325,28 @@ class LeverAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_filtered_response_cannot_prove_a_full_board():
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+
+    for suffix in ("", "&department=Finance", "&limit=1"):
+        response = Response([posting()])
+        response.url = "https://api.lever.co/v0/postings/example?mode=json&limit=20" + suffix
+        result, = CompanyCareersScanner(
+            targets=[target()], session=Session(response), parent_source_mappings=[]
+        ).scan().results
+        assert result.authoritative_for_absence == (not suffix)
+
+
+def test_ignored_department_filter_cannot_authorize_absence():
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+
+    for department in ("Corporate", "Other"):
+        response = Response([posting(categories={"department": department})])
+        response.url = "https://api.lever.co/v0/postings/example?mode=json&limit=20&department=Corporate"
+        result, = CompanyCareersScanner(
+            targets=[target(department_allowlist=["Corporate"])], session=Session(response),
+            parent_source_mappings=[],
+        ).scan().results
+        assert result.authoritative_for_absence == (department == "Corporate")

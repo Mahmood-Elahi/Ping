@@ -30,6 +30,7 @@ from src.scraper.company_careers.mutable_collection import (
 )
 from src.scraper.company_careers.listing_completion import (
     AdaptiveListingCompletion,
+    check_atomic_collection,
     finish_authoritative_total,
 )
 
@@ -238,7 +239,6 @@ def _fetch_workforce_now(
 
     jobs: list[JobRecord] = []
     seen: set[str] = set()
-    seen_pages: set[tuple[str, ...]] = set()
     inventory: list[InventoryItem] = []
     failures: list[ItemFailure] = []
     total: int | None = None
@@ -255,7 +255,7 @@ def _fetch_workforce_now(
                 "effective_listing_job_ceiling", listing_budget.normal_job_budget
             )
         )
-        if len(jobs) >= effective_limit:
+        if len(inventory) >= effective_limit:
             metadata["stop_reason"] = "maximum_results_reached"
             break
         offset = page * page_size
@@ -269,17 +269,11 @@ def _fetch_workforce_now(
             )
         except (requests.RequestException, _BudgetExhausted):
             return _partial_result(metadata, jobs, inventory, failures)
-        rows, current_total = _wfn_listing(payload, offset, page_size)
+        rows, current_total = _wfn_listing(payload, offset, page_size, metadata)
         metadata["pages_completed"] += 1
         total = _stable_total(total, current_total, "ADP Workforce Now", metadata)
-        page_ids = tuple(
-            _stable_id(row.get("itemID"), "ADP Workforce Now itemID") for row in rows
-        )
-        if page_ids in seen_pages:
-            metadata.update(repeated_page=True, stop_reason="repeated_page")
-            mark_collection_changed(metadata, offset=offset)
-        seen_pages.add(page_ids)
-        if metadata.get("collection_changed_during_scan"):
+        page_ids = [_stable_id(row.get("itemID"), "ADP Workforce Now itemID") for row in rows]
+        if not _accept_window(page_ids, seen, metadata, offset):
             break
         listing_budget.record_decision(
             metadata,
@@ -290,13 +284,9 @@ def _fetch_workforce_now(
             detail_requests_coupled=True,
         )
         effective_limit = int(metadata["effective_listing_job_ceiling"])
-        for row in rows:
-            item_id = _stable_id(row.get("itemID"), "ADP Workforce Now itemID")
-            if item_id in seen:
-                metadata.update(repeated_stable_ids=True, stop_reason="repeated_stable_ids")
-                mark_collection_changed(metadata, offset=offset, overlap_count=1)
+        for row, item_id in zip(rows, page_ids):
+            if len(inventory) >= effective_limit:
                 break
-            seen.add(item_id)
             inventory_item = InventoryItem(_wfn_job_id(target, query, item_id), _wfn_source(target, query))
             inventory.append(inventory_item)
             detail_url = f"{target.endpoint_url}/{item_id}"
@@ -307,9 +297,12 @@ def _fetch_workforce_now(
                     params=common, headers=headers,
                 )
             except requests.RequestException as exc:
-                failures.append(
-                    ItemFailure(inventory_item.item_id, str(exc), retryable=True)
-                )
+                failures.append(ItemFailure(inventory_item.item_id, type(exc).__name__, retryable=True))
+                if exc.response is not None and (
+                    exc.response.status_code == 429 or "Retry-After" in exc.response.headers
+                ):
+                    metadata["stop_reason"] = "rate_limited"
+                    return _partial_result(metadata, jobs, inventory, failures)
                 continue
             except _BudgetExhausted:
                 failures.append(
@@ -332,15 +325,12 @@ def _fetch_workforce_now(
                 metadata["rejected_record_reason"] = "missing_stable_location"
                 continue
             jobs.append(job)
-            if len(jobs) >= effective_limit:
-                break
         metadata["pages"].append({"offset": offset, "jobs_returned": len(rows)})
         metadata["jobs_normalized"] = len(jobs)
-        # Overlap makes this traversal unusable. Keep the shared request
-        # budget available for the one independent replacement.
-        if metadata["collection_changed_during_scan"]:
+        if len(inventory) < offset + len(rows):
+            metadata["stop_reason"] = "maximum_results_reached"
             break
-        if offset + len(rows) >= current_total:
+        if offset + len(rows) == current_total:
             metadata["stop_reason"] = "total_jobs_reached"
             break
         if not rows:
@@ -414,7 +404,6 @@ def _fetch_myjobs(
     )
     jobs: list[JobRecord] = []
     seen: set[str] = set()
-    seen_pages: set[tuple[str, ...]] = set()
     total: int | None = None
     listing_budget = AdaptiveListingCompletion(
         int(target.max_pages),
@@ -471,15 +460,11 @@ def _fetch_myjobs(
                     capabilities_used=frozenset({"inventory", "partial_progress"}),
                 )
             raise
-        rows, current_total = _myjobs_listing(payload, page_size, offset)
+        rows, current_total = _myjobs_listing(payload, page_size, offset, metadata)
         metadata["pages_completed"] += 1
         total = _stable_total(total, current_total, "ADP MyJobs", metadata)
-        page_ids = tuple(_stable_id(row.get("reqId"), "ADP MyJobs reqId") for row in rows)
-        if page_ids in seen_pages:
-            metadata.update(repeated_page=True, stop_reason="repeated_page")
-            mark_collection_changed(metadata, offset=offset)
-        seen_pages.add(page_ids)
-        if metadata.get("collection_changed_during_scan"):
+        page_ids = [_stable_id(row.get("reqId"), "ADP MyJobs reqId") for row in rows]
+        if not _accept_window(page_ids, seen, metadata, offset):
             break
         listing_budget.record_decision(
             metadata,
@@ -490,22 +475,15 @@ def _fetch_myjobs(
         )
         effective_limit = int(metadata["effective_listing_job_ceiling"])
         for row in rows:
-            req_id = _stable_id(row.get("reqId"), "ADP MyJobs reqId")
-            if req_id in seen:
-                metadata.update(repeated_stable_ids=True, stop_reason="repeated_stable_ids")
-                mark_collection_changed(metadata, offset=offset, overlap_count=1)
-                break
             jobs.append(_normalize_myjobs(row, target))
-            seen.add(req_id)
             if len(jobs) >= effective_limit:
                 break
         metadata["pages"].append({"offset": offset, "jobs_returned": len(rows)})
         metadata["jobs_normalized"] = len(jobs)
-        # Overlap makes this traversal unusable. Keep the shared request
-        # budget available for the one independent replacement.
-        if metadata["collection_changed_during_scan"]:
+        if len(jobs) < offset + len(rows):
+            metadata["stop_reason"] = "maximum_results_reached"
             break
-        if offset + len(rows) >= current_total:
+        if offset + len(rows) == current_total:
             metadata["stop_reason"] = "total_jobs_reached"
             break
         if not rows:
@@ -527,7 +505,7 @@ def _fetch_myjobs(
     )
 
 
-def _wfn_listing(payload: Any, offset: int, page_size: int) -> tuple[list[Mapping[str, Any]], int]:
+def _wfn_listing(payload: Any, offset: int, page_size: int, metadata=None) -> tuple[list[Mapping[str, Any]], int]:
     if not isinstance(payload, Mapping) or not isinstance(payload.get("jobRequisitions"), list):
         raise AdapterError("ADP Workforce Now listing response is malformed")
     rows = payload["jobRequisitions"]
@@ -540,22 +518,49 @@ def _wfn_listing(payload: Any, offset: int, page_size: int) -> tuple[list[Mappin
         raise AdapterError("ADP Workforce Now listing response is malformed")
     meta = payload["meta"]
     total = _nonnegative_int(meta.get("totalNumber"), "ADP Workforce Now totalNumber")
-    if meta.get("startSequence") != offset:
+    if type(meta.get("startSequence")) is not int or meta["startSequence"] != offset:
         raise AdapterError("ADP Workforce Now startSequence did not match the requested offset")
     if len(rows) > page_size or any(not isinstance(row, Mapping) for row in rows):
         raise AdapterError("ADP Workforce Now page exceeded its bound or contained a malformed row")
+    _require_dense_window(payload, rows, total, offset, page_size, metadata)
     return rows, total
 
 
-def _myjobs_listing(payload: Any, page_size: int, offset: int) -> tuple[list[Mapping[str, Any]], int]:
+def _accept_window(ids, seen, metadata, offset):
+    # Reject a whole overlapping window before any of its detail requests.
+    if metadata.get("collection_changed_during_scan"):
+        return False
+    overlap = len(ids) - len(set(ids).difference(seen))
+    if overlap:
+        metadata.update(repeated_stable_ids=True, stop_reason="repeated_stable_ids")
+        mark_collection_changed(metadata, offset=offset, overlap_count=overlap)
+        return False
+    seen.update(ids)
+    return True
+
+
+def _require_dense_window(payload, rows, total, offset, page_size, metadata):
+    # Both protocols advance by a fixed width. A hole cannot be recovered
+    # by blindly advancing, or by hydrating the visible subset.
+    if metadata is not None:
+        metadata.update(total_available=total, authoritative_total_present=True,
+                        result_count=len(rows), end_index=offset + len(rows))
+    if offset + len(rows) == total:
+        check_atomic_collection(payload, provider="ADP", size=total, metadata=metadata)
+    if len(rows) != min(page_size, total - offset):
+        if metadata is not None:
+            metadata["pagination_evidence_conflicting"] = True
+        raise AdapterError("ADP listing window did not match the reported total and fixed offset")
+
+
+def _myjobs_listing(payload: Any, page_size: int, offset: int, metadata=None) -> tuple[list[Mapping[str, Any]], int]:
     if not isinstance(payload, Mapping) or not isinstance(payload.get("jobRequisitions"), list):
         raise AdapterError("ADP MyJobs listing response is malformed")
     total = _nonnegative_int(payload.get("count"), "ADP MyJobs count")
     rows = payload["jobRequisitions"]
     if len(rows) > page_size or any(not isinstance(row, Mapping) for row in rows):
         raise AdapterError("ADP MyJobs page exceeded its bound or contained a malformed row")
-    if total > offset and not rows:
-        raise AdapterError("ADP MyJobs returned an empty page before its reported total")
+    _require_dense_window(payload, rows, total, offset, page_size, metadata)
     return rows, total
 
 
@@ -663,8 +668,8 @@ def _get_json(
         raise AdapterError(f"ADP {label} returned transient upstream maintenance redirect")
     if 300 <= response.status_code < 400:
         raise AdapterError(f"ADP {label} returned an unreviewed redirect")
-    if response.status_code in {408, 425, 429, 500, 502, 503, 504}:
-        raise requests.HTTPError(f"ADP {label} returned HTTP {response.status_code}")
+    if response.status_code in {408, 425, 429, 500, 502, 503, 504} or "Retry-After" in getattr(response, "headers", {}):
+        raise requests.HTTPError(f"ADP {label} returned HTTP {response.status_code}", response=response)
     if response.status_code != 200:
         raise AdapterError(f"ADP {label} returned HTTP {response.status_code}")
     content = bytes(getattr(response, "content", b"") or b"")

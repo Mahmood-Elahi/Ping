@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+import pytest
 import requests
 
 from src.scraper.company_careers.adapters import adp, browser_rendered_html
@@ -80,13 +81,13 @@ class AdpPhase4ProtocolTests(unittest.TestCase):
         self.assertEqual(len(result.inventory_items), 1)
 
     def test_workforce_now_total_mutation_discards_first_traversal(self):
-        first = wfn_item(item_id="first_1", external_id="1001")
+        first = [wfn_item(item_id=f"first_{i}", external_id=str(1001+i)) for i in range(10)]
         changed = wfn_item(item_id="first_2", external_id="1002")
         stable = wfn_item(item_id="second_1", external_id="2001")
         session = Session(
             gets=[
-                identity(), wfn_page([first], total=11), Response(first),
-                wfn_page([changed], offset=10, total=10),
+                identity(), wfn_page(first, total=12), *(Response(item) for item in first),
+                wfn_page([changed], offset=10, total=11),
                 identity(), wfn_page([stable], total=1), Response(stable),
             ]
         )
@@ -238,3 +239,37 @@ class CrossCuttingPhase4Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_adp_rejects_overlap_before_detail_and_restarts_within_budget():
+    old = wfn_item()
+    new = wfn_item(item_id="new_1", external_id="2001")
+    session = Session(gets=[identity(), wfn_page([old, old]), identity(), wfn_page([new]), Response(new)])
+    result = adp.fetch_jobs(session, wfn_target(max_jobs=10, protocol_request_budget=5))
+    assert result.scan["first_traversal_mutation"]["overlapping_ids"] == 1
+    assert result.scan["requests_consumed"] == 5
+    assert [j.raw_metadata["item_id"] for j in result.jobs] == ["new_1"]
+
+
+def test_adp_counts_unreadable_ids_against_bound_and_stops_on_pressure():
+    rows = [wfn_item(item_id=f"id_{i}", external_id=str(2001+i)) for i in range(10)]
+    for response, limit, stop in [
+        (requests.Timeout(), 1, "maximum_results_reached"),
+        (Response({}, status=429), 10, "rate_limited"),
+    ]:
+        session = Session(gets=[identity(), wfn_page(rows, total=20001), response])
+        result = adp.fetch_jobs(session, wfn_target(max_jobs=limit, protocol_request_budget=5))
+        assert not result.scan["scan_complete"] and result.scan["stop_reason"] == stop
+        assert len(result.inventory_items) == len(result.item_failures) == 1
+        assert len(session.calls) == 3
+
+
+def test_adp_does_not_hydrate_a_false_terminal():
+    for conflict in ({"nextCursor": "more"}, {"has_next_page": True}, {"total": 2}):
+        terminal = {"jobRequisitions": [wfn_item()],
+                    "meta": {"startSequence": 0, "totalNumber": 1, **conflict}}
+        session = Session(gets=[identity(), Response(terminal)])
+        with pytest.raises(AdapterError):
+            adp.fetch_jobs(session, wfn_target())
+        assert len(session.calls) == 2
+        assert session.adp_pagination["pagination_evidence_conflicting"]

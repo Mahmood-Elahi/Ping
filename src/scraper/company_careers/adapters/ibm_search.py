@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from urllib.parse import parse_qs, urlsplit
 from typing import Any, List
 
 import requests
@@ -28,11 +29,10 @@ DEFAULT_SEARCH_TERMS = ["hashicorp"]
 def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 20) -> List[JobRecord]:
     search_terms = target.search_terms or DEFAULT_SEARCH_TERMS
     jobs: List[JobRecord] = []
-    seen: set[str] = set()
     by_id: dict[str, JobRecord] = {}
     metadata = SourceScanMetadata(
         endpoint_variant="search_terms_offset_v2",
-        page_size=PAGE_SIZE,
+        page_size=PAGE_SIZE, scope_unproven=True, unverified_job_ownership=True,
         maximum_pages=max(1, target.max_pages),
     )
     publish_source_scan_metadata(session, metadata)
@@ -41,6 +41,7 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
     source_request_ceiling = len(search_terms) * max(1, target.max_pages) + extra_request_allowance
 
     for term in search_terms:
+        term_seen: set[str] = set()
         term_complete = False
         observed_total: int | None = None
         normal_pages = max(1, target.max_pages)
@@ -67,83 +68,78 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
                     "Content-Type": "application/json",
                     "Referer": "https://www.ibm.com/",
                 },
-                timeout=timeout,
+                timeout=timeout, allow_redirects=False,
             )
             if response.status_code != 200:
                 raise AdapterError(f"IBM Careers search HTTP {response.status_code}")
 
             items, current_total = _listing(response.json())
             metadata["pages_completed"] += 1
-            if current_total is not None:
-                if observed_total is not None and current_total != observed_total:
-                    raise AdapterError(
-                        "IBM Careers authoritative total changed during pagination"
-                    )
+            if page == 0:
                 observed_total = current_total
                 if len(search_terms) == 1:
                     metadata["total_available"] = current_total
-                    metadata["authoritative_total_present"] = True
-            if not items:
-                term_complete = True
-                break
+                    metadata["authoritative_total_present"] = current_total is not None
+            elif current_total is None or current_total != observed_total:
+                metadata["total_count_changed"] = True
+                raise AdapterError("IBM Careers authoritative total changed during pagination")
+            if getattr(response, "url", None) != SEARCH_URL or getattr(response, "history", ()):
+                raise AdapterError("IBM Careers response identity mismatch")
+            if len(items) > PAGE_SIZE or (
+                current_total is not None and len(items) != min(PAGE_SIZE, current_total - page * PAGE_SIZE)
+            ):
+                metadata["pagination_evidence_conflicting"] = True
+                raise AdapterError("IBM Careers window contradicts the authoritative total")
 
             for hit in items:
                 source = hit.get("_source") if isinstance(hit, dict) else {}
                 if not isinstance(source, dict):
                     raise AdapterError("IBM Careers returned a malformed search hit")
-                job_id = _job_id(source)
-                if not job_id:
-                    raise AdapterError("IBM Careers returned a job without a stable ID")
+                job_id = _job_id(source, target)
+                if job_id in term_seen:
+                    raise AdapterError("IBM Careers duplicate stable ID in one query")
+                term_seen.add(job_id)
                 location = str(source.get("field_keyword_19") or "")
                 job = JobRecord(
-                        job_id=job_id,
-                        title=str(source.get("title") or ""),
-                        company=target.name,
-                        location=location,
-                        url=str(source.get("url") or ""),
-                        updated_at="",
-                        source="custom:ibm_search",
-                        departments=[str(source.get("field_keyword_08"))]
-                        if source.get("field_keyword_08")
-                        else [],
-                        offices=[location] if location else [],
-                        description=source.get("description"),
-                    )
-                if job_id in seen:
+                    job_id=job_id,
+                    title=str(source.get("title") or ""),
+                    company=target.name,
+                    location=location,
+                    url=str(source.get("url") or ""),
+                    updated_at="",
+                    source="custom:ibm_search",
+                    departments=[str(source.get("field_keyword_08"))]
+                    if source.get("field_keyword_08")
+                    else [],
+                    offices=[location] if location else [],
+                    description=source.get("description"),
+                )
+                if job_id in by_id:
                     if by_id[job_id].to_dict() != job.to_dict():
                         raise AdapterError("IBM Careers returned a conflicting duplicate stable ID")
                     continue
-                seen.add(job_id)
                 by_id[job_id] = job
                 jobs.append(job)
 
-            observed_results = page * PAGE_SIZE + len(items)
-            if observed_total is not None and observed_results >= observed_total:
-                term_complete = True
-                break
-            if len(items) < PAGE_SIZE:
+            if observed_total is None:
+                metadata.update(scan_completeness_reason="exact_total_unavailable",
+                                stop_reason="exact_total_unavailable")
+                return jobs
+            if len(term_seen) == observed_total:
                 term_complete = True
                 break
         if not term_complete:
             safety_limited = True
+            break
 
+    # A keyword index cannot prove the default employer inventory or a
+    # subsidiary relationship. Report exact traversal separately from scope.
     if not safety_limited:
-        metadata["total_available"] = len(jobs)
-        record_terminal_evidence(
-            metadata,
-            "authoritative_total_or_short_page",
-            "all_search_terms_exhausted",
-            has_more=False,
-            terminal_page_observed=True,
-        )
-    metadata["scan_complete"] = not safety_limited
-    metadata["scan_completeness_reason"] = (
-        "safety_limit_reached" if safety_limited else "all_search_terms_exhausted"
-    )
-    metadata["stop_reason"] = (
-        "maximum_pages_reached" if safety_limited else "all_search_terms_exhausted"
-    )
-    metadata["safety_limit_reached"] = safety_limited
+        record_terminal_evidence(metadata, "search_terms_terminal", "all_search_terms_exhausted",
+                                 has_more=False, terminal_page_observed=True)
+    metadata.update(scan_complete=False, safety_limit_reached=safety_limited,
+                    scan_completeness_reason="safety_limit_reached" if safety_limited else "query_scope_unproven",
+                    stop_reason="maximum_pages_reached" if safety_limited else "query_scope_unproven")
     return jobs
 
 
@@ -158,7 +154,7 @@ def _listing(payload: Any) -> tuple[list[Any], int | None]:
     if raw_total is None:
         return items, None
     if isinstance(raw_total, dict):
-        if raw_total.get("relation", "eq") != "eq":
+        if raw_total.get("relation") != "eq":
             return items, None
         raw_total = raw_total.get("value")
     if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
@@ -211,9 +207,13 @@ def _request_body(term: str, page: int) -> dict:
     }
 
 
-def _job_id(source: dict[str, Any]) -> str:
-    url = str(source.get("url") or "")
-    match = re.search(r"[?&]jobId=(\d+)", url)
-    if match:
-        return match.group(1)
-    return str(source.get("_id") or url or source.get("title") or "")
+def _job_id(source: dict[str, Any], target: CompanyTarget) -> str:
+    url = urlsplit(str(source.get("url") or ""))
+    ids = parse_qs(url.query, keep_blank_values=True).get("jobId", [])
+    if (url.scheme != "https" or url.netloc != "careers.ibm.com"
+            or (target.allowed_apply_hosts and url.netloc not in target.allowed_apply_hosts)
+            or url.path != "/careers/JobDetail" or url.fragment
+            or len(ids) != 1 or not re.fullmatch(r"[0-9]+", ids[0])
+            or not isinstance(source.get("title"), str) or not source["title"].strip()):
+        raise AdapterError("IBM Careers job identity mismatch")
+    return ids[0]

@@ -355,3 +355,23 @@ def test_workday_nested_partitions_reserve_states_for_remaining_parent_siblings(
         assert len(session.post_calls) == 1
         assert not session.post_calls[0][1]["json"].get("appliedFacets")
         assert not result.scan["scan_complete"]
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("adapter,fixture", [
+    (eightfold, eightfold_fixture), (icims, icims_fixture), (sf, sap_fixture),
+])
+def test_provider_hold_never_spends_the_transient_retry(adapter, fixture, status):
+    if adapter is icims:
+        response = fixture.Response({}, status=status)
+        session = fixture.Session([response])
+    else:
+        response = fixture.FakeResponse("", status)
+        session = fixture.FakeSession([response])
+    if status == 503:
+        response.headers["Retry-After"] = "90"
+    result, = CompanyCareersScanner(
+        targets=[fixture.target()], session=session, parent_source_mappings=[],
+    ).scan().results
+    assert len(session.calls) == 1 and str(status) in result.error
+    assert not result.scan_complete and not result.authoritative_for_absence

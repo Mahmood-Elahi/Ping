@@ -17,7 +17,7 @@ from src.scraper.company_careers.models import (
 from src.scraper.company_careers.source_cooldown import _parse_timestamp, cooldown_active, source_health_key
 from src.scraper.company_careers.workday_throttle import (
     CORRELATED_SPACING, HOST, LISTING, SPACING, WINDOW,
-    WorkdayListingSession, WorkdayRateLimit, WorkdayThrottle, retry_seconds,
+    WorkdayListingSession, WorkdayRateLimit, WorkdayThrottle,
 )
 
 
@@ -350,16 +350,10 @@ class WorkdayAdmission(WorkdayThrottle):
             self.report_hold(self.candidate.index, status, deadline)
 
     def observe_service_retry_after(self, host, header):
-        wall_now = self.wall_clock()
-        delay = retry_seconds(header, wall_now)
-        if delay is None:
-            return
-        now = self.clock()
-        if now + delay > self._retry_at.get(host, (float("-inf"), 0))[0]:
-            self._retry_at[host] = now + delay, wall_now + delay
-        deadline = self.known_host_deadline(host)
+        deadline = super().observe_service_retry_after(host, header)
         if deadline is not None:
-            self._record_hold(503, deadline.isoformat())
+            self._record_hold(503, deadline)
+        return deadline
 
 
 class WorkdayBudgetSession(WorkdayListingSession):
@@ -384,8 +378,6 @@ class WorkdayBudgetSession(WorkdayListingSession):
         def honor_retry_after(response, **_kwargs):
             host = urlsplit(request.url).hostname
             retry_after = response.headers.get("Retry-After")
-            if response.status_code == 503:
-                self.throttle.observe_service_retry_after(host, retry_after)
             if response.status_code == 429:
                 _, self.rejection_deadline = self.throttle.throttled(host, retry_after)
                 error = WorkdayRateLimit(

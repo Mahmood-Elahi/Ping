@@ -236,3 +236,45 @@ def test_workday_public_boundary_rejects_raw_transport_content_and_preserves_sca
     events, rejected = _read_public_events(path)
     assert [event["type"] for event in events] == ["workday_post", "run_start"]
     assert rejected == 1
+
+
+def test_service_hold_blocks_alias_only_and_survives_in_receipts(monkeypatch):
+    calls = []
+
+    def dispatch(_, request, **kwargs):
+        calls.append(request.url)
+        return fake_response(request, 503, retry_after="120")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", dispatch)
+    policy = WorkdayThrottle(clock=lambda: 0, wall_clock=AS_OF.timestamp)
+    session = policy.session()
+    url = "https://same.wd1.myworkdayjobs.com/wday/cxs/same/External/jobs"
+    assert session.post(url).status_code == 503
+    assert session.service_retry_at == (AS_OF + timedelta(seconds=120)).isoformat()
+    assert policy.observe_service_retry_after("same.wd1.myworkdayjobs.com", "15") == session.service_retry_at
+    with pytest.raises(WorkdayRateLimit) as exc:
+        policy.session().post(url.replace("External", "Other"))
+    assert not exc.value.physical and calls == [url]
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_hold_survives_unreadable_response_body(monkeypatch, status):
+    class BrokenBody:
+        def stream(self, *_args, **_kwargs):
+            raise requests.ReadTimeout()
+
+    def dispatch(_, request, **kwargs):
+        response = requests.Response()
+        response.status_code = status
+        response.headers["Retry-After"] = "120"
+        response.raw = BrokenBody()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", dispatch)
+    policy = WorkdayThrottle(clock=lambda: 0, wall_clock=AS_OF.timestamp)
+    url = "https://same.wd1.myworkdayjobs.com/wday/cxs/same/External/jobs"
+    with pytest.raises(WorkdayRateLimit if status == 429 else requests.ReadTimeout):
+        policy.session().post(url)
+    with pytest.raises(WorkdayRateLimit) as held:
+        policy.session().post(url)
+    assert not held.value.physical and held.value.retry_at == (AS_OF + timedelta(seconds=120)).isoformat()

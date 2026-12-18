@@ -601,7 +601,8 @@ def test_rendering_failure_preserves_child_exit_code(monkeypatch, tmp_path, caps
 def test_dashboard_emits_new_summary_and_persists_authority_from_the_scanner(monkeypatch, tmp_path, capsys):
     target = CompanyTarget(name="Offline endpoint", platform="greenhouse", slug="offline")
     monkeypatch.setitem(scanner.ADAPTERS, "greenhouse", lambda *_: AdapterResult(
-        jobs=[], scan=SourceScanMetadata(authoritative_total_present=True, total_available=0),
+        jobs=[], scan=SourceScanMetadata(authoritative_total_present=True, total_available=0,
+                                          source_identity_status="validated"),
     ))
     monkeypatch.setattr(update_student_dashboard, "load_target_companies", lambda **_kw: [target])
     store = FakeStore()
