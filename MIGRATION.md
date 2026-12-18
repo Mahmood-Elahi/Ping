@@ -8,7 +8,7 @@ workflow dispatch, remote write, canary, migration or source activation is part 
 - [x] Audit README, architecture, source contracts, operations, workflow, source, tests, SQL, config and historical rollback records. The detached base was bfaa053. Tag `python-final` (ecfe371) includes the incoming changes to 84 files and four new acquisition/runtime tests and scripts. Untracked private audit data stays outside version control.
 - [x] Run public suite on an isolated copy with a seccomp socket filter permitting only AF_UNIX. CPython 3.11.17, pytest 9.1.1, external plugins disabled. 3,429 passed, 842 subtests passed, 11 deselected in 133.50 seconds. All eight inputs listed in tests/private_evidence_manifest.json are unavailable. The manifest refers to the tagged tests.
 - [x] Record baseline. 533 unique companies and scopes, 532 active, one parked, 27 discovery only. cloc 1.98 on tracked py/sql files counted 101,804 Python and 6,138 SQL lines. Nine warm single-core samples gave medians of 298.74 ms for dashboard registry + keys, 26.97 ms for 10k HTML conversions and 70.37 ms for 10k finalizations.
-- [ ] Save deterministic Python examples, compare effective targets, exact keys, scoring, dates and lifecycle.
+- [x] Save deterministic Python examples, compare effective targets, exact keys, scoring, dates and lifecycle.
 - [ ] Implement bounded transport, retries, health, central finalization and Workday scheduling.
 - [ ] Implement and replay provider variants and browser protocols. Reconcile dispatch to registry.
 - [ ] Verify persistence, resume, retention, Sheets and CLI with offline doubles.
@@ -159,3 +159,15 @@ provided. Ranking preserves the relocation-disabled profile variant and rejects
 missing lifecycle annotations. Greenhouse, Ashby and selective detail requests
 now share the student signal and location rules. Standalone lifecycle and
 retention testing remains open.
+
+### Lifecycle and dates
+
+139 reconciliations, 98 normalized dates, 98 posting annotations, 97 trusted
+timestamps, 95 unverified-date decisions and 54 retention ages agree with the
+tag. Cases preserve the original freshness schedule where it differs from
+production. Reconciliation tests compare every field of state, transitions,
+current and historical annotations, summaries, date failures and counters.
+Repeated calls do not mutate prior state. Additional tests cover conflicting
+owners, malformed scopes, invalid configuration, stale versus persisted jobs
+and the microsecond after the 60-day boundary. Reject removal thresholds below
+two complete scans even in custom configs to enforce the repository rule.

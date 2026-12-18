@@ -1,0 +1,98 @@
+{"date":"2026-12-09T00:00:00Z","now":"2026-12-09T00:00:00+00:00","origin":"test_charset_repair.py::test_imperial_oil_quarantine_preserves_existing_jobs[False]","want":"2026-12-09T00:00:00Z"}
+{"date":"2026-12-09T00:00:00Z","now":"2026-12-09T06:00:00+00:00","origin":"test_charset_repair.py::test_imperial_oil_quarantine_preserves_existing_jobs[False]","want":"2026-12-09T00:00:00Z"}
+{"date":"2026-12-09T00:00:00Z","now":"2026-12-09T12:00:00+00:00","origin":"test_charset_repair.py::test_imperial_oil_quarantine_preserves_existing_jobs[False]","want":"2026-12-09T00:00:00Z"}
+{"date":"2026-07-28T12:00:00+00:00","now":"2026-08-03T00:00:00+00:00","origin":"test_company_careers.py::CompanyCareersTests::test_student_relevance_rewards_recent_parseable_source_dates","want":"2026-07-28T12:00:00Z"}
+{"date":"2026-07-28T12:00:00Z","now":"2026-08-03T00:00:00+00:00","origin":"test_company_careers.py::CompanyCareersTests::test_student_relevance_rewards_recent_parseable_source_dates","want":"2026-07-28T12:00:00Z"}
+{"date":"2025-01-01T12:00:00+00:00","now":"2026-08-03T00:00:00+00:00","origin":"test_company_careers.py::CompanyCareersTests::test_student_relevance_rewards_recent_parseable_source_dates","want":"2025-01-01T12:00:00Z"}
+{"date":"2025-01-01T12:00:00Z","now":"2026-08-03T00:00:00+00:00","origin":"test_company_careers.py::CompanyCareersTests::test_student_relevance_rewards_recent_parseable_source_dates","want":"2025-01-01T12:00:00Z"}
+{"date":"2026-12-01T00:00:00Z","now":"2026-12-01T00:00:00+00:00","origin":"test_employer_listings.py::test_discovery_never_rekeys_or_closes_the_incumbent[target0-response0-static_html:ouster.applytojob.com]","want":"2026-12-01T00:00:00Z"}
+{"date":"2026-12-02T00:00:00Z","now":"2026-12-02T00:00:00+00:00","origin":"test_employer_listings.py::test_discovery_never_rekeys_or_closes_the_incumbent[target0-response0-static_html:ouster.applytojob.com]","want":"2026-12-02T00:00:00Z"}
+{"date":"2026-12-01T00:00:00Z","now":"2026-12-02T00:00:00+00:00","origin":"test_employer_listings.py::test_discovery_never_rekeys_or_closes_the_incumbent[target0-response0-static_html:ouster.applytojob.com]","want":"2026-12-01T00:00:00Z"}
+{"date":"2026-12-02T00:00:00Z","now":"2026-12-03T00:00:00+00:00","origin":"test_employer_listings.py::test_discovery_never_rekeys_or_closes_the_incumbent[target0-response0-static_html:ouster.applytojob.com]","want":"2026-12-02T00:00:00Z"}
+{"date":"2026-12-01T00:00:00Z","now":"2026-12-03T00:00:00+00:00","origin":"test_employer_listings.py::test_discovery_never_rekeys_or_closes_the_incumbent[target0-response0-static_html:ouster.applytojob.com]","want":"2026-12-01T00:00:00Z"}
+{"date":"2026-08-31T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_ats_update_time_supplies_neither_posting_age_nor_ranking_bonus","want":"2026-08-31T12:00:00Z"}
+{"date":"2026-08-31 10:00:00","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_ats_update_time_supplies_neither_posting_age_nor_ranking_bonus","want":null}
+{"date":"2026-08-31T07:00:00-07:00","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_ats_update_time_supplies_neither_posting_age_nor_ranking_bonus","want":"2026-08-31T14:00:00Z"}
+{"date":"2026-08-31T14:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_ats_update_time_supplies_neither_posting_age_nor_ranking_bonus","want":"2026-08-31T14:00:00Z"}
+{"date":"2026-08-31","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_corrected_posting_date_and_changed_url_preserve_discovery","want":"2026-08-31"}
+{"date":"2026-08-01","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_corrected_posting_date_and_changed_url_preserve_discovery","want":"2026-08-01"}
+{"date":"2026-08-31T12:00:00Z","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_corrected_posting_date_and_changed_url_preserve_discovery","want":"2026-08-31T12:00:00Z"}
+{"date":"2026-09-01","now":"2026-09-02T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_corrected_posting_date_and_changed_url_preserve_discovery","want":"2026-09-01"}
+{"date":"2026-08-31T12:00:00Z","now":"2026-09-02T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_corrected_posting_date_and_changed_url_preserve_discovery","want":"2026-08-31T12:00:00Z"}
+{"date":"2026-08-30","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_deadline_today_tomorrow_two_days_seven_days_and_passed","want":"2026-08-30"}
+{"date":"2026-09-01","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_deadline_today_tomorrow_two_days_seven_days_and_passed","want":"2026-09-01"}
+{"date":"2026-09-02","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_deadline_today_tomorrow_two_days_seven_days_and_passed","want":"2026-09-02"}
+{"date":"2026-09-07","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_deadline_today_tomorrow_two_days_seven_days_and_passed","want":"2026-09-07"}
+{"date":"2026-08-01","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_explicit_repost_retains_discovery_and_replaces_the_posting_date","want":"2026-08-01"}
+{"date":"2026-09-01T03:00:00-07:00","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_explicit_repost_retains_discovery_and_replaces_the_posting_date","want":"2026-09-01T10:00:00Z"}
+{"date":"2026-09-01T10:00:00Z","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_explicit_repost_retains_discovery_and_replaces_the_posting_date","want":"2026-09-01T10:00:00Z"}
+{"date":"2026-08-01","now":"2026-09-02T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_explicit_repost_retains_discovery_and_replaces_the_posting_date","want":"2026-08-01"}
+{"date":"2026-01-01","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_freshness_annotations_do_not_change_ranking_semantics_or_order","want":"2026-01-01"}
+{"date":"late summer-ish","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_missing_and_malformed_dates_never_remove_a_present_job","want":null}
+{"date":"whenever","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_missing_and_malformed_dates_never_remove_a_present_job","want":null}
+{"date":"2026-08-10T10:43:36.683Z","now":"2026-09-09T10:43:36.683000+00:00","origin":"test_freshness.py::FreshnessTests::test_old_smartrecruiters_listing_found_today_is_stale","want":"2026-08-10T10:43:36.683000Z"}
+{"date":"2026-08-10T10:43:36.683000Z","now":"2026-09-09T10:43:36.683000+00:00","origin":"test_freshness.py::FreshnessTests::test_old_smartrecruiters_listing_found_today_is_stale","want":"2026-08-10T10:43:36.683000Z"}
+{"date":"2026-09-09T10:43:36.683000Z","now":"2026-09-09T10:43:36.683000+00:00","origin":"test_freshness.py::FreshnessTests::test_old_smartrecruiters_listing_found_today_is_stale","want":"2026-09-09T10:43:36.683000Z"}
+{"date":"2026-08-21T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_posting_age_is_independent_of_first_discovery","want":"2026-08-21T12:00:00Z"}
+{"date":"2026-09-03T10:00:00Z","now":"2026-09-03T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_publication_after_confirmed_closure_marks_an_ashby_repost","want":"2026-09-03T10:00:00Z"}
+{"date":"2026-09-02T12:00:00Z","now":"2026-09-03T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_publication_after_confirmed_closure_marks_an_ashby_repost","want":"2026-09-02T12:00:00Z"}
+{"date":"2026-08-31T12:00:00Z","now":"2026-09-03T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_publication_after_confirmed_closure_marks_an_ashby_repost","want":"2026-08-31T12:00:00Z"}
+{"date":"2026-08-29","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_ranked_json_and_csv_are_backward_compatible_and_explainable","want":"2026-08-29"}
+{"date":"Posted 3 days ago","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_source_date_allowlist_and_malformed_dates_are_reported","want":"2026-08-28"}
+{"date":"August 28, 2026","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_source_date_allowlist_and_malformed_dates_are_reported","want":"2026-08-28"}
+{"date":"2026-07-01","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_stale_posting_with_imminent_deadline_is_apply_now","want":"2026-07-01"}
+{"date":"2026-08-30T05:00:00-07:00","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_timezone_boundary_and_naive_reference_rejected","want":"2026-08-30T12:00:00Z"}
+{"date":"2026-08-30T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_timezone_boundary_and_naive_reference_rejected","want":"2026-08-30T12:00:00Z"}
+{"date":"2026-08-19T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_verified_posting_date_survives_conflicting_observations","want":"2026-08-19T12:00:00Z"}
+{"date":"2026-08-16T12:00:00Z","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_verified_posting_date_survives_conflicting_observations","want":"2026-08-16T12:00:00Z"}
+{"date":"2026-08-28","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_verified_posting_date_survives_conflicting_observations","want":"2026-08-28"}
+{"date":"Yesterday","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_verified_posting_date_survives_conflicting_observations","want":"2026-08-31"}
+{"date":"2026-08-31","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_verified_posting_date_survives_conflicting_observations","want":"2026-08-31"}
+{"date":"invalid","now":"2026-09-01T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_verified_posting_date_survives_conflicting_observations","want":null}
+{"date":"Posted 30+ Days Ago","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness.py::FreshnessTests::test_workday_thirty_plus_days_does_not_invent_a_posting_date","want":"2026-08-01"}
+{"date":"2026-07-02T12:00:00Z","now":"2026-07-02T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-07-02T12:00:00Z"}
+{"date":"2026-08-29T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-08-29T12:00:00Z"}
+{"date":"2026-08-28T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-08-28T12:00:00Z"}
+{"date":"not-a-date","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":null}
+{"date":"2026-08-26T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-08-26T12:00:00Z"}
+{"date":"2026-08-16T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-08-16T12:00:00Z"}
+{"date":"2026-08-01T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-08-01T12:00:00Z"}
+{"date":"2026-08-23T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-08-23T12:00:00Z"}
+{"date":"2026-07-27T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-07-27T12:00:00Z"}
+{"date":"2026-08-27T12:00:00Z","now":"2026-08-31T12:00:00+00:00","origin":"test_freshness_replay.py::FreshnessReplayTests::test_replay_is_deterministic_and_preserves_ranking","want":"2026-08-27T12:00:00Z"}
+{"date":"2026-08-03T12:00:00+00:00","now":"2026-08-03T12:00:00+00:00","origin":"test_google_sheets_publisher.py::GoogleSheetsPublisherTests::test_first_publication_reads_legacy_rows_and_only_grows_managed_sheets","want":"2026-08-03T12:00:00Z"}
+{"date":"2026-08-02T12:00:00+00:00","now":"2026-08-03T12:00:00+00:00","origin":"test_google_sheets_publisher.py::GoogleSheetsPublisherTests::test_first_publication_reads_legacy_rows_and_only_grows_managed_sheets","want":"2026-08-02T12:00:00Z"}
+{"date":"2026-07-20T12:00:00+00:00","now":"2026-08-03T12:00:00+00:00","origin":"test_google_sheets_publisher.py::GoogleSheetsPublisherTests::test_first_publication_reads_legacy_rows_and_only_grows_managed_sheets","want":"2026-07-20T12:00:00Z"}
+{"date":"2026-10-12T12:00:00Z","now":"2026-10-12T12:00:00+00:00","origin":"test_inventory_authority.py::test_authoritative_complete_persists_positives_and_reconciles_absence","want":"2026-10-12T12:00:00Z"}
+{"date":"2026-10-12T12:00:00Z","now":"2026-10-13T12:00:00+00:00","origin":"test_inventory_authority.py::test_authoritative_complete_persists_positives_and_reconciles_absence","want":"2026-10-12T12:00:00Z"}
+{"date":"2026-10-13T12:00:00Z","now":"2026-10-13T12:00:00+00:00","origin":"test_inventory_authority.py::test_authoritative_complete_persists_positives_and_reconciles_absence","want":"2026-10-13T12:00:00Z"}
+{"date":"2026-10-12T00:00:00Z","now":"2026-10-12T12:00:00+00:00","origin":"test_jobseek_smartrecruiters_adaptation.py::test_actual_adapter_faults_cannot_advance_lifecycle_absence","want":"2026-10-12T00:00:00Z"}
+{"date":"2026-10-10T12:00:00Z","now":"2026-10-10T12:00:00+00:00","origin":"test_phase5_batch4_rollout.py::test_lightspeed_disjoint_and_unknown_overlap_remain_independent","want":"2026-10-10T12:00:00Z"}
+{"date":"2026-10-10T12:00:00Z","now":"2026-10-10T13:00:00+00:00","origin":"test_phase5_batch4_rollout.py::test_lightspeed_disjoint_and_unknown_overlap_remain_independent","want":"2026-10-10T12:00:00Z"}
+{"date":"2026-10-10T12:00:00Z","now":"2026-10-10T14:00:00+00:00","origin":"test_phase5_multi_scope_lifecycle.py::test_scope_owned_record_closes_and_reopens_independently","want":"2026-10-10T12:00:00Z"}
+{"date":"2026-10-10T00:00:00Z","now":"2026-10-10T00:00:00+00:00","origin":"test_phase6_incremental_optimization.py::test_10_positive_only_reconciliation_does_not_increment_missing","want":"2026-10-10T00:00:00Z"}
+{"date":"2026-10-20T05:00:26.798136Z","now":"2026-12-02T04:23:32.298992+00:00","origin":"test_retention.py::test_run_439_lever_dates_never_authorize_pruning[Zoox-2026-10-02T20:29:21.193000Z-2026-10-20T05:00:26.798136Z]","want":"2026-10-20T05:00:26.798136Z"}
+{"date":"2026-10-07T23:03:49.428814Z","now":"2026-12-02T04:23:32.298992+00:00","origin":"test_retention.py::test_run_439_lever_dates_never_authorize_pruning[Aeva Technologies-2026-09-30T00:12:30.230000Z-2026-10-07T23:03:49.428814Z]","want":"2026-10-07T23:03:49.428814Z"}
+{"date":"2026-10-06T22:39:11.98549Z","now":"2026-12-02T04:23:32.298992+00:00","origin":"test_retention.py::test_run_439_lever_dates_never_authorize_pruning[Magnet Forensics-2026-09-18T16:11:09.102000Z-2026-10-06T22:39:11.98549Z]","want":"2026-10-06T22:39:11.985490Z"}
+{"date":"2026-10-06T13:20:41.253369Z","now":"2026-12-02T04:23:32.298992+00:00","origin":"test_retention.py::test_run_439_lever_dates_never_authorize_pruning[Spotify-2026-10-01T11:42:05.650000Z-2026-10-06T13:20:41.253369Z]","want":"2026-10-06T13:20:41.253369Z"}
+{"date":"2026-10-05T14:31:23.56036Z","now":"2026-12-02T04:23:32.298992+00:00","origin":"test_retention.py::test_run_439_lever_dates_never_authorize_pruning[Caseware-2026-10-02T18:57:02.551000Z-2026-10-05T14:31:23.56036Z]","want":"2026-10-05T14:31:23.560360Z"}
+{"date":"2026-08-10T00:00:00Z","now":"2026-08-10T00:00:00+00:00","origin":"test_successfactors_production_configuration.py::test_unproven_employer_cannot_advance_removal[Festo]","want":"2026-08-10T00:00:00Z"}
+{"date":0,"now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":null}
+{"date":false,"now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":null}
+{"date":null,"now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":null}
+{"date":1,"now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"1970-01-01T00:00:01Z"}
+{"date":1746912483,"now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2025-05-10T21:28:03Z"}
+{"date":1746912483123,"now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2025-05-10T21:28:03.123000Z"}
+{"date":"yesterday","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2026-12-17"}
+{"date":"December 5, 2026","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2026-12-05"}
+{"date":"Feb 29, 2028","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2028-02-29"}
+{"date":"Posted on: 8+ days ago","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2026-12-10"}
+{"date":"2026-07-06T18:00:00","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":null}
+{"date":"2026-11-16T07:26:08.126543+05:30","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2026-11-16T01:56:08.126543Z"}
+{"date":"06/03/2025","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2025-06-03"}
+{"date":"2025-11-04T12:20-0800","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2025-11-04T20:20:00Z"}
+{"date":"2026-02-29","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":null}
+{"date":"2026-11-09T12:00+14","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2026-11-08T22:00:00Z"}
+{"date":"2026-11-09 08:23Z","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2026-11-09T08:23:00Z"}
+{"date":"2026-12-18T01:00:00.001Z","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2026-12-18T01:00:00.001000Z"}
+{"date":"2026-10-20T11:23:45-02:00","now":"2026-12-18T23:59:00+00:00","origin":"epoch, offset and calendar boundaries","want":"2026-10-20T13:23:45Z"}
