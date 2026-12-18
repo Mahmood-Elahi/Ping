@@ -148,7 +148,7 @@ func adp(s *scan) error {
 				d, e := s.jsonGet(api, common, headers, false)
 				if e == errTransient || e == errLimit {
 					s.unreadable(source, key, e)
-					if e == errLimit || s.HTTPStatus == 429 || s.RetryAt.After(s.clock()) {
+					if e == errLimit || s.HTTPStatus == 429 || s.retryAfter {
 						return errUnproven
 					}
 					continue
