@@ -1,0 +1,10 @@
+{
+  "name": "role-radar",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "engines": {"node": "22.23.4"},
+  "scripts": {"test": "node --test browser/*.test.mjs"},
+  "dependencies": {"playwright": "1.57.0"}
+}
