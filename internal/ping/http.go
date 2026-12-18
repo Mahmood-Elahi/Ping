@@ -22,6 +22,7 @@ import (
 
 type adapter func(*scan) error
 type scan struct {
+	browser browserTransport
 	*Result
 	ctx        context.Context
 	client     *http.Client

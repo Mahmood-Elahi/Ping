@@ -1,0 +1,70 @@
+# Browser subprocess protocol
+
+Go starts `node browser/worker.mjs` lazily from the repository root and owns
+the child, the deadlines, source selection, retries and termination. Node
+drives Playwright. No listening socket is involved. Frames are UTF-8 JSON
+objects separated by LF, including a final LF. A request fits in 1 MiB,
+a response in 20 MiB including escaping. A worker accepts one operation at a
+time. It may return multiple dispatch events before the single result.
+Standard output carries frames only. Standard error carries diagnostics.
+Never log a raw request, response, credential, session cookie or rendered HTML.
+
+## Version 1
+
+```json
+{"v":1,"id":"12","op":"render","args":{"session":"11","url":"https://example.test/jobs","hosts":["example.test"],"selector":"a.job","scrollSteps":0,"timeoutMs":30000,"maxBytes":3000000,"budget":10}}
+{"v":1,"id":"12","type":"dispatch","ordinal":1}
+{"v":1,"id":"12","type":"result","ok":true,"actions":1,"requests":1,"status":200,"data":{"html":"<html><head><title>Example</title></head><body><a class=\"job\" href=\"/jobs/42\">Engineer</a></body></html>","finalURL":"https://example.test/jobs"}}
+{"v":1,"id":"13","op":"release","args":{"session":"11"}}
+{"v":1,"id":"13","type":"result","ok":true,"actions":0,"requests":0,"status":0,"data":{}}
+```
+
+* `id` is a fresh correlation key. `session` identifies one source traversal.
+  Both are 1–96 ASCII letters, digits, hyphens or underscores. All replies
+  echo the request version and ID. The worker reuses Chromium. Each session
+  gets an isolated context, page and cookie jar. A restart gets a new session.
+* `render` navigates to an HTTPS URL on an approved hostname, waits for the
+  configured CSS selector to attach, optionally scrolls 1,600 pixels up to
+  three times with 250 ms settling, then returns DOM HTML and final URL.
+  No arbitrary JavaScript is accepted. No service worker, image, media or
+  font traffic is needed. Go independently checks redirect host and route,
+  challenge text, identity selectors, every link, count and terminal condition.
+* Positive integer `timeoutMs` is at most 30,000, `maxBytes` at most
+  3,000,000 UTF-8 bytes, and `budget` at most 2,500 remaining navigation
+  and scroll actions. `scrollSteps` is an integer from zero through three.
+  At most two pages and 3 MB per context. Go enforces the configured smaller
+  limits and retains action consumption across restarts.
+* `dispatch` counts each started HTTP(S) browser request, including
+  subresources. Ordinals start at one for each operation. `requests` must
+  match their count. `actions` counts navigation and scroll actions.
+  `status` is the main document HTTP status or zero when unavailable.
+* `release` closes one context after success or failure. EOF closes all
+  contexts and the browser.
+
+## Failures and cancellation
+
+```json
+{"v":1,"id":"12","type":"result","ok":false,"actions":1,"requests":1,"status":429,"error":{"code":"http","phase":"navigation","retryable":true}}
+```
+
+Exactly one of `data` and `error` accompanies boolean `ok`. Error codes include
+`invalid_request`, `identity`, `blocked`, `limit`, `http`, `timeout` and `browser`.
+Phases identify input, startup, navigation, selector, scroll, document or release.
+Only an explicitly retryable transport failure can retain previously validated
+partial progress. Selector failure, a page limit, scroll count and successful
+rendering alone grant no absence authority. Navigations are never retried inside
+Node. Malformed data, wrong IDs, missing results and unexpected exit invalidate
+the stream. Go discards that worker.
+
+Go bounds a render exchange at 35 seconds including startup and the release at
+five seconds. On timeout or parent cancellation Go closes stdin and interrupts
+the child. It force-kills an unresponsive child after two seconds and waits for
+exit. Node closes browser resources on SIGINT or SIGTERM.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Clean EOF. Check each operation's own result for success. |
+| 1 | Worker or stream failure |
+| 2 | Malformed, oversized, unsupported version or unterminated frame |
+| 130, 143 | Interrupted or terminated |
+| Other nonzero or signal | Abnormal termination, in-flight result untrusted |
