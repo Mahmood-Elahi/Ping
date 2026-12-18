@@ -32,6 +32,7 @@ ONE = "<p class='pagination'>Results 1 – 1 of 1</p>"
 
 def static_case(header=UTF8, meta="", cards=None, extra=ONE, encoding="utf-8"):
     body = page(card() if cards is None else cards, extra).replace("<head>", "<head>" + meta)
+    body = body.replace("<title>Jobs</title>", "<title>Example</title>")
     response = Response(body, content_type=header)
     response.content = body.encode(encoding)
     return summarize(target(), response)
@@ -170,7 +171,7 @@ def test_static_html_comment_preserves_authoritative_completion(company, content
         expected_count = 1
         expected_evidence = ("configured_single_page_collection", True)
 
-    body = body.replace("<body>", "<body><!-- template marker -->", 1)
+    body = body.replace("<body>", f"<body><!-- template marker --><h1>{company}</h1>", 1)
     response = StreamingResponse([body.encode("utf-8")])
     response.headers["content-type"] = content_type
     session = Session(response)

@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 import requests
 
-from src.scraper.company_careers.adapters import clean_text, html_to_text, unique_strings
+from src.scraper.company_careers.adapters import clean_text, html_to_text, provider_hold, unique_strings
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -527,6 +527,8 @@ def _get_page(
             time.sleep(RETRY_DELAY_SECONDS)
             continue
         status = getattr(response, "status_code", None)
+        if provider_hold(response):
+            raise AdapterError(f"Eightfold HTTP {response.status_code} provider hold")
         if status in TRANSIENT_STATUSES and attempt + 1 < MAX_ATTEMPTS:
             time.sleep(RETRY_DELAY_SECONDS)
             continue

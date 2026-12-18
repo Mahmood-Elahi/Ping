@@ -17,7 +17,7 @@ from src.scraper.company_careers.registry import load_target_companies
 
 
 class FakeResponse:
-    def __init__(self, payload=None, status_code=200, url="https://oracle.example.test"):
+    def __init__(self, payload=None, status_code=200, url=None):
         self.payload = payload
         self.status_code = status_code
         self.url = url
@@ -38,7 +38,9 @@ class FakeSession:
         self.calls.append((url, kwargs))
         if not self.responses:
             raise AssertionError("Unexpected live network request")
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        response.url = response.url or requests.Request("GET", url, params=kwargs.get("params")).prepare().url
+        return response
 
 
 class FailingSessionFactory:

@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 import requests
 
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -82,6 +83,7 @@ def fetch_jobs(
         maximum_pages=maximum_pages,
         maximum_results=maximum_jobs,
     )
+    record_listing_route(metadata, board_response, board["board_url"])
     setattr(session, "ukg_pro_pagination", metadata)
     publish_source_scan_metadata(session, metadata)
     listing_budget = AdaptiveListingCompletion(
@@ -126,6 +128,7 @@ def fetch_jobs(
             },
         )
         payload = _parse_search(response, top, skip)
+        record_listing_route(metadata, response, endpoint)
         metadata["pages_completed"] += 1
         total = payload["totalCount"]
         if expected_total is None:

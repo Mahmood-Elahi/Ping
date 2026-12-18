@@ -21,6 +21,33 @@ ABSOLUTE_LISTING_JOB_CEILING = MAX_RAW_JOBS_PER_SOURCE
 LISTING_ONLY_SECOND_STAGE_REQUEST_ALLOWANCE = ABSOLUTE_LISTING_REQUEST_CEILING
 
 
+def check_atomic_collection(value, *, provider, size=None, metadata=None):
+    """Reject contradictory counts and continuations before local filters."""
+    from src.scraper.company_careers.models import AdapterError
+
+    if not isinstance(value, Mapping):
+        return
+    for section in (value, value.get("meta", {}), value.get("pagination", {})):
+        if not isinstance(section, Mapping):
+            raise AdapterError(f"{provider} malformed collection metadata")
+        for field in ("total", "totalCount", "total_count"):
+            if size is None or field not in section:
+                continue
+            total = section[field]
+            if type(total) is not int or total != size:
+                if metadata is not None:
+                    metadata.update(pagination_evidence_conflicting=True,
+                                    total_available=total if type(total) is int and total >= 0 else None,
+                                    authoritative_total_present=True)
+                raise AdapterError(f"{provider} listing conflicts with the reported total")
+        if (any(section.get(key) not in (None, "", False) for key in (
+                "next", "next_url", "next_cursor", "next_page", "nextPage", "nextCursor", "nextUrl"))
+                or any(section.get(key, False) is not False for key in ("has_more", "hasMore", "hasNextPage", "has_next_page"))):
+            if metadata is not None:
+                metadata.update(pagination_evidence_conflicting=True, has_more=True)
+            raise AdapterError(f"{provider} response exposed an unsupported continuation")
+
+
 @dataclass
 class ListingPageBudget:
     """Share the source's absolute page-request ceiling across traversals."""
@@ -574,6 +601,14 @@ def publish_pagination_evidence(
     prior_pagination: bool = False,
 ) -> None:
     """Persist normalized terminal fields for coverage and offline analysis."""
+    # A later page (or a provider's local row count) cannot rewrite the
+    # first declared universe. Multi-query providers keep totals per term.
+    if evidence.reported_total is not None and metadata.get("endpoint_variant") not in (
+        "search_terms_offset_v1", "graphql_search_terms_v1"
+    ):
+        first = metadata.setdefault("declared_listing_total", evidence.reported_total)
+        if first != evidence.reported_total:
+            metadata["total_count_changed"] = True
     metadata.update(
         reported_total=evidence.reported_total,
         has_more=evidence.has_more,

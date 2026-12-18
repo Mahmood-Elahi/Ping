@@ -4,6 +4,8 @@ import json
 import unittest
 from unittest.mock import patch
 
+import requests
+
 from scripts.validate_company_registry import source_key
 from src.scraper.company_careers.adapters import icims
 from src.scraper.company_careers.models import AdapterError, CompanyTarget, source_scan_metadata
@@ -18,7 +20,7 @@ class Response:
         status: int = 200,
         content_type: str = "application/json",
         text: str | None = None,
-        url: str = "https://careers.amd.com/api/jobs",
+        url: str = "",
     ) -> None:
         self.payload = payload
         self.status_code = status
@@ -39,7 +41,10 @@ class Session:
 
     def get(self, url, **kwargs):  # type: ignore[no-untyped-def]
         self.calls.append((url, kwargs))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if not response.url:
+            response.url = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
+        return response
 
 
 def amd_target(**overrides) -> CompanyTarget:  # type: ignore[no-untyped-def]

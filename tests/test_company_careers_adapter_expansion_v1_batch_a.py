@@ -65,13 +65,18 @@ class Session:
         value = self.responses.pop(0)
         if isinstance(value, BaseException):
             raise value
+        if value.url == "https://jobs.test":
+            value.url = url
         return value
 
     def post(self, url, **kwargs):
         self.calls.append(("post", url, kwargs))
         if not self.responses:
             raise AssertionError("Unexpected request")
-        return self.responses.pop(0)
+        value = self.responses.pop(0)
+        if value.url == "https://jobs.test":
+            value.url = url
+        return value
 
 
 def ukg_target(**overrides):

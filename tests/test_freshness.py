@@ -417,6 +417,7 @@ class FreshnessTests(unittest.TestCase):
             )]),
             CompanyCareersReport(results=[CompanyScanResult(
                 target=target, status=CoverageStatus.FETCHED_NO_MATCHING_ROLES,
+                source_identity_status="validated",
                 scan_complete=True,
             )]),
         ]

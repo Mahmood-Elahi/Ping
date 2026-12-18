@@ -68,6 +68,22 @@ class WorkdayThrottle:
     def session(self):
         return WorkdayListingSession(self)
 
+    def hold_until(self, host, epoch):
+        """Seed an exact host hold without fabricating a new 429 signal."""
+        with self._lock:
+            until = self.clock() + (epoch - self.wall_clock())
+            if until > self._retry_at.get(host, (0, 0))[0]:
+                self._retry_at[host] = until, epoch
+            return self._retry_at.get(host, (0, epoch))[1]
+
+    def observe_service_retry_after(self, host, header):
+        wall_now = self.wall_clock()
+        delay = retry_seconds(header, wall_now)
+        if delay is None:
+            return None
+        epoch = self.hold_until(host, wall_now + delay)
+        return WorkdayRateLimit("Workday service hold", retry_at=epoch).retry_at
+
     def throttled(self, host, retry_after):
         with self._lock:
             now, wall_now = self.clock(), self.wall_clock()
@@ -111,6 +127,7 @@ class WorkdayListingSession(requests.Session):
         super().__init__()
         self.throttle = throttle
         self.rejection_deadline = None
+        self.service_retry_at = None
         self.telemetry = None
         self.telemetry_source = None
         self.acquisition_observer = None
@@ -163,14 +180,19 @@ class WorkdayListingSession(requests.Session):
         def observe_headers(response, **_kwargs):
             # Requests dispatches response hooks before consuming the body.
             # Keep the status even if the subsequent body read fails.
-            nonlocal observed_response
+            nonlocal observed_response, retry_at, delay
             observed_response = response
+            if response.status_code == 503:
+                header = response.headers.get("Retry-After")
+                delay = retry_seconds(header, self.throttle.wall_clock())
+                retry_at = self.throttle.observe_service_retry_after(host, header)
+                self.service_retry_at = retry_at
 
+        request.register_hook("response", observe_headers)
         receipt = None
         if self.telemetry is not None and self.telemetry_source is not None:
             try:
                 receipt = self.telemetry.start(self.telemetry_source, host, self.throttle.clock)
-                request.register_hook("response", observe_headers)
             except Exception:
                 receipt = None
         response = None
@@ -202,10 +224,20 @@ class WorkdayListingSession(requests.Session):
             return response
         except TRANSPORT_ERRORS:
             transport_failed = True
+            if observed_response is not None and observed_response.status_code == 429:
+                delay, self.rejection_deadline = self.throttle.throttled(
+                    host, observed_response.headers.get("Retry-After")
+                )
+                limit = WorkdayRateLimit(
+                    "Workday HTTP 429 during body failure", retry_at=self.rejection_deadline,
+                    physical_response=observed_response, request=request,
+                )
+                retry_at = limit.retry_at
+                raise limit
             raise
         finally:
+            request.deregister_hook("response", observe_headers)
             if receipt is not None:
-                request.deregister_hook("response", observe_headers)
                 self._observe_post(
                     receipt, response if response is not None else observed_response, elapsed, delay, retry_at,
                 )
