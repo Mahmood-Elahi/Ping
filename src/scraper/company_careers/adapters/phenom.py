@@ -9,19 +9,20 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections import Counter
 from datetime import date, datetime, timezone
-from email.utils import parsedate_to_datetime
 from typing import Any, List, Mapping
 from urllib.parse import parse_qs, quote, urljoin, urlparse, urlunparse
 
 import requests
 
-from src.scraper.company_careers.adapters import clean_text, html_to_text, unique_strings
+from src.scraper.company_careers.adapters import clean_text, html_to_text, static_html, unique_strings
 
 from src.scraper.company_careers.models import (
     AdapterError,
     AdapterResult,
     CompanyTarget,
+    InventoryAuthority,
     JobRecord,
     SourceScanMetadata,
     explicit_adapter_result,
@@ -29,6 +30,7 @@ from src.scraper.company_careers.models import (
 )
 from src.scraper.company_careers.listing_completion import (
     AdaptiveListingCompletion,
+    check_atomic_collection,
     finish_authoritative_total,
 )
 from src.scraper.company_careers.mutable_collection import (
@@ -38,7 +40,15 @@ from src.scraper.company_careers.mutable_collection import (
 
 
 EMBEDDED_REFINE_SEARCH_VARIANT = "embedded_refine_search"
-SUPPORTED_VARIANTS = {EMBEDDED_REFINE_SEARCH_VARIANT}
+LINKED_DISCOVERY = "workday_linked_discovery"
+SUPPORTED_VARIANTS = {EMBEDDED_REFINE_SEARCH_VARIANT, LINKED_DISCOVERY}
+# Literal Apply relationships do not establish equivalence to a CXS inventory.
+LINKED_BOARDS = {
+    "OMERS": ("omers.com", "OMEOMECA", "omers", "OMERS_External",
+              "omersOrOxford", ("OMERS", "Oxford Properties")),
+    "Bird Construction": ("bird.ca", "BIRBCGCA", "bird", "BirdConstructionCareers",
+                          "companyName", ("Bird Construction Inc.",)),
+}
 PAGE_SIZE = 10
 MAX_PAGES = 50
 MAX_RESULTS = PAGE_SIZE * MAX_PAGES
@@ -46,7 +56,6 @@ MAX_TIMEOUT_SECONDS = 30
 CONNECT_TIMEOUT_SECONDS = 5
 MAX_ATTEMPTS = 2
 RETRY_DELAY_SECONDS = 0.5
-MAX_RETRY_AFTER_SECONDS = 5.0
 PAGE_DELAY_SECONDS = 0.2
 TRANSIENT_STATUSES = {408, 425, 429, 500, 502, 503, 504}
 REF_NUM_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,63}$", re.I)
@@ -72,8 +81,10 @@ def fetch_jobs(
     session: requests.Session,
     target: CompanyTarget,
     timeout: int = 20,
-) -> AdapterResult:
+) -> AdapterResult | list[JobRecord]:
     validate_target(target)
+    if target.endpoint_variant == LINKED_DISCOVERY:
+        return _fetch_jobs_once(session, target, timeout)
     return fetch_with_mutation_restart(session, lambda: _fetch_jobs_once(session, target, timeout))
 
 
@@ -90,6 +101,8 @@ def _fetch_jobs_once(
         normal_request_budget=max_pages,
         normal_job_budget=maximum_results,
         allow_listing_only_second_stage=True,
+        **({"hard_request_ceiling": max_pages, "hard_job_ceiling": maximum_results}
+           if target.endpoint_variant == LINKED_DISCOVERY else {}),
     )
     metadata = SourceScanMetadata(
         endpoint_variant=target.endpoint_variant,
@@ -111,6 +124,8 @@ def _fetch_jobs_once(
     jobs: list[JobRecord] = []
     seen_job_ids: set[str] = set()
     seen_page_ids: set[tuple[str, ...]] = set()
+    expected_groups = None
+    observed_groups = Counter()
 
     for page_index in range(listing_budget.hard_request_ceiling):
         effective_results = int(
@@ -128,7 +143,7 @@ def _fetch_jobs_once(
         metadata["pages_requested"] += 1
         try:
             response = _get_page(session, target, params, request_timeout)
-            items, total, hits, response_config = _parse_page(response, target, offset)
+            items, total, hits, response_config, groups = _parse_page(response, target, offset)
             metadata.update(
                 source_identity_status="validated",
                 source_identity_diagnostic=(
@@ -152,6 +167,19 @@ def _fetch_jobs_once(
             metadata.update(total_count_changed=True, first_collection_mutation_offset=offset)
             finish_changed(metadata, terminal_evidence="inconsistent_total")
             break
+        if len(items) != min(PAGE_SIZE, total - offset):
+            metadata.update(pagination_evidence_conflicting=True, result_count=len(items),
+                            end_index=offset + len(items))
+            raise AdapterError("Phenom listing window contradicts the reported total")
+        if groups is not None:
+            if expected_groups is None:
+                expected_groups = groups
+            field = "omersOrOxford" if target.name == "OMERS" else "positionType"
+            observed_groups.update(row.get(field) for row in items)
+            if (groups != expected_groups or observed_groups - groups
+                    or (offset + hits == total and observed_groups != groups)):
+                metadata["pagination_evidence_conflicting"] = True
+                raise AdapterError("Linked Phenom membership conflicts with the reported total")
         listing_budget.record_decision(
             metadata,
             total,
@@ -162,6 +190,12 @@ def _fetch_jobs_once(
         effective_results = int(metadata["effective_listing_job_ceiling"])
 
         page_ids = tuple(_item_identity(item) for item in items)
+        if target.endpoint_variant == LINKED_DISCOVERY and (
+            len(set(page_ids)) != len(items)
+            or any(not set(page_ids).isdisjoint(prior) for prior in seen_page_ids)
+        ):
+            finish_changed(metadata, terminal_evidence="overlapping_listing_ids")
+            break
         if items and page_ids in seen_page_ids:
             _record_page(metadata, response, offset, len(items), 0, hits, response_config)
             metadata["pages_completed"] += 1
@@ -178,6 +212,8 @@ def _fetch_jobs_once(
             try:
                 job = _normalize_item(item, target)
             except AdapterError as exc:
+                if target.endpoint_variant == LINKED_DISCOVERY:
+                    raise
                 metadata["rejected_record_count"] = metadata.get("rejected_record_count", 0) + 1
                 metadata["diagnostics"].append(
                     {"offset": offset, "error": str(exc), "item": dict(item)}
@@ -228,10 +264,6 @@ def _fetch_jobs_once(
                 metadata["stop_reason"] = "inventory_total_mismatch"
                 metadata["scan_completeness_reason"] = "inventory_total_mismatch"
             break
-        if len(items) < PAGE_SIZE:
-            metadata["stop_reason"] = "malformed_total"
-            metadata["scan_completeness_reason"] = "malformed_total"
-            raise AdapterError("Phenom response ended before its reported total job count")
         if len(jobs) >= effective_results:
             metadata["stop_reason"] = "maximum_results_reached"
             metadata["scan_completeness_reason"] = "safety_limit_reached"
@@ -274,6 +306,18 @@ def validate_target(target: CompanyTarget) -> None:
         raise AdapterError(
             f"Phenom endpoint_variant must be one of {sorted(SUPPORTED_VARIANTS)}"
         )
+    if target.endpoint_variant == LINKED_DISCOVERY:
+        if target.name not in LINKED_BOARDS:
+            raise AdapterError("Unreviewed linked Phenom employer")
+        domain, ref, tenant, site, _, _ = LINKED_BOARDS[target.name]
+        if (target.inventory_authority is not InventoryAuthority.DISCOVERY_ONLY
+                or target.source_scope != "default" or target.locale != "en_ca"
+                or target.careers_url != f"https://careers.{domain}/ca/en"
+                or target.search_url != target.careers_url + "/search-results"
+                or target.ref_num != ref or target.site_id != site or target.tenant != tenant
+                or set(target.allowed_apply_hosts) != {f"{tenant}.wd3.myworkdayjobs.com"}
+                or target.apply_url_template or not 1 <= target.max_response_bytes <= 3_000_000):
+            raise AdapterError("Unreviewed linked Phenom binding")
     if not REF_NUM_RE.fullmatch(str(target.ref_num).strip()):
         raise AdapterError("Phenom ref_num is invalid")
     if not LOCALE_RE.fullmatch(str(target.locale).strip()):
@@ -321,62 +365,49 @@ def _get_page(
     params: Mapping[str, str],
     timeout: tuple[int, int],
 ) -> Any:
-    for attempt in range(MAX_ATTEMPTS):
+    attempts = 1 if target.inventory_authority is InventoryAuthority.DISCOVERY_ONLY else MAX_ATTEMPTS
+    for attempt in range(attempts):
         try:
             response = session.get(
-                str(target.search_url),
-                params=dict(params),
-                headers=HTML_HEADERS,
-                timeout=timeout,
+                target.search_url, params=dict(params), headers=HTML_HEADERS,
+                timeout=timeout, allow_redirects=False, stream=True,
             )
         except requests.RequestException:
-            if attempt + 1 >= MAX_ATTEMPTS:
+            if attempt + 1 >= attempts:
                 raise
             time.sleep(RETRY_DELAY_SECONDS)
             continue
         status = getattr(response, "status_code", None)
-        if status in TRANSIENT_STATUSES and attempt + 1 < MAX_ATTEMPTS:
-            time.sleep(_retry_delay(response))
+        if status == 200:
+            return response
+        if hasattr(response, "close"):
+            response.close()
+        if (status in TRANSIENT_STATUSES and status != 429 and "Retry-After" not in response.headers
+                and attempt + 1 < attempts):
+            time.sleep(RETRY_DELAY_SECONDS)
             continue
         if status in {401, 407}:
             raise AdapterError(f"Phenom authentication required (HTTP {status})")
         if status in {403, 451}:
             raise AdapterError(f"Phenom endpoint access was blocked (HTTP {status})")
-        if status != 200:
-            raise AdapterError(
-                f"Phenom HTTP {status} for {target.name} from={params.get('from', '0')}"
-            )
-        return response
+        raise AdapterError(f"Phenom HTTP {status} for {target.name} from={params.get('from', '0')}")
     raise AdapterError(f"Phenom request attempts exhausted for {target.name}")
-
-
-def _retry_delay(response: Any) -> float:
-    value = str(getattr(response, "headers", {}).get("Retry-After", "") or "").strip()
-    if value:
-        try:
-            return min(MAX_RETRY_AFTER_SECONDS, max(0.0, float(value)))
-        except ValueError:
-            try:
-                retry_at = parsedate_to_datetime(value)
-                now = datetime.now(retry_at.tzinfo)
-                return min(MAX_RETRY_AFTER_SECONDS, max(0.0, (retry_at - now).total_seconds()))
-            except (TypeError, ValueError, OverflowError):
-                pass
-    return RETRY_DELAY_SECONDS
 
 
 def _parse_page(
     response: Any,
     target: CompanyTarget,
     offset: int,
-) -> tuple[list[Mapping[str, Any]], int, int, Mapping[str, Any]]:
-    content_type = str(getattr(response, "headers", {}).get("content-type", ""))
-    text = str(getattr(response, "text", "") or "")
-    if content_type and "html" not in content_type.casefold():
-        raise AdapterError("Phenom returned a non-HTML search response")
+) -> tuple[list[Mapping[str, Any]], int, int, Mapping[str, Any], Counter | None]:
+    expected = target.search_url + (f"?from={offset}&s=1" if offset else "")
+    text = static_html.read_listing_html(response, expected, target).decode("utf-8")
     try:
         config = _extract_config(text)
         ddo = _extract_json_object(text, DDO_MARKER)
+        session_marker = "phApp.sessionParams ="
+        if session_marker in text or target.endpoint_variant == LINKED_DISCOVERY:
+            if _extract_json_object(text, session_marker).get("from") != str(offset):
+                raise AdapterError("Phenom listing window offset mismatch")
     except (json.JSONDecodeError, ValueError) as exc:
         _raise_unrecognized_html(text, exc)
 
@@ -406,7 +437,55 @@ def _parse_page(
         raise AdapterError("Phenom zero-job response unexpectedly contained jobs")
     if total > offset and not items:
         raise AdapterError("Phenom response ended before its reported total job count")
-    return items, total, hits, config
+    if offset + hits == total:
+        check_atomic_collection(search, provider="Phenom", size=total)
+        check_atomic_collection(data, provider="Phenom", size=total)
+    groups = None
+    if target.endpoint_variant == LINKED_DISCOVERY:
+        groups = _validate_linked_page(target, config, search, items)
+    return items, total, hits, config, groups
+
+
+def _validate_linked_page(target, config, search, items):
+    domain, ref, tenant, site, marker, employers = LINKED_BOARDS[target.name]
+    data = search["data"]
+    location = data.get("locationData")
+    scope = search.get("eid")
+    if (config.get("baseUrl") != target.careers_url + "/"
+            or config.get("baseDomain") != f"https://careers.{domain}"
+            or config.get("refNum") != ref or config.get("locale") != target.locale
+            or not isinstance(scope, Mapping) or scope.get("searchType") != "allJobs"
+            or scope.get("query") != "" or data.get("keywords") != ""
+            or data.get("subsearch") or data.get("ui_skills_selection")
+            or not isinstance(location, Mapping)
+            or any(location.get(k) != "" for k in ("placeVal", "place_id", "latitude", "longitude"))
+            or not items):
+        raise AdapterError("Linked Phenom search scope or window changed")
+    # These two facets partition requisitions. City and country memberships
+    # can overlap and must never be summed as an inventory count.
+    field = "businessGroup" if target.name == "OMERS" else "positionType"
+    facets = data.get("aggregations")
+    if not isinstance(facets, list) or not all(isinstance(f, Mapping) for f in facets):
+        raise AdapterError("Linked Phenom missing population facets")
+    groups = [f.get("value") for f in facets if f.get("field") == field]
+    if (len(groups) != 1 or not isinstance(groups[0], Mapping)
+            or any(not key or type(n) is not int or n < 1 for key, n in groups[0].items())
+            or sum(groups[0].values()) != search["totalHits"]
+            or (field == "businessGroup" and not set(groups[0]).issubset(employers))):
+        raise AdapterError("Linked Phenom facet conflicts with the reported total")
+    prefix = f"https://{tenant}.wd3.myworkdayjobs.com/{site}/job/"
+    for item in items:
+        req = item.get("reqId")
+        if (item.get(marker) not in employers or item.get("locale") != "en_CA"
+                or (field == "positionType" and not isinstance(item.get(field), str))
+                or item.get("siteType") != "external" or item.get("jobVisibility") != ["external"]
+                or item.get("visibilityType") != "External"
+                or not isinstance(req, str) or not re.fullmatch(r"JR-[0-9]+", req)
+                or item.get("jobId") != req or not isinstance(item.get("applyUrl"), str)
+                or not re.fullmatch(re.escape(prefix) + r"(?:[\w-]+/)?[\w-]+_" + req
+                                    + r"(?:-[0-9]+)?/apply", item["applyUrl"])):
+            raise AdapterError("Linked Phenom posting or Apply identity mismatch")
+    return Counter(groups[0])
 
 
 def _extract_config(text: str) -> Mapping[str, Any]:
@@ -420,36 +499,12 @@ def _extract_config(text: str) -> Mapping[str, Any]:
 
 
 def _extract_json_object(text: str, marker: str) -> Mapping[str, Any]:
-    marker_index = text.find(marker)
-    if marker_index < 0:
-        raise ValueError(f"missing {marker.strip()}")
-    start = text.find("{", marker_index + len(marker))
-    if start < 0:
-        raise ValueError(f"missing JSON after {marker.strip()}")
-    depth = 0
-    quoted = False
-    escaped = False
-    for index in range(start, len(text)):
-        char = text[index]
-        if quoted:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                quoted = False
-        elif char == '"':
-            quoted = True
-        elif char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                value = json.loads(text[start : index + 1])
-                if not isinstance(value, Mapping):
-                    raise ValueError(f"{marker.strip()} must contain an object")
-                return value
-    raise ValueError(f"unterminated JSON after {marker.strip()}")
+    if text.count(marker) != 1:
+        raise ValueError(f"expected one {marker.strip()}")
+    value, _ = json.JSONDecoder().raw_decode(text.partition(marker)[2].lstrip())
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{marker.strip()} must contain an object")
+    return value
 
 
 def _raise_unrecognized_html(text: str, error: Exception) -> None:

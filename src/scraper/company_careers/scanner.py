@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 import re
+from threading import Event
 from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence
 
 import requests
@@ -60,6 +61,7 @@ from src.scraper.company_careers.adapters import (
 )
 from src.scraper.company_careers.models import (
     AdapterError,
+    DEFAULT_SOURCE_SCOPE,
     AdapterResult,
     CompanyCareersReport,
     CompanyScanResult,
@@ -88,6 +90,7 @@ from src.scraper.company_careers.parent_sources import (
     original_company_coverage,
 )
 from src.scraper.company_careers.workday_admission import (
+    SCAN_INTERVAL_SECONDS,
     has_authoritative_workday_binding,
     order_workday_candidates,
 )
@@ -95,12 +98,14 @@ from src.scraper.company_careers.workday_lane import WorkdayLane
 from src.scraper.company_careers.workday_resumption import ResumptionThrottle
 from src.scraper.company_careers.workday_telemetry import WorkdayTelemetry
 from src.scraper.company_careers.workday_throttle import (
+    WorkdayThrottle,
     WorkdayListingSession,
     WorkdayRateLimit,
     WorkdayRedirect,
 )
 from src.scraper.company_careers.source_health import finalize_source_scan
 from src.scraper.company_careers.source_cooldown import (
+    _parse_timestamp,
     cooldown_active,
     expired_workday_cooldown_priority,
     source_health_key,
@@ -414,11 +419,27 @@ class CompanyCareersScanner:
                     recovery_limit=WORKDAY_RECOVERY_SOURCES_PER_SCAN,
                     identity_blocked=identity_blocked or (),
                 )
+                recovery = {i for i, _ in recovery_plan.admitted} if recovery_plan else set()
+                for decision, entries in (
+                    ("adaptive" if adaptive_candidates else "selected", workday_targets),
+                    ("selected", indexed_targets), ("overflow", deferred), ("excluded", identity_blocked or ()),
+                ):
+                    for position, (i, target) in enumerate(entries, 1):
+                        state = self.cooldown_states.get(source_health_key(target), {})
+                        self.workday_telemetry.receipt("plan", i + 1, "admitted" if i in recovery else decision,
+                                                       position, state.get("cooldown_until"))
             except Exception:
                 # The existing queues can run without a telemetry report.
                 pass
 
         session_owner = getattr(self._session_factory, "__self__", None)
+        if isinstance(session_owner, WorkdayThrottle) and self.workday_lane is None:
+            for target in self.targets:
+                if target.platform == "workday":
+                    state = self.cooldown_states.get(source_health_key(target), {})
+                    if cooldown_active(state, as_of=self.as_of):
+                        session_owner.hold_until(workday._expected_workday_host(target),
+                                                 _parse_timestamp(state["cooldown_until"]).timestamp())
         trial = session_owner if (
             recovery_plan is not None and self.workday_recovery_identity_gate and self.session is None
             and isinstance(session_owner, ResumptionThrottle)
@@ -466,10 +487,11 @@ class CompanyCareersScanner:
                 )
                 results[index] = self._observe_result(result, index=index)
 
+        greenhouse_hold = Event()
         if self.max_workers == 1:
             scan_workday()
             for index, target in indexed_targets:
-                results[index] = scan_local_target(target)
+                results[index] = scan_local_target(target, greenhouse_hold=greenhouse_hold)
         else:
             browser_targets = [
                 pair for pair in indexed_targets
@@ -486,7 +508,7 @@ class CompanyCareersScanner:
             ) as executor:
                 workday_future = executor.submit(scan_workday) if workday_targets else None
                 futures: dict[Future[CompanyScanResult], int] = {
-                    executor.submit(scan_http_target, target): index
+                    executor.submit(scan_http_target, target, greenhouse_hold=greenhouse_hold): index
                     for index, target in worker_targets
                 }
                 # Playwright's sync API stays on the owning thread and reuses a
@@ -561,6 +583,21 @@ class CompanyCareersScanner:
                 identity_blocked.append((index, target))
             else:
                 eligible.append((index, target))
+        # A pause leaves updated_at untouched. Replaying a fixed prefix can
+        # therefore starve the same boards indefinitely. Rotate one proven
+        # recovery opportunity, keeping warm priority and the other 15 ranks.
+        if identity_blocked is not None and len(eligible) > 1:
+            proven = sorted(
+                pair for pair in eligible
+                if (success := _parse_timestamp(self.cooldown_states[source_health_key(pair[1])].get(
+                    "last_successful_authoritative_inventory"
+                ))) is not None and success <= self.as_of
+            )
+            if proven:
+                slot = int(self.as_of.timestamp()) // SCAN_INTERVAL_SECONDS
+                head = proven[slot % len(proven)]
+                eligible.remove(head)
+                eligible.insert(0, head)
         admitted = eligible[:WORKDAY_RECOVERY_SOURCES_PER_SCAN]
         return _WorkdayRecoveryPlan(
             healthy + admitted + ordinary, eligible[WORKDAY_RECOVERY_SOURCES_PER_SCAN:],
@@ -577,6 +614,7 @@ class CompanyCareersScanner:
     ) -> CompanyScanResult:
         if self.workday_telemetry is not None:
             self.workday_telemetry.observe_acquisition("terminal", result, index)
+            self.workday_telemetry.terminal_receipt(result, index)
         if self.workday_telemetry is not None and result.target.platform == "workday":
             try:
                 self.workday_telemetry.result(result, self.cooldown_states)
@@ -603,6 +641,7 @@ class CompanyCareersScanner:
         location_filter: Optional[LocationFilterFn],
         browser_batch: Optional[browser_rendered_html.BrowserBatch],
         browser_batch_error: Optional[Exception],
+        greenhouse_hold: Event | None = None,
     ) -> CompanyScanResult:
         """Scan one source and contain every adapter/session failure to it."""
         cooldown_state = self.cooldown_states.get(source_health_key(target))
@@ -623,6 +662,17 @@ class CompanyCareersScanner:
                 ),
             )
         adapter = ADAPTERS.get(target.platform)
+        if adapter is greenhouse.fetch_jobs and greenhouse_hold is not None:
+            if greenhouse_hold.is_set():
+                return CompanyScanResult(
+                    target=target, status=CoverageStatus.COOLDOWN_SKIPPED,
+                    scan_complete=False, scan_state="incomplete",
+                    source_health_code="cooldown_skipped", error_type="rate_limit_backpressure",
+                    stop_reason="rate_limit_backpressure",
+                    scan_completeness_reason="rate_limit_backpressure",
+                    source_activation_state=target.source_activation,
+                )
+            adapter = partial(adapter, hold=greenhouse_hold)
         use_browser_batch = target.platform == "browser_rendered_html" and browser_batch is not None
         if target.platform == "browser_rendered_html" and browser_batch_error is not None:
             message = f"{browser_batch_error.__class__.__name__}: {browser_batch_error}"
@@ -677,9 +727,13 @@ class CompanyCareersScanner:
             adapter_session = (
                 self.session if self.session is not None else self._session_factory()
             )
-            if self.workday_telemetry is not None and isinstance(adapter_session, WorkdayListingSession):
+            if self.workday_telemetry is not None:
                 source = self.workday_telemetry.source(target)
-                if source is not None:
+                managed = isinstance(adapter_session, WorkdayListingSession)
+                self.workday_telemetry.receipt("invoke", source, managed or use_browser_batch)
+                if use_browser_batch:
+                    browser_batch.dispatch = lambda: self.workday_telemetry.receipt("dispatch", source, "browser")
+                elif managed and source is not None:
                     adapter_session.telemetry = self.workday_telemetry
                     adapter_session.telemetry_source = source
             clear_source_scan_metadata(adapter_session)
@@ -698,9 +752,16 @@ class CompanyCareersScanner:
             if not isinstance(adapter_output, AdapterResult):
                 raise AdapterError("AdapterResult must contain explicit scan observations")
             for job in adapter_output.jobs:
+                if not job.title.strip():
+                    raise AdapterError("Malformed record with missing job title")
+                if (job.company.casefold() != target.name.casefold()
+                        or job.source_scope not in {DEFAULT_SOURCE_SCOPE, target.source_scope}):
+                    raise AdapterError("Job employer or scope identity mismatch")
                 job.source_scope = target.source_scope
             fetched_jobs = self._dedupe(adapter_output.jobs)
             scan_metadata = SourceScanMetadata.from_value(adapter_output.scan)
+            if isinstance(adapter_session, WorkdayListingSession) and adapter_session.service_retry_at:
+                scan_metadata["provider_retry_at"] = adapter_session.service_retry_at
             explicit_inventory = bool(adapter_output.inventory_items)
             inventory_items = adapter_output.inventory_items or tuple(
                 InventoryItem(job.job_id, job.source)
@@ -717,13 +778,16 @@ class CompanyCareersScanner:
             inventory_keys = [
                 (item.source.casefold(), item.item_id) for item in inventory_items
             ]
-            if len(inventory_keys) != len(set(inventory_keys)):
+            if len(fetched_jobs) != len(adapter_output.jobs) or len(inventory_keys) != len(set(inventory_keys)):
                 scan_metadata.update(
                     scan_complete=False,
                     scan_completeness_reason="duplicate_inventory_ids",
                     stop_reason="duplicate_inventory_ids",
                     pagination_evidence_malformed=True,
                 )
+            if any(not job.job_id.strip() or not job.source.strip() for job in fetched_jobs):
+                scan_metadata.update(scan_complete=False, pagination_evidence_malformed=True,
+                                     stop_reason="missing_inventory_identity")
             inventory_ids = {item.item_id for item in inventory_items}
             if any(failure.item_id not in inventory_ids for failure in item_failures):
                 scan_metadata.update(
@@ -805,6 +869,12 @@ class CompanyCareersScanner:
                 target.inventory_authority is InventoryAuthority.DISCOVERY_ONLY
                 and scan_metadata.get("scan_state") == "failed"
             )
+            if scan_metadata.get("unverified_job_ownership"):
+                # Do not create or reopen owners on a full-text mention alone.
+                fetched_jobs = []
+                matched_jobs = []
+                inventory_items = ()
+                status = CoverageStatus.FETCHED_NO_MATCHING_ROLES
             if discovery_failure:
                 fetched_jobs = []
                 matched_jobs = []
@@ -862,6 +932,8 @@ class CompanyCareersScanner:
             _observe_eightfold_enumeration(scan_metadata)
             scan_metadata["original_configured_url"] = _configured_source_url(target)
             error_type, remediation = self._adapter_failure_details(str(exc), target)
+            if isinstance(adapter_session, WorkdayListingSession) and adapter_session.service_retry_at:
+                scan_metadata["provider_retry_at"] = adapter_session.service_retry_at
             finalize_source_scan(
                 scan_metadata,
                 jobs_collected=int(scan_metadata.get("jobs_normalized") or 0),
@@ -889,6 +961,8 @@ class CompanyCareersScanner:
             clear_source_scan_metadata(adapter_session)
             _observe_eightfold_enumeration(scan_metadata)
             scan_metadata["original_configured_url"] = _configured_source_url(target)
+            if isinstance(adapter_session, WorkdayListingSession) and adapter_session.service_retry_at:
+                scan_metadata["provider_retry_at"] = adapter_session.service_retry_at
             error_type = "request_error"
             status = CoverageStatus.FAILED_TECHNICAL
             remediation = "Verify network access and upstream availability."
@@ -967,6 +1041,7 @@ class CompanyCareersScanner:
         finally:
             if self.workday_telemetry is not None and isinstance(adapter_session, WorkdayListingSession):
                 adapter_session.acquisition_observer = None
+                adapter_session.telemetry = adapter_session.telemetry_source = None
             if close_adapter_session and adapter_session is not None:
                 close = getattr(adapter_session, "close", None)
                 if callable(close):
@@ -1080,7 +1155,10 @@ class CompanyCareersScanner:
                 "adapter_schema_mismatch",
                 "Inspect the observed SuccessFactors table columns and layout contract; preserve one-to-one header attribution.",
             )
-        if "did not match" in lowered or "repeated stable" in lowered or "duplicate stable" in lowered:
+        if any(token in lowered for token in ("listing window", "window contradicts", "unsupported continuation",
+                                              "conflicts with the reported total")):
+            return "adapter_schema_mismatch", "Inspect page width, offset and the reported total."
+        if "identity mismatch" in lowered or "did not match" in lowered or "repeated stable" in lowered or "duplicate stable" in lowered:
             return (
                 "validation_identity_mismatch",
                 "Inspect listing/detail identifiers or pagination; preserve stable-ID validation.",

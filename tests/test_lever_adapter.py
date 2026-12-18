@@ -323,3 +323,15 @@ class LeverAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_filtered_response_cannot_prove_a_full_board():
+    from src.scraper.company_careers.scanner import CompanyCareersScanner
+
+    for suffix in ("", "&department=Finance", "&limit=1"):
+        response = Response([posting()])
+        response.url = "https://api.lever.co/v0/postings/example?mode=json&limit=20" + suffix
+        result, = CompanyCareersScanner(
+            targets=[target()], session=Session(response), parent_source_mappings=[]
+        ).scan().results
+        assert result.authoritative_for_absence == (not suffix)

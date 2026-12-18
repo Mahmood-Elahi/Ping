@@ -245,13 +245,13 @@ def test_historical_workday_floor_affects_recovery_order_after_measured_cost_and
         1, {keys["measured"]: 1}, 2, lane_posts=25, probe_posts=10,
         historical_post_floors={keys["measured"]: 8, keys["expensive"]: 5, keys["historical"]: 1},
     )
-    assert profile.post_estimate(keys["measured"]) == 1
+    assert profile.post_estimate(keys["measured"]) == 8
     assert profile.post_estimate(keys["historical"]) == 2
     state = {keys["warm"]: {"last_successful_authoritative_inventory": AS_OF.isoformat()}}
     queue = workday_fixture.candidates(names, profile, state)
     assert queue[0].source_key == keys["warm"]
     assert queue[1].rotation_rank == min(board.rotation_rank for board in queue[1:])
-    expected = [keys[name] for name in ("measured", "historical", "expensive", "unknown")]
+    expected = [keys[name] for name in ("historical", "expensive", "measured", "unknown")]
     expected.remove(queue[1].source_key)
     assert [board.source_key for board in queue[2:]] == expected
 
@@ -355,3 +355,23 @@ def test_workday_nested_partitions_reserve_states_for_remaining_parent_siblings(
         assert len(session.post_calls) == 1
         assert not session.post_calls[0][1]["json"].get("appliedFacets")
         assert not result.scan["scan_complete"]
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("adapter,fixture", [
+    (eightfold, eightfold_fixture), (icims, icims_fixture), (sf, sap_fixture),
+])
+def test_provider_hold_never_spends_the_transient_retry(adapter, fixture, status):
+    if adapter is icims:
+        response = fixture.Response({}, status=status)
+        session = fixture.Session([response])
+    else:
+        response = fixture.FakeResponse("", status)
+        session = fixture.FakeSession([response])
+    if status == 503:
+        response.headers["Retry-After"] = "90"
+    result, = CompanyCareersScanner(
+        targets=[fixture.target()], session=session, parent_source_mappings=[],
+    ).scan().results
+    assert len(session.calls) == 1 and str(status) in result.error
+    assert not result.scan_complete and not result.authoritative_for_absence

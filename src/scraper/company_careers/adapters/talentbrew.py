@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from src.scraper.company_careers.adapters import static_html
+from src.scraper.company_careers.source_health import record_listing_route
 from src.scraper.company_careers.models import (
     AdapterError,
     CompanyTarget,
@@ -91,7 +92,7 @@ def fetch_jobs(
         deterministic_terminal_contract=True,
     )
     jobs: list[JobRecord] = []
-    seen_external_ids: set[str] = set()
+    seen_job_ids: set[str] = set()
     seen_urls: set[str] = set()
     next_url = str(target.listing_url)
 
@@ -101,10 +102,12 @@ def fetch_jobs(
             break
         seen_urls.add(next_url)
         metadata["pages_requested"] += 1
-        response = static_html._get(session, next_url, timeout)
-        content = static_html._response_bytes(response, target)
+        response = session.get(next_url, headers=static_html.HEADERS, timeout=timeout,
+                               stream=True, allow_redirects=False)
+        content = static_html.read_listing_html(response, next_url, target)
         root = static_html._parse_html(content, response)
         _require_identity(root, target)
+        record_listing_route(metadata, response, next_url)
         evidence = _talentbrew_pagination_evidence(root)
         publish_pagination_evidence(
             metadata, evidence, prior_pagination=page_index > 0
@@ -113,40 +116,51 @@ def fetch_jobs(
             metadata["total_available"] = evidence.reported_total
             metadata["authoritative_total_present"] = True
         cards = root.xpath(
-            "//*[@id='search-results' or @id='search-results-list']//a[@data-job-id and @href]"
+            "//*[@id='search-results' or @id='search-results-list']//a[@data-job-id or starts-with(@href, '/job/')]"
         )
-        unique_cards: list[Any] = []
-        page_ids: set[str] = set()
+        # Responsive markup can render the same posting twice. Only collapse
+        # identical normalized cards, never two different destinations or roles.
+        postings = {}
         for card in cards:
-            external_id = str(card.get("data-job-id") or "").strip()
-            if external_id and external_id not in page_ids:
-                page_ids.add(external_id)
-                unique_cards.append(card)
+            job = _normalize(card, target, next_url)
+            if postings.setdefault(job.job_id, job) != job:
+                raise AdapterError("TalentBrew conflicting duplicate stable ID")
+        counted = "talentbrew_total" in evidence.fields
+        width = root.xpath("//*[@id='search-results']/@data-records-per-page")
+        if page_index == 0:
+            counted_root, root_width = counted, width
+        if counted != counted_root or (counted and (
+            evidence.current_page != page_index + 1
+            or evidence.result_count != len(postings)
+            or width != root_width
+            or metadata.get("total_count_changed")
+        )):
+            metadata["pagination_evidence_conflicting"] = True
+        if (counted_root or counted or evidence.malformed_fields) and enforce_pagination_fail_closed(metadata):
+            break
         page_row = {
             "page": page_index + 1,
             "url": next_url,
-            "jobs_returned": len(unique_cards),
+            "jobs_returned": len(postings),
             "jobs_normalized": 0,
         }
         metadata["pages"].append(page_row)
         metadata["pages_fetched"] = len(metadata["pages"])
         metadata["pages_completed"] += 1
-        if not unique_cards:
+        if not postings:
             static_html._reject_non_listing(root, content, False)
 
         new_jobs = 0
         page_fully_processed = True
         cross_page_duplicate = False
-        for card in unique_cards:
-            external_id = str(card.get("data-job-id") or "").strip()
-            if external_id in seen_external_ids:
+        for job in postings.values():
+            if job.job_id in seen_job_ids:
                 cross_page_duplicate = True
                 continue
             if len(jobs) >= int(metadata["effective_listing_job_ceiling"]):
                 page_fully_processed = False
                 break
-            job = _normalize(card, target, next_url)
-            seen_external_ids.add(external_id)
+            seen_job_ids.add(job.job_id)
             jobs.append(job)
             new_jobs += 1
         page_row["jobs_normalized"] = new_jobs
@@ -209,7 +223,10 @@ def fetch_jobs(
             else:
                 metadata["stop_reason"] = "pagination_evidence_not_terminal"
             break
+        if len({link.get("href") for link in links}) != 1:
+            raise AdapterError("TalentBrew conflicting next links")
         proposed = urljoin(next_url, str(links[0].get("href")))
+        static_html._require_https(proposed, "next page")
         static_html._require_listing_host(proposed, target)
         next_url = proposed
         if page_index + 1 < int(metadata["effective_listing_request_ceiling"]):
@@ -232,7 +249,9 @@ def fetch_jobs(
 def _talentbrew_pagination_evidence(root: Any) -> PaginationEvidence:
     """Read TalentBrew's server-authored search totals before generic controls."""
     nodes = root.xpath("//*[@id='search-results']")
-    if len(nodes) != 1:
+    if len(nodes) > 1:
+        return PaginationEvidence(malformed_fields=("search-results",))
+    if not nodes:
         return html_pagination_evidence(root)
     node = nodes[0]
     names = (
@@ -276,6 +295,17 @@ def _talentbrew_pagination_evidence(root: Any) -> PaginationEvidence:
         malformed.append("current_page")
     start_index = 0 if total == 0 else (current_page - 1) * page_size + 1
     end_index = min(total, current_page * page_size)
+    visible = html_pagination_evidence(root)
+    malformed.extend(visible.malformed_fields)
+    conflicts.extend(visible.conflicting_fields)
+    for field, expected in (("reported_total", total), ("page_count", page_count),
+                            ("current_page", current_page), ("end_index", end_index),
+                            ("has_more", current_page < page_count)):
+        value = getattr(visible, field)
+        if value is not None and value != expected:
+            conflicts.append(field)
+    if visible.disabled_next_control and current_page < page_count:
+        conflicts.append("disabled_next_control")
     return PaginationEvidence(
         reported_total=total,
         has_more=current_page < page_count,
@@ -326,10 +356,10 @@ def _normalize(card: Any, target: CompanyTarget, page_url: str) -> JobRecord:
     external_id = str(card.get("data-job-id") or "").strip()
     titles = card.xpath(".//h2[1]")
     title = " ".join(titles[0].text_content().split()) if titles else ""
-    if not external_id.isdigit() or not title:
+    if not external_id.isascii() or not external_id.isdigit() or not title or not card.get("href"):
         raise AdapterError("TalentBrew job is missing title or stable numeric ID")
     url = static_html._official_url(urljoin(page_url, str(card.get("href"))), target)
-    if f"/{external_id}" not in urlparse(url).path:
+    if urlparse(url).path.rstrip("/").rsplit("/", 1)[-1] != external_id:
         raise AdapterError("TalentBrew detail URL does not contain its stable job ID")
     locations = _texts(_class_nodes(card, "job-location", "section29__result-location"))
     if not locations:

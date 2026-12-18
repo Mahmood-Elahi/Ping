@@ -295,6 +295,20 @@ def run_update(args: argparse.Namespace) -> int:
     run_started = time.monotonic()
     reporter = PublicCIReporter.from_environment()
     with reporter.stage("configuration"):
+        targets = configure_student_targets(
+            load_target_companies(apply_reliability_repairs=True),
+            include_new_grad=args.include_new_grad,
+        )
+        receipt_path = os.environ.get("PING_ACQUISITION_RECEIPTS")
+        if receipt_path and not (args.dry_run or args.audit):
+            from scripts.acquisition_receipts import AcquisitionReceipts
+
+            receipts = AcquisitionReceipts(Path(receipt_path))
+            try:
+                receipts.start(targets, args.resume_sync)
+                reporter.receipts = receipts
+            except Exception:
+                print("Acquisition receipt storage unavailable")
         workday_lane = None
         if not (args.audit or args.dry_run or args.resume_sync) and os.environ.get("PING_WORKDAY_ADAPTIVE_SCHEDULER") == "true":
             path = os.environ.get("PING_WORKDAY_REVIEWED_PROFILE")
@@ -311,10 +325,6 @@ def run_update(args: argparse.Namespace) -> int:
         freshness_config = (
             load_freshness_config(args.freshness_config)
             if args.freshness_config else None
-        )
-        targets = configure_student_targets(
-            load_target_companies(apply_reliability_repairs=True),
-            include_new_grad=args.include_new_grad,
         )
     reporter.run_start(len(targets))
     print_plan(args, len(targets))
@@ -388,9 +398,16 @@ def run_update(args: argparse.Namespace) -> int:
                 raise
             reporter.emit("run_summary", runtime_seconds=round(time.monotonic() - run_started, 3))
             return 0
-        journal.ensure_idle()
+        with reporter.stage("journal_check"):
+            journal.ensure_idle()
     with reporter.stage("lifecycle_state_retrieval"):
         source_health = job_store.fetch_source_health()
+        if reporter.receipts is not None:
+            try:
+                for index, target in enumerate(targets, 1):
+                    reporter.receipts.observe("cooldown", index, source_health.get(source_health_key(target)))
+            except Exception:
+                print("Acquisition cooldown receipt unavailable")
         previous_state = (
             job_store.fetch_lifecycle_state()
             if freshness_config is not None else None
@@ -404,7 +421,9 @@ def run_update(args: argparse.Namespace) -> int:
         if freshness_config is not None else None
     )
     publisher = _initialize_publisher(args, reporter, as_of)
-    telemetry = WorkdayTelemetry(reporter.emit) if reporter.enabled else None
+    telemetry = None
+    if reporter.enabled:
+        telemetry = WorkdayTelemetry(reporter.emit, reporter.receipts.observe if reporter.receipts else None)
     pipeline = build_pipeline(
         args,
         targets,
@@ -424,13 +443,14 @@ def run_update(args: argparse.Namespace) -> int:
 
     def freeze(plan: dict[str, Any]) -> None:
         nonlocal sealed_scan_id
-        journal.freeze({
-            "format_version": FORMAT_VERSION,
-            "stage_schema_version": STAGE_SCHEMA_VERSION,
-            "identity": identity,
-            "plan": plan,
-            "publication": publication,
-        }, workflow_run=os.environ.get("GITHUB_RUN_ID", ""))
+        with reporter.stage("journal_freeze"):
+            journal.freeze({
+                "format_version": FORMAT_VERSION,
+                "stage_schema_version": STAGE_SCHEMA_VERSION,
+                "identity": identity,
+                "plan": plan,
+                "publication": publication,
+            }, workflow_run=os.environ.get("GITHUB_RUN_ID", ""))
         sealed_scan_id = plan["scan_id"]
 
     try:
@@ -535,8 +555,10 @@ def run_update(args: argparse.Namespace) -> int:
             job_store.persist_source_health(updated_health)
         if reporter.enabled:
             effective_health = {**source_health, **{row["source_key"]: row for row in updated_health}}
-            for result in report.results:
+            for index, result in enumerate(report.results, 1):
                 state = effective_health.get(source_health_key(result.target))
+                if telemetry is not None:
+                    telemetry.receipt("cooldown", index, state)
                 if cooldown_active(state, as_of=as_of):
                     reporter.emit(
                         "source_cooldown", name=result.target.name,

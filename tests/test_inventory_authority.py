@@ -126,6 +126,7 @@ def scan_result(monkeypatch, authority: InventoryAuthority, kind: str, jobs: lis
     target = CompanyTarget(
         name="Example",
         platform=platform,
+        source_scope=jobs[0].source_scope if jobs else "default",
         inventory_authority=authority,
     )
 
@@ -338,13 +339,6 @@ def test_discovery_only_scope_cannot_close_another_scope(monkeypatch) -> None:
     discovery = scan_result(
         monkeypatch, InventoryAuthority.DISCOVERY_ONLY, "complete", [discovery_job]
     )
-    auth.target.source_scope = "authoritative"
-    discovery.target.source_scope = "discovery"
-    for item in auth.normalized_jobs:
-        item.source_scope = "authoritative"
-    for item in discovery.normalized_jobs:
-        item.source_scope = "discovery"
-
     seeded = process(CompanyCareersReport([auth, discovery]))
     followup = process(
         CompanyCareersReport([discovery]), seeded.state, when=AS_OF + timedelta(days=1)
@@ -464,9 +458,9 @@ def test_direct_legacy_result_still_uses_central_gate() -> None:
         status="fetched",
     )
 
+    assert result.authoritative_for_absence is False
+    result.source_identity_status = "validated"
     assert result.authoritative_for_absence is True
-
-
 
 
 def test_micron_decision_uses_checked_in_operator_evidence_without_activation() -> None:

@@ -57,11 +57,17 @@ class Session:
 
     def get(self, url: str, **_kwargs):
         self.calls.append(("get", url))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if response.url in {"https://example.test", "https://jobs.example.test"}:
+            response.url = url
+        return response
 
     def post(self, url: str, **_kwargs):
         self.calls.append(("post", url))
-        return self.responses.pop(0)
+        response = self.responses.pop(0)
+        if response.url in {"https://example.test", "https://jobs.example.test"}:
+            response.url = url
+        return response
 
 
 def configured_targets():

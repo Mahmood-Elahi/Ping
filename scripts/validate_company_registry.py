@@ -26,6 +26,7 @@ if str(Path(__file__).resolve().parents[1]) not in sys.path:
 
 from src.utils.source_scope import normalize_source_scope
 from src.scraper.company_careers.adapters import (
+    provider_hold,
     adp,
     apple,
     ashby,
@@ -687,7 +688,7 @@ class RecordingRetrySession:
                 raise
             self.responses.append(response)
             status_code = getattr(response, "status_code", None)
-            if status_code in self.TRANSIENT_STATUSES and attempt + 1 < self.attempts:
+            if status_code in self.TRANSIENT_STATUSES and attempt + 1 < self.attempts and not provider_hold(response):
                 self.sleep(self.retry_delay)
                 continue
             return response

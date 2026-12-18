@@ -537,7 +537,8 @@ class AdpAdapterTests(unittest.TestCase):
             parent_source_mappings=[],
         ).scan().results[0]
         self.assertFalse(result.scan_complete)
-        self.assertEqual(result.scan_completeness_reason, "malformed_listing_records")
+        self.assertFalse(result.authoritative_for_absence)
+        self.assertIn("listing window", result.error)
 
     def test_workforce_now_paramount_and_novarc_namespaces_remain_tenant_bound(self):
         tenants = (

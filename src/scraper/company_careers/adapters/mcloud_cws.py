@@ -102,6 +102,7 @@ def fetch_jobs(
         session, target, timeout
     )
     metadata["identity_binding_verified"] = True
+    metadata["source_identity_status"] = "validated"
     metadata["job_detail_path"] = job_detail_path
     metadata["declared_ats_hosts"] = sorted(declared_ats_hosts)
 

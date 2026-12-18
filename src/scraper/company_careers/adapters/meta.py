@@ -109,7 +109,7 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
     # Reuse it for every configured term and for mapped Meta child brands.
     page_context = _fetch_search_context(session, "", timeout, pacer=pacer)
     metadata = SourceScanMetadata(
-        endpoint_variant="graphql_search_terms_v1",
+        endpoint_variant="graphql_search_terms_v1", scope_unproven=True,
         maximum_pages=int(target.max_pages),
         maximum_results=maximum_jobs,
     )
@@ -141,6 +141,7 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
         }
         term_states.append(term_state)
         term_seen_ids: set[str] = set()
+        declared_total = None
         term_page_signatures: set[tuple[str, ...]] = set()
         for page in range(1, listing_budget.hard_request_ceiling + 1):
             if page > int(target.max_pages) and not deterministic_terminal_contract:
@@ -193,7 +194,16 @@ def fetch_jobs(session: requests.Session, target: CompanyTarget, timeout: int = 
                 job_search,
                 container_paths=("", "pageInfo", "page_info", "pagination"),
             )
+            if declared_total is not None and evidence.reported_total != declared_total:
+                metadata["total_count_changed"] = True
+                raise AdapterError("Meta Careers reported total changed within one query")
+            declared_total = evidence.reported_total
+            observed = len(term_seen_ids) + len(page_jobs)
             evidence_status = evidence.status(prior_pagination=page > 1)
+            if declared_total is not None and (observed > declared_total or (
+                    (not page_jobs or evidence_status == "terminal") and observed != declared_total)):
+                metadata.update(pagination_evidence_conflicting=True, stop_reason="query_count_conflict")
+                raise AdapterError("Meta Careers listing conflicts with the reported total")
             if evidence.fields and evidence_status in {"continuation", "terminal"}:
                 deterministic_terminal_contract = True
                 listing_budget.record_terminal_probe_decision(

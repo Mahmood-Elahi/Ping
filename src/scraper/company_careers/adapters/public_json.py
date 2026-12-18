@@ -16,6 +16,7 @@ from lxml import html
 from src.scraper.company_careers.listing_completion import (
     MAX_LISTING_REQUESTS_PER_SOURCE,
     MAX_RAW_JOBS_PER_SOURCE,
+    check_atomic_collection,
     record_terminal_evidence,
 )
 from src.scraper.company_careers.models import (
@@ -32,6 +33,7 @@ from src.scraper.company_careers.mutable_collection import (
     initialize_mutable_collection,
     record_total_observation,
 )
+from src.scraper.company_careers.source_health import record_listing_route
 
 
 AURORA_JOBS_INDEX = "aurora_jobs_index_v1"
@@ -1372,7 +1374,7 @@ def _fetch_aurora_index(
     metadata = _metadata(target)
     publish_source_scan_metadata(session, metadata)
     metadata["pages_requested"] = 1
-    response = _get(session, str(target.endpoint_url), timeout)
+    response = _get(session, str(target.endpoint_url), timeout, allow_redirects=False)
     payload = _json(response, target)
     metadata["pages_completed"] = 1
     if not isinstance(payload, Mapping):
@@ -1400,11 +1402,18 @@ def _fetch_aurora_index(
         or len(indexed_ids) != total
         or len(set(row_ids)) != len(row_ids)
         or set(indexed_ids) != set(row_ids)
-        or total > MAX_RAW_JOBS_PER_SOURCE
+        or total > min(int(target.max_jobs), MAX_RAW_JOBS_PER_SOURCE)
     ):
         raise AdapterError("Aurora jobs index did not prove one complete unique collection")
 
+    check_atomic_collection(payload, provider="Aurora", size=total, metadata=metadata)
+    check_atomic_collection(index, provider="Aurora", size=total, metadata=metadata)
     jobs = [_normalize_aurora(row, target) for row in rows]
+    if (target.name == "Aurora Innovation" and target.source_scope == "default"
+            and target.careers_url == "https://aurora.tech/careers"
+            and target.endpoint_url == "https://aurora.tech/api/jobs-index"
+            and target.allowed_apply_hosts == ["aurora.tech"]):
+        record_listing_route(metadata, response, target.endpoint_url)
     record_total_observation(metadata, total, offset=0, source_label="Aurora jobs index")
     metadata.update(
         jobs_normalized=len(jobs),
@@ -1593,6 +1602,8 @@ def _normalize_aurora(row: Any, target: CompanyTarget) -> JobRecord:
         raise AdapterError("Aurora job is missing a stable UUID, title, or locations")
     clean_locations = [str(value).strip() for value in locations if str(value).strip()]
     url = _official_url(str(row.get("applyLink") or ""), target)
+    if url != f"{target.careers_url}?ashby_jid={external_id}":
+        raise AdapterError("Aurora apply URL identity mismatch")
     return JobRecord(
         job_id=f"public_json:{urlparse(str(target.endpoint_url)).hostname}:{external_id}",
         title=title,

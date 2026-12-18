@@ -4,6 +4,7 @@ import json
 import re
 import unittest
 
+import requests
 from lxml import html
 
 from src.scraper.company_careers.adapters import (
@@ -58,7 +59,7 @@ class Session:
             raise AssertionError("unexpected GET")
         response = self.responses.pop(0)
         if response.url == "https://jobs.example.test/":
-            response.url = url
+            response.url = requests.Request("GET", url, params=kwargs.get("params")).prepare().url
         return response
 
 

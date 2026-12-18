@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from unittest.mock import Mock, patch
 
+import requests
+
 from src.scraper.company_careers.adapters import exalead, meta, uber
 from src.scraper.company_careers.models import (
     ADAPTER_SAFETY_BUDGET_DEFAULTS,
@@ -44,7 +46,10 @@ class Session:
 
     def get(self, *args, **kwargs):
         self.get_calls.append((args, kwargs))
-        return self.gets.pop(0)
+        response = self.gets.pop(0)
+        if response.url == args[0] and kwargs.get("params"):
+            response.url = requests.Request("GET", args[0], params=kwargs.get("params")).prepare().url
+        return response
 
     def post(self, *args, **kwargs):
         self.post_calls.append((args, kwargs))

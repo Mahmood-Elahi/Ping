@@ -179,8 +179,27 @@ does not erase completed source results. When scanning stops early, the wrapper
 reports only observed companies and explicitly leaves unattempted companies
 unclassified. The channel never carries exception text, request or response
 content, credentials, endpoints, job descriptions, or candidate data. The
-workflow uploads no diagnostic artifacts and deletes its temporary credentials,
-private logs, and reporting sidecars in an always-run cleanup step.
+workflow deletes temporary credentials, private logs and reporting sidecars
+in an always-run cleanup step.
+
+### Scheduled acquisition receipts
+
+The only uploaded file is the sanitized acquisition JSONL in runner temp.
+The workflow requests 30 days of retention for
+`ping-acquisition-<run_id>-<run_attempt>`, including on dashboard failure.
+Upload failure can fail the job. Check acquisition, synchronization and
+publication separately. A resume produces no new acquisition.
+
+Use one attempt at a time. Require a continuous sequence starting at 1, a
+complete configured roster and one terminal per slot. Match the key and
+configuration digests across attempts. These hashes can be linked to the
+public registry. Count only terminals with explicit absence authority and
+reconcile against the acquisition summary. Missing events, torn records and
+null measurements leave the corresponding evidence unknown. Compare cooldown
+observations before scanning and after successful health persistence. A
+missing second observation cannot establish final health. Browser dispatches
+are a lower bound. HTTP responses can arrive in reverse redirect order.
+The artifact excludes raw endpoints, bodies, headers and job text.
 
 ### Acquisition-stage summary
 

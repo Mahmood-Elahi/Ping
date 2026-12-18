@@ -13,6 +13,8 @@ import re
 from typing import Any, MutableMapping, Sequence
 from urllib.parse import urlparse
 
+from requests import Request
+
 
 class SourceScanState(str, Enum):
     COMPLETE = "complete"
@@ -77,7 +79,7 @@ def can_reconcile_absence(
         and inventory_complete
         and not safety_limit_reached
         and not collection_changed_during_scan
-        and str(source_identity_status or "unproven").casefold() != "failed"
+        and str(source_identity_status).casefold() in {"validated", "verified"}
         and not pagination_evidence_conflicting
         and not pagination_evidence_malformed
     )
@@ -186,9 +188,7 @@ def finalize_source_scan(
     if (
         code is None
         and metadata.get("scan_complete")
-        and (unreadable_items or rejected_items)
-        and str(metadata.get("source_identity_status") or "").casefold()
-        not in {"validated", "verified"}
+        and identity_status not in {"validated", "verified"}
     ):
         code = SourceHealthCode.IDENTITY_FAILURE
         metadata["scan_complete"] = False
@@ -368,6 +368,22 @@ def _normalize_legacy_terminal_evidence(
     stop_reason = str(metadata.get("stop_reason") or "")
     total = metadata.get("total_available")
 
+    # A matching count cannot erase a negative stop or prove that a
+    # truncated last page was processed. Keep the adapter's evidence intact.
+    if metadata.get("declared_listing_total") is not None:
+        total = metadata["total_available"] = metadata["declared_listing_total"]
+        metadata["authoritative_total_present"] = True
+    if not metadata.get("scan_complete") and reason not in {
+        "", "adapter_completeness_not_proven", "not_established", "safety_limit_reached",
+        "reported_total_reached", "total_jobs_reached", "browser_exhaustion_not_proven",
+    }:
+        return
+    if stop_reason in _LOOP_REASONS or reason in _LOOP_REASONS:
+        return
+    if metadata.get("safety_limit_reached") and (
+        reason != "safety_limit_reached" or metadata.get("terminal_page_fully_processed") is not True
+    ):
+        return
     terminal_count = _terminal_accounted_count(metadata, jobs_collected)
     if (
         metadata.get("authoritative_total_present")
@@ -380,6 +396,7 @@ def _normalize_legacy_terminal_evidence(
             metadata["has_more"] = False
         metadata["terminal_page_observed"] = True
         metadata["scan_complete"] = True
+        metadata["safety_limit_reached"] = False
         metadata["scan_completeness_reason"] = "reported_total_reached"
         metadata["stop_reason"] = "reported_total_reached"
     elif reason == "reported_total_reached" or stop_reason == "total_jobs_reached":
@@ -415,7 +432,7 @@ def _completion_contradiction(
 ) -> SourceHealthCode | None:
     reason = str(metadata.get("stop_reason") or "").casefold()
     identity_status = str(metadata.get("source_identity_status") or "").casefold()
-    if identity_status == "failed" or (
+    if metadata.get("host_remained_approved") is False or identity_status == "failed" or (
         metadata.get("identity_required")
         and identity_status not in {"validated", "verified"}
     ):
@@ -424,12 +441,19 @@ def _completion_contradiction(
         "total_count_changed"
     ):
         return SourceHealthCode.COLLECTION_CHANGED
+    accounted = metadata.get("terminal_accounted_items")
+    if accounted is not None and (type(accounted) is not int or accounted < jobs_collected):
+        return SourceHealthCode.MALFORMED_COLLECTION
     if metadata.get("pagination_evidence_malformed"):
         return SourceHealthCode.MALFORMED_COLLECTION
     if metadata.get("pagination_evidence_conflicting"):
         return SourceHealthCode.TERMINAL_CONTRADICTION
-    if reason in _LOOP_REASONS:
+    if (reason in _LOOP_REASONS or metadata.get("scan_completeness_reason") in _LOOP_REASONS
+            or any(metadata.get(key) for key in ("repeated_page", "repeated_stable_ids", "duplicate_ids"))):
         return SourceHealthCode.PAGINATION_LOOP
+    if (metadata.get("terminal_page_fully_processed") is False or metadata.get("html_truncated")
+            or metadata.get("response_truncated")):
+        return SourceHealthCode.SAFETY_LIMIT_REACHED
     if (
         metadata["rejected_items"]
         or int(metadata.get("rejected_record_count") or 0) > 0
@@ -455,19 +479,21 @@ def _completion_contradiction(
         return SourceHealthCode.TERMINAL_CONTRADICTION
 
     total = metadata.get("total_available")
-    if metadata.get("authoritative_total_present") and _valid_total(total):
+    if metadata.get("authoritative_total_present"):
+        if not _valid_total(total):
+            return SourceHealthCode.MALFORMED_COLLECTION
         if _terminal_accounted_count(metadata, jobs_collected) != int(total):
             return SourceHealthCode.AUTHORITATIVE_TOTAL_NOT_REACHED
 
+    if metadata.get("scope_unproven") and (metadata.get("scan_complete") or reason == "query_scope_unproven"):
+        return SourceHealthCode.IDENTITY_FAILURE
     if not metadata.get("scan_complete"):
         return None
     if jobs_collected == 0 and not _valid_empty_evidence(metadata):
         return SourceHealthCode.UNPROVEN_EMPTY
     if not _has_terminal_evidence(metadata, jobs_collected):
         return SourceHealthCode.PAGINATION_UNPROVEN
-    if metadata.get("safety_limit_reached") and not _independent_terminal_evidence(
-        metadata, jobs_collected
-    ):
+    if metadata.get("safety_limit_reached"):
         return SourceHealthCode.SAFETY_LIMIT_REACHED
     return None
 
@@ -585,6 +611,8 @@ def _failure_health_code(value: str) -> SourceHealthCode:
         return SourceHealthCode.SOURCE_STALE
     if "block" in lowered or "auth" in lowered or "login" in lowered or "captcha" in lowered:
         return SourceHealthCode.AUTHENTICATION_OR_BLOCK
+    if lowered == "adapter_schema_mismatch":
+        return SourceHealthCode.MALFORMED_COLLECTION
     if "identity" in lowered or "mismatch" in lowered:
         return SourceHealthCode.IDENTITY_FAILURE
     if any(
@@ -626,6 +654,34 @@ class SourceResponseAssessment:
     redirect_count: int
     host_remained_approved: bool
     reason: str
+
+
+def record_listing_route(metadata, response, endpoint, *, params=None):
+    """Bind a reviewed listing to its actual HTTPS route on every page.
+
+    Provider code still validates the tenant, scope and item contract. None of
+    these fixed listing protocols supports redirects or missing destinations.
+    """
+    from src.scraper.company_careers.models import AdapterError
+
+    final = getattr(response, "url", None)
+    requested = urlparse(Request("GET", endpoint, params=params).prepare().url)
+    actual = urlparse(str(final or ""))
+    if not final:
+        metadata["host_remained_approved"] = False
+        metadata["source_identity_status"] = "unproven"
+        return
+    if (requested.scheme != "https" or not requested.hostname or requested.username is not None
+            or (actual.scheme, actual.netloc, actual.path) !=
+            (requested.scheme, requested.netloc, requested.path)
+            or actual.query != requested.query
+            or actual.params != requested.params
+            or getattr(response, "history", ()) or actual.fragment):
+        metadata.update(host_remained_approved=False, source_identity_status="failed")
+        raise AdapterError("Listing response identity mismatch or unreviewed redirect")
+    if metadata.get("host_remained_approved") is not False:
+        metadata.update(host_remained_approved=True, source_identity_status="validated",
+                        final_host=actual.hostname, final_url=final)
 
 
 def record_source_response_assessment(
