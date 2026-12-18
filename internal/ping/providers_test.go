@@ -33,6 +33,7 @@ func TestProviders(t *testing.T) {
 	for i, c := range examples[providerCase](t, "providers") {
 		a := c.Target
 		a.defaults(false)
+		a.SourceActivation = first(c.Target.SourceActivation, "active") // Direct adapter fixtures construct an effective target.
 		if c.Outcome == "positive" {
 			covered[a.Family()] = true
 		}
