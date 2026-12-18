@@ -64,6 +64,12 @@ func TestProviders(t *testing.T) {
 					return nil, fmt.Errorf("mock transport failure")
 				}
 				resp := reply(r, op.Status, op.Body)
+				if op.Final != "" && a.EndpointVariant == "icims_jibe_api" {
+					if final, err := url.Parse(op.Final); err == nil && !reflect.DeepEqual(final.Query(), u.Query()) {
+						resp.Request = r.Clone(r.Context())
+						resp.Request.URL = final
+					}
+				}
 				// Some original doubles use a sentinel for every URL. Replay real
 				// cross-host changes as redirects before the body can be trusted.
 				if op.Final != "" && op.Final != "https://jobs.test" && host(op.Final) != host(op.URL) && a.Family() != "first_party_json" {
