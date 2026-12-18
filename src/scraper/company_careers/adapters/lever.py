@@ -147,6 +147,8 @@ def fetch_jobs(
                     )
                 department = str(categories.get("department", "") or "").strip()
                 if allowed_departments and department.casefold() not in allowed_departments:
+                    # An ignored server filter cannot establish the scoped population.
+                    scan_metadata["scope_unproven"] = True
                     continue
                 job_id = _posting_id(item)
                 title = str(item.get("text", "") or "").strip()
@@ -412,9 +414,9 @@ def _official_url(url: str, target: CompanyTarget, job_id: str) -> str:
     segments = [value for value in parsed.path.split("/") if value]
     if parsed.scheme != "https" or not parsed.hostname or parsed.netloc.casefold() != host:
         raise AdapterError("Lever posting has no valid apply URL")
-    if not any(host == value.casefold() or host.endswith("." + value.casefold()) for value in allowed):
+    if not any(host == value.casefold() for value in allowed):
         raise AdapterError("Lever posting apply host is not allow-listed")
-    if (len(segments) < 2 or segments[0].casefold() != str(target.slug).casefold()
+    if (parsed.params or len(segments) != 2 or segments[0].casefold() != str(target.slug).casefold()
             or segments[1].casefold() != str(job_id).casefold()):
         raise AdapterError("Lever posting apply URL does not match its board and stable ID")
     return urlunparse(parsed._replace(fragment=""))

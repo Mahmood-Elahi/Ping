@@ -74,14 +74,14 @@ class WorkdayThrottle:
             until = self.clock() + (epoch - self.wall_clock())
             if until > self._retry_at.get(host, (0, 0))[0]:
                 self._retry_at[host] = until, epoch
+            return self._retry_at.get(host, (0, epoch))[1]
 
     def observe_service_retry_after(self, host, header):
         wall_now = self.wall_clock()
         delay = retry_seconds(header, wall_now)
         if delay is None:
             return None
-        epoch = wall_now + delay
-        self.hold_until(host, epoch)
+        epoch = self.hold_until(host, wall_now + delay)
         return WorkdayRateLimit("Workday service hold", retry_at=epoch).retry_at
 
     def throttled(self, host, retry_after):

@@ -251,6 +251,7 @@ def test_service_hold_blocks_alias_only_and_survives_in_receipts(monkeypatch):
     url = "https://same.wd1.myworkdayjobs.com/wday/cxs/same/External/jobs"
     assert session.post(url).status_code == 503
     assert session.service_retry_at == (AS_OF + timedelta(seconds=120)).isoformat()
+    assert policy.observe_service_retry_after("same.wd1.myworkdayjobs.com", "15") == session.service_retry_at
     with pytest.raises(WorkdayRateLimit) as exc:
         policy.session().post(url.replace("External", "Other"))
     assert not exc.value.physical and calls == [url]

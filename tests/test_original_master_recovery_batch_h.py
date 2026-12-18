@@ -250,6 +250,10 @@ class PublicJsonEndpointTests(unittest.TestCase):
             embedded_data.fetch_jobs(Session(), self.target(), 5)  # type: ignore[arg-type]
 
 
+def _search_url(url, kwargs):
+    return requests.Request("GET", url, params=kwargs["params"]).prepare().url
+
+
 class MCloudAdapterTests(unittest.TestCase):
     @staticmethod
     def target(**changes: object) -> CompanyTarget:
@@ -348,11 +352,11 @@ class MCloudAdapterTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.calls: list[str] = []
 
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 self.calls.append(url)
                 if "careers.example.com" in url:
                     return Response(parent.identity(organization), url=url, content_type="text/html")
-                return Response(parent.search(), url=url, content_type="application/json")
+                return Response(parent.search(), url=_search_url(url, kwargs), content_type="application/json")
 
         session = Session()
         jobs = mcloud_cws.fetch_jobs(session, self.target(), 5)  # type: ignore[arg-type]
@@ -362,6 +366,21 @@ class MCloudAdapterTests(unittest.TestCase):
         self.assertEqual(["https://careers.example.com/", "https://api.example.com/api/job/search"], session.calls)
         self.assertTrue(session.mcloud_cws_pagination["identity_binding_verified"])  # type: ignore[attr-defined]
         self.assertEqual("Windsor, ON, CA", jobs[0].location)
+
+    def test_same_host_filtered_listing_does_not_inherit_organization_identity(self):
+        target = self.target()
+        identity = self.identity(target.organization_id)
+        body = self.search()
+
+        class Session:
+            def get(self, url, **kwargs):
+                if url == target.careers_url:
+                    return Response(identity, url=url, content_type="text/html")
+                route = _search_url(url, kwargs)
+                return Response(body, url=route + "&department=Sales", content_type="application/json")
+
+        with self.assertRaisesRegex(AdapterError, "identity mismatch"):
+            mcloud_cws.fetch_jobs(Session(), target)
 
     @patch.object(mcloud_cws.time, "sleep", return_value=None)
     def test_downward_clamp_uses_observed_offset(self, _sleep: object) -> None:
@@ -381,7 +400,7 @@ class MCloudAdapterTests(unittest.TestCase):
                 self.offsets.append(offset)
                 return Response(
                     parent.search_page((offset + 101,), total=2),
-                    url=url,
+                    url=_search_url(url, kwargs),
                     content_type="application/json",
                 )
 
@@ -401,14 +420,14 @@ class MCloudAdapterTests(unittest.TestCase):
         organization = str(self.target().organization_id)
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 if "careers.example.com" in url:
                     return Response(
                         parent.identity(organization), url=url, content_type="text/html"
                     )
                 return Response(
                     parent.search_page((201, 202), total=2),
-                    url=url,
+                    url=_search_url(url, kwargs),
                     content_type="application/json",
                 )
 
@@ -440,7 +459,7 @@ class MCloudAdapterTests(unittest.TestCase):
                 self.offsets.append(int(kwargs["params"]["offset"]))  # type: ignore[index]
                 return Response(
                     parent.search_page(pages.pop(0), total=9),
-                    url=url,
+                    url=_search_url(url, kwargs),
                     content_type="application/json",
                 )
 
@@ -465,7 +484,7 @@ class MCloudAdapterTests(unittest.TestCase):
         )
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 if "careers.example.com" in url:
                     body = parent.identity(
                         organization, ats_hosts=("jobs.groupe-psa.com",)
@@ -473,7 +492,7 @@ class MCloudAdapterTests(unittest.TestCase):
                     return Response(body, url=url, content_type="text/html")
                 return Response(
                     parent.search(job_url=external_url),
-                    url=url,
+                    url=_search_url(url, kwargs),
                     content_type="application/json",
                 )
 
@@ -492,14 +511,14 @@ class MCloudAdapterTests(unittest.TestCase):
         external_url = "https://untrusted.example.net/job?offerReference=2026-123"
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 if "careers.example.com" in url:
                     return Response(
                         parent.identity(organization), url=url, content_type="text/html"
                     )
                 return Response(
                     parent.search(job_url=external_url),
-                    url=url,
+                    url=_search_url(url, kwargs),
                     content_type="application/json",
                 )
 
@@ -515,7 +534,7 @@ class MCloudAdapterTests(unittest.TestCase):
         )
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 if "careers.example.com" in url:
                     body = parent.identity(
                         organization, ats_hosts=("jobs.groupe-psa.com",)
@@ -523,7 +542,7 @@ class MCloudAdapterTests(unittest.TestCase):
                     return Response(body, url=url, content_type="text/html")
                 return Response(
                     parent.search(job_url=external_url),
-                    url=url,
+                    url=_search_url(url, kwargs),
                     content_type="application/json",
                 )
 
@@ -535,7 +554,7 @@ class MCloudAdapterTests(unittest.TestCase):
         organization = str(self.target().organization_id)
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 if "careers.example.com" in url:
                     return Response(
                         parent.identity(organization), url=url, content_type="text/html"
@@ -544,7 +563,7 @@ class MCloudAdapterTests(unittest.TestCase):
                     parent.search(
                         job_url="https://careers.example.com/job/999/wrong-job/"
                     ),
-                    url=url,
+                    url=_search_url(url, kwargs),
                     content_type="application/json",
                 )
 
@@ -555,7 +574,7 @@ class MCloudAdapterTests(unittest.TestCase):
         parent = self
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 body = parent.identity("companies/00000000-0000-0000-0000-000000000000")
                 return Response(body, url=url, content_type="text/html")
 
@@ -585,7 +604,7 @@ class MCloudAdapterTests(unittest.TestCase):
                     (101, 102) if page == 1 else (103, 104),
                     total=20 if page == 1 else 21,
                 )
-                return Response(body, url=url, content_type="application/json")
+                return Response(body, url=_search_url(url, kwargs), content_type="application/json")
 
         session = Session()
         jobs = mcloud_cws.fetch_jobs(
@@ -621,13 +640,13 @@ class MCloudAdapterTests(unittest.TestCase):
         ]
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 if "careers.example.com" in url:
                     return Response(
                         parent.identity(organization), url=url, content_type="text/html"
                     )
                 return Response(
-                    bodies.pop(0), url=url, content_type="application/json"
+                    bodies.pop(0), url=_search_url(url, kwargs), content_type="application/json"
                 )
 
         session = Session()
@@ -654,13 +673,13 @@ class MCloudAdapterTests(unittest.TestCase):
         ]
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 if "careers.example.com" in url:
                     return Response(
                         parent.identity(organization), url=url, content_type="text/html"
                     )
                 return Response(
-                    bodies.pop(0), url=url, content_type="application/json"
+                    bodies.pop(0), url=_search_url(url, kwargs), content_type="application/json"
                 )
 
         session = Session()
@@ -688,13 +707,13 @@ class MCloudAdapterTests(unittest.TestCase):
         ]
 
         class Session:
-            def get(self, url: str, **_kwargs: object) -> Response:
+            def get(self, url: str, **kwargs: object) -> Response:
                 if "careers.example.com" in url:
                     return Response(
                         parent.identity(organization), url=url, content_type="text/html"
                     )
                 return Response(
-                    bodies.pop(0), url=url, content_type="application/json"
+                    bodies.pop(0), url=_search_url(url, kwargs), content_type="application/json"
                 )
 
         with self.assertRaisesRegex(AdapterError, "totalHits is invalid"):
