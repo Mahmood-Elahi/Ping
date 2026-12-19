@@ -1,16 +1,9 @@
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
+import { CollectorError } from './errors.mjs'
+import { openLinkedIn, linkedInDocument } from './linkedin.mjs'
 
 const MAX_LINE = 1024 * 1024
-
-/** A bounded protocol error. Never forward browser messages, which can include cookies or URLs. */
-export class CollectorError extends Error {
-  constructor(code, retryable = false) {
-    super(code)
-    this.code = code
-    this.retryable = retryable
-  }
-}
 
 const integer = (v, low, high) => Number.isSafeInteger(v) && v >= low && v <= high
 const validKey = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(value)
@@ -37,7 +30,7 @@ function validateRender(a) {
 }
 
 /** The optional route function supplies deterministic, network-free responses in tests. */
-export function createCollector({ launch = () => chromium.launch({ headless: true }), route } = {}) {
+export function createCollector({ launch = () => chromium.launch({ headless: true }), route, credentials } = {}) {
   let browser
   const contexts = new Map()
 
@@ -72,7 +65,8 @@ export function createCollector({ launch = () => chromium.launch({ headless: tru
   async function release(session) {
     const current = contexts.get(session)
     contexts.delete(session)
-    if (current) await current.context.close()
+    if (current?.close) await current.close()
+    else if (current) await current.context.close()
   }
 
   async function render(a, accounting) {
@@ -136,7 +130,14 @@ export function createCollector({ launch = () => chromium.launch({ headless: tru
     try {
       if (!validKey(args?.session)) throw new CollectorError('invalid_request')
       if (op === 'render') reply.data = await render(args, accounting)
-      else if (op === 'release') {
+      else if (op === 'linkedin_open') {
+        if (contexts.size) throw new CollectorError('invalid_request')
+        const entry = await openLinkedIn(args, accounting, route, credentials)
+        contexts.set(args.session, entry)
+        reply.data = {}
+      } else if (op === 'linkedin_links' || op === 'linkedin_job') {
+        reply.data = await linkedInDocument(contexts.get(args.session), op, args, accounting)
+      } else if (op === 'release') {
         accounting.phase = 'release'
         await release(args.session)
         reply.data = {}

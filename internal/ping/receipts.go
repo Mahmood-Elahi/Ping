@@ -64,11 +64,11 @@ func (r *receipts) close() error {
 	return err
 }
 func (r *receipts) public(kind string, fields Object) {
-	if r == nil {
+	if r == nil || !contains(kind, "stage", "workday_post", "workday_deferral", "acquisition_summary", "scan_summary", "sync_summary", "run_summary", "workday_partition_cost", "workday_partition_leaves", "workday_partition_decision") {
 		return
 	}
 	data := maps.Clone(fields)
-	data["type"] = kind
+	data["v"], data["type"] = 1, kind
 	r.event("public", -1, Object{"data": data})
 }
 func (r *receipts) cooldown(i int, h Health, present bool) {
