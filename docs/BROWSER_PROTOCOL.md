@@ -68,3 +68,29 @@ exit. Node closes browser resources on SIGINT or SIGTERM.
 | 2 | Malformed, oversized, unsupported version or unterminated frame |
 | 130, 143 | Interrupted or terminated |
 | Other nonzero or signal | Abnormal termination, in-flight result untrusted |
+
+## LinkedIn
+
+A separate process receives only the LinkedIn authentication variables in
+addition to the ordinary browser environment. It can read those same settings
+from the local .env file via Node's built-in parser. Account passwords and
+cookies do not appear in frames. Treat a supplied proxy URL as private. Playwright
+uses one context per search, optionally an existing Chromium profile. A
+challenge, failed authentication or unexpected destination stops acquisition.
+The process never submits applications.
+
+* `linkedin_open` takes `session`, `browser` (chromium, firefox or webkit),
+  booleans `headless` and `private`, a `proxy` string (empty disables it) and
+  `timeoutMs` between 1,000 and 300,000. It authenticates once, validates
+  the signed-in indicator and returns an empty data object. The default
+  private resource policy allows LinkedIn and its CDN only.
+* `linkedin_links` and `linkedin_job` take the open `session` and a LinkedIn
+  HTTPS `url` for the search or job view route. They scroll the list or
+  expand the description, then return `html` and `finalURL` as for render.
+  Output is restricted to the title and a bounded 3 MB job document.
+  Go checks search parameters, offsets and numeric IDs, normalizes fields,
+  applies the search limit, deduplicates and persists results.
+* Dispatch ordinals, terminal result, release, EOF and exit semantics are
+  shared. Login has phase `authentication`. Go allows three page timeouts
+  plus five seconds for login, one plus five seconds per page and five
+  seconds for release. No LinkedIn operation has absence authority.

@@ -11,7 +11,7 @@ workflow dispatch, remote write, canary, migration or source activation is part 
 - [x] Save deterministic Python examples, compare effective targets, exact keys, scoring, dates and lifecycle.
 - [x] Implement bounded transport, retries, health, central finalization and Workday scheduling.
 - [x] Implement and replay provider variants and browser protocols. Reconcile dispatch to registry.
-- [ ] Verify persistence, resume, retention, Sheets and CLI with offline doubles.
+- [x] Verify persistence, resume, retention, Sheets and CLI with offline doubles.
 - [ ] Review deletion manifest and preserve evidence before removing superseded paths.
 - [ ] Update workflow and docs. Verify clean checkout, tests, race, lint, benchmark and tracked file audit.
 
@@ -234,3 +234,31 @@ defense examples also passed. The first cap fixture lacked valid identity, so
 the finalizer correctly rejected its rows. The corrected test uses distinct
 owned records. CSV column order, counts, reported total, failure JSON and
 Markdown escaping passed.
+
+### CLI and end-to-end recovery
+
+The Go command now runs validate, preflight, student, dashboard, search,
+linkedin and retention. CLI tests reject incompatible resume, time and
+mutation flags. The original dry-run plans, general search limits, managed
+dashboard output and local database split are preserved. The ranked review
+file excludes stale jobs that only qualify for New Jobs through recent
+discovery. The job scoring pass is shared by the two projections.
+
+The integration test uses a synthetic Greenhouse page, PostgREST journal and
+Google HTTP doubles. Two observations, one ranked job, a protected-sheet
+failure, preserved scan counters, release and resume gave one acquisition,
+one finalize, two health writes and one publication. Public events and
+acquisition receipts contain no job text or credentials. Targeted race tests
+passed, including audit isolation and offline command validation. The live
+path and any journal from a different revision remain untested by design.
+
+LinkedIn uses a separately authorized Node worker with built-in .env parsing.
+It has cookie bundle, session, profile and form login paths. A challenge
+fails closed. Privacy uses isolated contexts and restricted resource origins
+in place of legacy browser fingerprint alterations. No automatic challenge
+handling. The dedicated command retains the sync output label and filters.
+Three route-only Chromium tests and focused Go race tests passed for
+credential boundaries, expanded DOM, URL checks, linked job data, partial
+failure, both CLI output labels, links-only mode and local deduplication.
+This adapter has synthetic HTML fixtures and tagged mock CLI expectations.
+The original repository had no replayable authenticated page recordings.

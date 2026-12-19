@@ -21,11 +21,12 @@ import (
 // contexts belong to a traversal. Dispatch frames count even when a later
 // frame is lost to a timeout or the subprocess crashes.
 type Worker struct {
-	Script string
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	in     io.WriteCloser
-	out    *bufio.Scanner
+	linkedIn bool
+	Script   string
+	mu       sync.Mutex
+	cmd      *exec.Cmd
+	in       io.WriteCloser
+	out      *bufio.Scanner
 }
 
 var nonce atomic.Uint64
@@ -65,6 +66,14 @@ func (w *Worker) start() error {
 	for _, k := range []string{"PATH", "HOME", "USER", "TMPDIR", "TEMP", "SystemRoot", "USERPROFILE", "LANG", "LC_ALL", "TZ", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "PLAYWRIGHT_BROWSERS_PATH"} {
 		if val, ok := os.LookupEnv(k); ok {
 			cmd.Env = append(cmd.Env, k+"="+val)
+		}
+	}
+	if w.linkedIn {
+		cmd.Env = append(cmd.Env, "PING_LINKEDIN=1")
+		for _, k := range []string{"LINKEDIN_USERNAME", "LINKEDIN_PASSWORD", "LINKEDIN_COOKIES_FILE", "LINKEDIN_LI_AT", "LINKEDIN_CHROME_PROFILE_DIR"} {
+			if v, ok := os.LookupEnv(k); ok {
+				cmd.Env = append(cmd.Env, k+"="+v)
+			}
 		}
 	}
 	input, e := cmd.StdinPipe()

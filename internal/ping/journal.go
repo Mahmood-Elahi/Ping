@@ -225,8 +225,11 @@ func (j journal) read(ctx context.Context, id string, count int) ([]byte, error)
 	}
 	return b.Bytes(), nil
 }
+
+var scanIDPattern = re(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
 func (j journal) load(ctx context.Context, id string, identity Object) (snapshot, error) {
-	if !re(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`).MatchString(id) {
+	if !scanIDPattern.MatchString(id) {
 		return snapshot{}, fmt.Errorf("invalid scan ID")
 	}
 	rows, err := j.table(ctx, "GET", headerTable, url.Values{"select": {"status,format_version,payload_sha256,chunk_count,created_at"}, "scan_id": {"eq." + id}}, nil)
