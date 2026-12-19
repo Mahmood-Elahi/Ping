@@ -189,3 +189,17 @@ receipt redaction. A supplementary recorder applied during earlier investigation
 wrapped a static method incorrectly and caused 53 instrumentation errors. Its
 affected output is excluded. The baseline and original successful capture remain
 the reference. No further baseline execution is needed.
+
+### Persistence and recovery
+
+Go calls the existing PostgREST tables and staging RPCs. Jobs are merged per
+scope, sparse staged rows retain numeric byte representation, and age exclusions
+protect observed IDs. The application retention RPC always plans with execution
+disabled. Scan synchronization never invokes retention or retirement. Bounded
+keyset reads include owner rows. Retry, receipt reconciliation, UUIDv5 sessions,
+read-back, four-day replay window and 75-minute writer leases run in Go.
+Targeted race tests passed including 40 tracked payload and seven bounded chunk
+cases from the original capture, permanent failure and abort, simulated lost
+finalize response, duplicate receipts, changed scope, corrupt journal, live
+lease, interrupted upload and publication failure. Service tests use in-memory
+HTTP handlers. No SQL or production credentials used.
