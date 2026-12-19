@@ -243,6 +243,9 @@ func (c *scanner) filter(r *Result) {
 		return
 	}
 	r.Matches = nil
+	if c.student {
+		r.studentReasons = make([]string, len(r.Jobs))
+	}
 	for i := range r.Jobs {
 		j := &r.Jobs[i]
 		j.annotateBrands(c.brands)
@@ -252,6 +255,7 @@ func (c *scanner) filter(r *Result) {
 			if reason == "" && !c.profile.international() && j.studentLocation() == "excluded_other_location" {
 				reason = "location"
 			}
+			r.studentReasons[i] = reason
 		} else if c.keywords != "" && j.relevance(c.keywords, nil)["is_relevant"] != true {
 			reason = "keyword"
 		} else if j.Location != "" && len(unique(c.locations...)) > 0 && locationPointsFor(j.Location, c.locations) != 8 {

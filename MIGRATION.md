@@ -219,3 +219,18 @@ formatting batch from the existing public capture. The test retains the
 worksheet IDs and grid dimensions instead of test object addresses. An
 ephemeral local key and in-memory OAuth and Sheets handlers cover publication,
 credential use, retry boundaries and protected worksheets.
+
+### Search outputs and local persistence
+
+Search and the student subcommand use the existing jobs/jobsearch.db schema.
+The dashboard has no SQLite dependency at runtime. A single INSERT with an
+existence check preserves URL-first deduplication and the title/company fallback
+under concurrent use. Report files use private temporary files and atomic
+renames. Diagnostics reuse the scanner's decisions before per-company limits.
+
+Focused race tests passed across database reopen, aliases, raw JSON metadata,
+missing required fields and duplicates. Tagged scope-expansion, education and
+defense examples also passed. The first cap fixture lacked valid identity, so
+the finalizer correctly rejected its rows. The corrected test uses distinct
+owned records. CSV column order, counts, reported total, failure JSON and
+Markdown escaping passed.
