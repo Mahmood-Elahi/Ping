@@ -10,7 +10,7 @@ workflow dispatch, remote write, canary, migration or source activation is part 
 - [x] Record baseline. 533 unique companies and scopes, 532 active, one parked, 27 discovery only. cloc 1.98 on tracked py/sql files counted 101,804 Python and 6,138 SQL lines. Nine warm single-core samples gave medians of 298.74 ms for dashboard registry + keys, 26.97 ms for 10k HTML conversions and 70.37 ms for 10k finalizations.
 - [x] Save deterministic Python examples, compare effective targets, exact keys, scoring, dates and lifecycle.
 - [x] Implement bounded transport, retries, health, central finalization and Workday scheduling.
-- [ ] Implement and replay provider variants and browser protocols. Reconcile dispatch to registry.
+- [x] Implement and replay provider variants and browser protocols. Reconcile dispatch to registry.
 - [ ] Verify persistence, resume, retention, Sheets and CLI with offline doubles.
 - [ ] Review deletion manifest and preserve evidence before removing superseded paths.
 - [ ] Update workflow and docs. Verify clean checkout, tests, race, lint, benchmark and tracked file audit.
@@ -203,3 +203,19 @@ cases from the original capture, permanent failure and abort, simulated lost
 finalize response, duplicate receipts, changed scope, corrupt journal, live
 lease, interrupted upload and publication failure. Service tests use in-memory
 HTTP handlers. No SQL or production credentials used.
+
+### Dashboard presentation
+
+Go replaces gspread. golang.org/x/oauth2/jwt handles the service-account
+assertion, expiry and token reuse. The service account cannot choose the token
+endpoint. Protected managed sheets abort the whole operation before writes.
+Only the ten named tabs are cleared. Updates are bounded RAW batches, and the
+final System Status row follows successful formatting. Ambiguous creation
+failures have no retry. HTTP diagnostics omit upstream bodies and credentials.
+
+Focused race tests passed for all configured company and brand assignments,
+44 job, three company and six status examples and an entire 154-operation
+formatting batch from the existing public capture. The test retains the
+worksheet IDs and grid dimensions instead of test object addresses. An
+ephemeral local key and in-memory OAuth and Sheets handlers cover publication,
+credential use, retry boundaries and protected worksheets.
