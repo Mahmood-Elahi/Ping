@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/publicsuffix"
@@ -22,7 +23,8 @@ import (
 
 type adapter func(*scan) error
 type scan struct {
-	browser browserTransport
+	boardHold *atomic.Bool
+	browser   browserTransport
 	*Result
 	ctx        context.Context
 	client     *http.Client
@@ -142,6 +144,9 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 		if s.ctx.Err() != nil {
 			return response{}, s.ctx.Err()
 		}
+		if s.boardHold != nil && s.boardHold.Load() {
+			return response{}, errPause
+		}
 		if s.Requests >= s.budget || listing && s.PagesRequested >= 1000 && !wd {
 			return response{}, errLimit
 		}
@@ -191,6 +196,11 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			s.retryAfter = r.header.Get("Retry-After") != ""
 			s.HTTPStatus = r.status
 			s.emit("response", Object{"status": r.status, "host_sha256": digest(host(raw)), "retry_after": r.header.Get("Retry-After") != ""})
+			if s.boardHold != nil && (r.status == 429 || len(r.header.Values("Retry-After")) > 0) {
+				s.boardHold.Store(true)
+				res.Body.Close()
+				return r, errTransient
+			}
 			if wd && (r.status == 429 || r.status == 503) {
 				s.RetryAt = s.throttle.signal(host(raw), r.status, r.header.Get("Retry-After"), s.clock())
 			}
@@ -239,6 +249,18 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			}
 		}
 		if wd {
+			if r.status > 0 {
+				s.PostResponses++
+			}
+			if r.status >= 400 {
+				s.PostFailures++
+			}
+			if r.status == 429 {
+				s.Post429++
+			}
+			if e != nil {
+				s.PostErrors++
+			}
 			s.emit("workday_post", Object{"host": digest(host(raw))[:16], "status": r.status, "elapsed_ms": s.clock().Sub(start).Milliseconds(), "transport_failure": e != nil})
 		}
 		if s.ctx.Err() != nil {

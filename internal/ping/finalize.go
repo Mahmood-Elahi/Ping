@@ -49,43 +49,49 @@ type Failure struct {
 
 // Evidence is specific to one traversal. A restart must discard it in full.
 type Evidence struct {
-	Identity       string `json:"source_identity_status"`
-	Approved       *bool  `json:"host_remained_approved"`
-	OriginalURL    string `json:"original_configured_url"`
-	FinalURL       string `json:"final_url"`
-	FinalHost      string `json:"final_host"`
-	Redirects      int    `json:"redirect_count"`
-	PagesRequested int    `json:"pages_requested"`
-	PagesCompleted int    `json:"pages_completed"`
-	Total          *int   `json:"total_available"`
-	Declared       bool   `json:"authoritative_total_present"`
-	Accounted      *int   `json:"terminal_accounted_items,omitempty"`
-	Terminal       string `json:"terminal_evidence_type"`
-	Value          any    `json:"terminal_evidence_value"`
-	Atomic         bool   `json:"complete_collection_response"`
-	TerminalPage   bool   `json:"terminal_page_observed"`
-	More           *bool  `json:"has_more"`
-	NextURL        *bool  `json:"next_url_present"`
-	NextCursor     *bool  `json:"next_cursor_present"`
-	NextPage       *int   `json:"next_page"`
-	Disabled       bool   `json:"disabled_next_control"`
-	FinalPage      bool   `json:"explicit_final_page"`
-	Conflict       bool   `json:"pagination_evidence_conflicting"`
-	Malformed      bool   `json:"pagination_evidence_malformed"`
-	Changed        bool   `json:"collection_changed_during_scan"`
-	Limited        bool   `json:"safety_limit_reached"`
-	Rejected       int    `json:"rejected_record_count"`
-	Stop           string `json:"stop_reason"`
-	ScopeUnproven  bool   `json:"scope_unproven,omitempty"`
-	Repeated       bool   `json:"repeated_page,omitempty"`
-	Truncated      bool   `json:"response_truncated,omitempty"`
+	PageCount      *int     `json:"page_count"`
+	ResultCount    *int     `json:"result_count"`
+	EndIndex       *int     `json:"end_index"`
+	Coupled        bool     `json:"detail_requests_coupled"`
+	Diagnostics    []Object `json:"pagination_evidence_diagnostics"`
+	Identity       string   `json:"source_identity_status"`
+	Approved       *bool    `json:"host_remained_approved"`
+	OriginalURL    string   `json:"original_configured_url"`
+	FinalURL       string   `json:"final_url"`
+	FinalHost      string   `json:"final_host"`
+	Redirects      int      `json:"redirect_count"`
+	PagesRequested int      `json:"pages_requested"`
+	PagesCompleted int      `json:"pages_completed"`
+	Total          *int     `json:"total_available"`
+	Declared       bool     `json:"authoritative_total_present"`
+	Accounted      *int     `json:"terminal_accounted_items,omitempty"`
+	Terminal       string   `json:"terminal_evidence_type"`
+	Value          any      `json:"terminal_evidence_value"`
+	Atomic         bool     `json:"complete_collection_response"`
+	TerminalPage   bool     `json:"terminal_page_observed"`
+	More           *bool    `json:"has_more"`
+	NextURL        *bool    `json:"next_url_present"`
+	NextCursor     *bool    `json:"next_cursor_present"`
+	NextPage       *int     `json:"next_page"`
+	Disabled       bool     `json:"disabled_next_control"`
+	FinalPage      bool     `json:"explicit_final_page"`
+	Conflict       bool     `json:"pagination_evidence_conflicting"`
+	Malformed      bool     `json:"pagination_evidence_malformed"`
+	Changed        bool     `json:"collection_changed_during_scan"`
+	Limited        bool     `json:"safety_limit_reached"`
+	Rejected       int      `json:"rejected_record_count"`
+	Stop           string   `json:"stop_reason"`
+	ScopeUnproven  bool     `json:"scope_unproven,omitempty"`
+	Repeated       bool     `json:"repeated_page,omitempty"`
+	Truncated      bool     `json:"response_truncated,omitempty"`
 }
 type Result struct {
-	Target    Target          `json:"-"`
-	Jobs      []Job           `json:"-"`
-	Matches   []Job           `json:"-"`
-	Inventory []InventoryItem `json:"-"`
-	Failures  []Failure       `json:"-"`
+	PostResponses, PostFailures, Post429, PostErrors int             `json:"-"`
+	Target                                           Target          `json:"-"`
+	Jobs                                             []Job           `json:"-"`
+	Matches                                          []Job           `json:"-"`
+	Inventory                                        []InventoryItem `json:"-"`
+	Failures                                         []Failure       `json:"-"`
 	Evidence
 	Requests          int            `json:"requests_started"`
 	Actions           int            `json:"actions_consumed,omitempty"`

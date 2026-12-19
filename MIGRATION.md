@@ -9,7 +9,7 @@ workflow dispatch, remote write, canary, migration or source activation is part 
 - [x] Run public suite on an isolated copy with a seccomp socket filter permitting only AF_UNIX. CPython 3.11.17, pytest 9.1.1, external plugins disabled. 3,429 passed, 842 subtests passed, 11 deselected in 133.50 seconds. All eight inputs listed in tests/private_evidence_manifest.json are unavailable. The manifest refers to the tagged tests.
 - [x] Record baseline. 533 unique companies and scopes, 532 active, one parked, 27 discovery only. cloc 1.98 on tracked py/sql files counted 101,804 Python and 6,138 SQL lines. Nine warm single-core samples gave medians of 298.74 ms for dashboard registry + keys, 26.97 ms for 10k HTML conversions and 70.37 ms for 10k finalizations.
 - [x] Save deterministic Python examples, compare effective targets, exact keys, scoring, dates and lifecycle.
-- [ ] Implement bounded transport, retries, health, central finalization and Workday scheduling.
+- [x] Implement bounded transport, retries, health, central finalization and Workday scheduling.
 - [ ] Implement and replay provider variants and browser protocols. Reconcile dispatch to registry.
 - [ ] Verify persistence, resume, retention, Sheets and CLI with offline doubles.
 - [ ] Review deletion manifest and preserve evidence before removing superseded paths.
@@ -171,3 +171,21 @@ Repeated calls do not mutate prior state. Additional tests cover conflicting
 owners, malformed scopes, invalid configuration, stale versus persisted jobs
 and the microsecond after the 60-day boundary. Reject removal thresholds below
 two complete scans even in custom configs to enforce the repository rule.
+
+### Orchestration
+
+Six HTTP workers by default, ordered aggregation, isolated cookies and a serial
+browser consumer. Workday recovery protects warm boards, rotates a proven
+candidate when gated, and admits at most 16 expired boards. Adaptive admission
+requires a locally approved digest and two reviewed runs. The tag approves no
+profile or post-pause board. No new approval is granted. Greenhouse backpressure
+is shared. Coverage, protected keys, and public receipts derive from actual
+results and physical dispatches. Five reviewed parent mappings are loaded.
+Four belong to the older CSV universe (205 direct, 209 total of 246).
+
+Targeted race tests passed for aggregation, cancellation, per-source containment,
+shared holds, profile rejection, recovery ordering, partitioning, mapping and
+receipt redaction. A supplementary recorder applied during earlier investigation
+wrapped a static method incorrectly and caused 53 instrumentation errors. Its
+affected output is excluded. The baseline and original successful capture remain
+the reference. No further baseline execution is needed.
