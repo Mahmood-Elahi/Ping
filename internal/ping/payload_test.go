@@ -25,7 +25,7 @@ func TestStagingGolden(t *testing.T) {
 		}
 	}
 	// Keep the captured decimal lexemes when verifying exact wire sizes.
-	f, err := os.Open("testdata/chunks.jsonl")
+	f, err := os.Open("../testdata/chunks.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

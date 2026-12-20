@@ -8,7 +8,7 @@ import (
 )
 
 func TestPCSxTerminal(t *testing.T) {
-	raw, err := os.ReadFile("../../tests/fixtures/eightfold_terminal_v1.json")
+	raw, err := os.ReadFile("../testdata/eightfold_terminal_v1.json")
 	var examples Object
 	if err != nil || !decode(string(raw), &examples) {
 		t.Fatal("missing terminal fixtures")

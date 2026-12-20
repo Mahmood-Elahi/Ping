@@ -59,7 +59,7 @@ func (w *Worker) start() error {
 	if w.cmd != nil {
 		return nil
 	}
-	cmd := exec.Command("node", first(w.Script, "browser/worker.mjs"))
+	cmd := exec.Command("node", first(w.Script, "internal/browser/worker.mjs"))
 	cmd.Stderr = os.Stderr
 	// Never pass database, service-account or workflow credentials to Node.
 	cmd.Env = []string{}

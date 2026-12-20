@@ -9,7 +9,7 @@ import (
 
 func examples[T any](t *testing.T, path string) []T {
 	t.Helper()
-	f, e := os.Open("testdata/" + path + ".jsonl")
+	f, e := os.Open("../testdata/" + path + ".jsonl")
 	if e != nil {
 		t.Fatal(e)
 	}

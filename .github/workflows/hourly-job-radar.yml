@@ -38,7 +38,7 @@ jobs:
           cache: npm
 
       - name: Scan the checked-out tree for credentials
-        run: go run ./cmd/check-secrets
+        run: go run ./cmd/tools/check-secrets
 
       - name: Install locked dependencies
         run: |
@@ -59,7 +59,7 @@ jobs:
         run: ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: Verify Chromium launches
-        run: build/offline node scripts/dashboard-ci.mjs browser
+        run: build/offline node cmd/tools/dashboard-ci.mjs browser
 
       - name: Prepare production credentials
         env:
@@ -67,14 +67,14 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-        run: node scripts/dashboard-ci.mjs prepare
+        run: node cmd/tools/dashboard-ci.mjs prepare
 
       - name: Preflight production configuration
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-        run: node scripts/dashboard-ci.mjs preflight
+        run: node cmd/tools/dashboard-ci.mjs preflight
 
       - name: Update student dashboard
         env:
@@ -86,7 +86,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-        run: node scripts/dashboard-ci.mjs update
+        run: node cmd/tools/dashboard-ci.mjs update
 
       - name: Retain sanitized acquisition receipts
         if: ${{ always() }}
@@ -99,4 +99,4 @@ jobs:
 
       - name: Remove temporary private files
         if: ${{ always() }}
-        run: node scripts/dashboard-ci.mjs cleanup
+        run: node cmd/tools/dashboard-ci.mjs cleanup
