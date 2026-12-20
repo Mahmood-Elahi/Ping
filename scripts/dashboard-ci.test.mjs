@@ -214,3 +214,19 @@ test('private paths cannot overwrite or remove another directory through a link'
   assert.throws(() => cleanup(env), /Unsafe/)
   assert.equal(read(log), 'keep')
 })
+
+test('only manual dispatch can start dashboard acquisition or resume a sync', () => {
+  const workflow = readFileSync(
+    new URL('../.github/workflows/hourly-job-radar.yml', import.meta.url),
+    'utf8',
+  )
+  const triggers = workflow.match(/^on:\n((?:[ \t].*\n|\n)+)/m)?.[1]
+  assert.deepEqual(triggers?.match(/^  \S.*$/gm), ['  workflow_dispatch:'])
+  assert.match(workflow, /PING_RESUME_SCAN_ID: \$\{\{ inputs\.resume_scan_id \}\}/)
+  assert.match(workflow, /run: node scripts\/dashboard-ci\.mjs update/)
+  const offline = readFileSync(new URL('../.github/workflows/offline.yml', import.meta.url), 'utf8')
+  assert.match(offline, /^  pull_request:/m)
+  assert.match(offline, /^  push:/m)
+  assert.match(offline, /run: node scripts\/verify\.mjs/)
+  assert.doesNotMatch(offline, /secrets\.|dashboard-ci\.mjs update/)
+})

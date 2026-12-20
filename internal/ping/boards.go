@@ -75,6 +75,7 @@ func lever(s *scan) error {
 			}
 			dep := field(m, "categories.department")
 			if len(t.DepartmentAllowlist) > 0 && !slices.ContainsFunc(t.DepartmentAllowlist, func(d string) bool { return strings.EqualFold(d, dep) }) {
+				s.ScopeUnproven = true
 				continue
 			}
 			j := t.job("lever:"+t.Slug, id, field(m, "text"), field(m, "categories.location"), link)

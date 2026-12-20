@@ -124,6 +124,10 @@ test('malformed metadata and protections stop all writes before tab creation', (
     { sheets: [valid, sheet(activeJobs, 2)] },
     { sheets: [sheet(newJobs, -1)] },
     { sheets: [sheet('', 0)] },
+    { sheets: [sheet(null, 0)] },
+    { sheets: [sheet(' ' + activeJobs, 0)] },
+    { sheets: [sheet(newJobs.toUpperCase(), 2)] },
+    { sheets: [valid, sheet('Applications', 1)] },
     { sheets: [sheet(companies, '2')] },
     { sheets: [{ ...valid, protectedRanges: null }] },
     { sheets: [{ ...valid, protectedRanges: [{}] }] },
@@ -150,6 +154,7 @@ test('malformed metadata and protections stop all writes before tab creation', (
 test('lost, reordered and reused creation IDs cannot trigger clearing', () => {
   for (const response of [
     { replies: [] },
+    { replies: [{ addSheet: { properties: { title: status, sheetId: 99 } } }] },
     { replies: [{ addSheet: { properties: { title: 'Wrong', sheetId: 101 } } }] },
     { replies: [{ addSheet: { properties: { title: status, sheetId: 0 } } }] },
   ]) {
@@ -157,6 +162,7 @@ test('lost, reordered and reused creation IDs cannot trigger clearing', () => {
     run.next()
     const { sheets } = metadata()
     sheets.pop()
+    sheets.push(application)
     const create = run.next({ sheets })
     assert.equal(create.value.op, 'add sheets')
     const { requests } = create.value.input
@@ -225,4 +231,61 @@ test('batch sizes use UTF-8 bytes and row offsets survive embedded formulas', ()
     chunks.flatMap((chunk) => chunk.values),
     rows,
   )
+})
+
+test('resize and formatting use only exact metadata IDs and confirmed additions', () => {
+  const run = publish(data)
+  run.next()
+  const sheets = managed.slice(1).map((title, index) => sheet(title, 50 + index))
+  const small = sheets[0].properties
+  small.gridProperties = { rowCount: 1, columnCount: 30 }
+  const add = run.next({ sheets: [application, ...sheets.reverse()] }).value
+  assert.equal(add.op, 'add sheets')
+  assert.deepEqual(
+    add.input.requests.map((r) => r.addSheet.properties.title),
+    [newJobs],
+  )
+  const created = sheet(newJobs, 0)
+  const resize = run.next({ replies: [{ addSheet: created }] }).value
+  assert.equal(resize.op, 'resize sheets')
+  assert.deepEqual(resize.input.requests, [
+    {
+      updateSheetProperties: {
+        properties: { sheetId: small.sheetId, gridProperties: { rowCount: 12 } },
+        fields: 'gridProperties.rowCount',
+      },
+    },
+  ])
+  let step = run.next({})
+  while (!step.done && step.value.op !== 'format sheets') step = run.next({})
+  assert.equal(step.value.op, 'format sheets')
+  const seen = new Set()
+  for (const request of step.value.input.requests) {
+    assert.equal(Object.keys(request).length, 1)
+    const [kind, change] = Object.entries(request)[0]
+    switch (kind) {
+      case 'updateSheetProperties':
+        assert.equal(change.fields, 'gridProperties.frozenRowCount')
+        seen.add(change.properties.sheetId)
+        break
+      case 'setBasicFilter':
+        seen.add(change.filter.range.sheetId)
+        break
+      case 'repeatCell':
+        assert.match(
+          change.fields,
+          /^userEnteredFormat\.(textFormat\.bold|verticalAlignment|wrapStrategy)$/,
+        )
+        assert.deepEqual(Object.keys(change.cell), ['userEnteredFormat'])
+        seen.add(change.range.sheetId)
+        break
+      case 'updateDimensionProperties':
+        assert.equal(change.fields, 'pixelSize')
+        seen.add(change.range.sheetId)
+        break
+      default:
+        assert.fail(kind)
+    }
+  }
+  assert.deepEqual(seen, new Set([created, ...sheets].map(({ properties }) => properties.sheetId)))
 })

@@ -204,3 +204,58 @@ func TestSheetsAuth(t *testing.T) {
 		t.Fatalf("expected token reuse, got %d calls", count)
 	}
 }
+
+func TestSheetsRejectUnauthorizedBatch(t *testing.T) {
+	api := sampleSheet(t, func(req *http.Request, _ Object) (int, any) {
+		if req.Method != "GET" {
+			t.Fatalf("unapproved request sent to %s", req.URL.Path)
+		}
+		return 200, Object{"sheets": []Object{
+			{"properties": Object{"title": "Applications", "sheetId": 0}},
+			{"properties": Object{"title": newJobs, "sheetId": 5, "gridProperties": Object{"rowCount": 100, "columnCount": 20}}},
+		}}
+	})
+	access := sheetAccess{}
+	if _, err := api.executeSheetRequest(t.Context(), access, "read sheet protections", nil); err != nil {
+		t.Fatal(err)
+	}
+	good := `{"updateSheetProperties":{"properties":{"sheetId":5,"gridProperties":{"frozenRowCount":1}},"fields":"gridProperties.frozenRowCount"}}`
+	for _, tc := range []struct{ op, payload string }{
+		{"format sheets", `{"requests":[` + good + `,{"deleteSheet":{"sheetId":0}}]}`},
+		{"format sheets", `{"requests":[` + good + `],"includeSpreadsheetInResponse":true}`},
+		{"format sheets", `{"requests":[{"setBasicFilter":{"filter":{"range":{"sheetId":0,"startRowIndex":0,"endRowIndex":2,"startColumnIndex":0,"endColumnIndex":1}}}}]}`},
+		{"format sheets", `{"requests":[{"updateDimensionProperties":{"range":{"sheetId":0,"dimension":"ROWS","startIndex":0,"endIndex":1},"properties":{"pixelSize":30},"fields":"pixelSize"}}]}`},
+		{"format sheets", `{"requests":[{"repeatCell":{"range":{"sheetId":5,"startRowIndex":0,"endRowIndex":1,"startColumnIndex":0,"endColumnIndex":1},"cell":{"userEnteredValue":{"formulaValue":"=1"}},"fields":"*"}}]}`},
+		{"format sheets", `{"requests":[` + strings.Replace(good, "5", "0", 1) + `]}`},
+		{"format sheets", `{"requests":[` + strings.Replace(good, "5", "999", 1) + `]}`},
+		{"resize sheets", `{"requests":[` + good + `]}`},
+		{"resize sheets", `{"requests":[{"updateSheetProperties":{"properties":{"sheetId":0,"gridProperties":{"rowCount":200}},"fields":"gridProperties.rowCount"}}]}`},
+		{"resize sheets", `{"requests":[{"updateSheetProperties":{"properties":{"sheetId":5,"gridProperties":{"rowCount":1}},"fields":"gridProperties.rowCount"}}]}`},
+		{"add sheets", `{"requests":[{"addSheet":{"properties":{"title":"Private","gridProperties":{"rowCount":100,"columnCount":10}}}}]}`},
+		{"add sheets", `{"requests":[{"addSheet":{"properties":{"title":"Active Jobs","sheetId":0,"gridProperties":{"rowCount":100,"columnCount":10}}}}]}`},
+		{"clear New Jobs", `{"ranges":["'Applications'"]}`},
+		{"write New Jobs", `{"valueInputOption":"RAW","data":[{"range":"'Applications'!A1","values":[["x"]]}]}`},
+	} {
+		var input Object
+		if !decode(tc.payload, &input) {
+			t.Fatal(tc.payload)
+		}
+		if _, err := api.executeSheetRequest(t.Context(), access, tc.op, input); err != errProtocol {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
+func TestSheetsAdditionCannotClaimUnmanagedID(t *testing.T) {
+	access := sheetAccess{0: {"title": "Applications", "sheetId": 0}}
+	api := sampleSheet(t, func(_ *http.Request, m Object) (int, any) {
+		obj(at(m, "requests.0.addSheet.properties"))["sheetId"] = 0
+		return 200, Object{"replies": m["requests"]}
+	})
+	grid := Object{"rowCount": 100, "columnCount": 20}
+	item := Object{"addSheet": Object{"properties": Object{"title": newJobs, "gridProperties": grid}}}
+	_, err := api.executeSheetRequest(t.Context(), access, "add sheets", Object{"requests": []any{item}})
+	if err != errProtocol || access.has(newJobs) {
+		t.Fatal("reused ID", err)
+	}
+}

@@ -22,9 +22,9 @@ type schedule struct {
 	admitted                map[int]bool
 }
 
-func (t Target) authoritativeWorkdayBinding() bool {
+func (t Target) verifiedWorkdayBinding() bool {
 	_, err := t.workdaySites()
-	return err == nil && len(t.WorkdayIdentity) > 0 && t.SourceActivation == "active" && t.InventoryAuthority == "authoritative"
+	return err == nil && len(t.WorkdayIdentity) > 0 && t.InventoryAuthority == "authoritative"
 }
 
 func plan(targets []Target, states map[string]Health, now time.Time, gate bool, adaptive bool) schedule {
@@ -61,24 +61,14 @@ func plan(targets []Target, states map[string]Health, now time.Time, gate bool, 
 			}
 			return boolCompare(a.success == nil, b.success == nil)
 		})
-		var eligible, proven []int
+		var eligible []int
 		for _, item := range recovery {
 			i := item.index
-			if gate && !targets[i].authoritativeWorkdayBinding() {
+			if gate && (targets[i].SourceActivation != "active" || !targets[i].verifiedWorkdayBinding()) {
 				order.deferReason[i] = "workday_recovery_identity_unavailable"
 				continue
 			}
 			eligible = append(eligible, i)
-			if gate && item.success != nil && !item.success.After(now) {
-				proven = append(proven, i)
-			}
-		}
-		if len(proven) > 0 {
-			slices.Sort(proven)
-			head := proven[rotation(now, 1, len(proven))]
-			i := slices.Index(eligible, head)
-			copy(eligible[1:], eligible[:i])
-			eligible[0] = head
 		}
 		for i, index := range eligible {
 			if i < recoveryLimit {
@@ -174,10 +164,10 @@ func (p admissionProfile) candidates(indices []int, targets []Target, states map
 		key := t.HealthKey()
 		cost, known := p.Costs[key]
 		if !known {
-			cost = p.Unknown
+			cost = max(p.Unknown, p.Floors[key])
 		}
-		c := candidate{i, 0, max(cost, p.Floors[key]), key, t.wdHost(), "recovery", states[key].Success, known || p.Floors[key] > 0}
-		if !t.authoritativeWorkdayBinding() {
+		c := candidate{i, 0, cost, key, t.wdHost(), "recovery", states[key].Success, known || p.Floors[key] > 0}
+		if !t.verifiedWorkdayBinding() {
 			c.tier = "unverified"
 		} else if c.success != nil && c.success.After(now.Add(-24*time.Hour)) && !c.success.After(now) {
 			c.tier = "warm"
@@ -228,18 +218,14 @@ type admission struct {
 	paused                    time.Duration
 	latency                   []time.Duration
 	reserved                  *candidate
-	early                     bool
+	current                   candidate
 }
 
 func (a *admission) reserve(list []candidate, th *throttle, now time.Time) []candidate {
 	var warm, rest []candidate
 	seconds := max(1, a.Latency)
-	total, large, known := 0, false, true
 	for _, c := range list {
 		if c.tier == "warm" {
-			total += c.cost
-			large = large || 2*c.cost > a.Posts
-			known = known && a.Costs[c.key] > 0
 			warm = append(warm, c)
 			continue
 		}
@@ -254,41 +240,45 @@ func (a *admission) reserve(list []candidate, th *throttle, now time.Time) []can
 	r := *a.reserved
 	rest = slices.DeleteFunc(rest, func(c candidate) bool { return c.index == r.index })
 	slices.SortStableFunc(rest, costOrder)
-	a.early = large && known && a.Costs[r.key] > 0 && total+r.cost <= a.Posts && float64(total+r.cost)*seconds < a.deadline.Sub(now).Seconds()
-	if a.early {
-		return slices.Concat([]candidate{r}, warm, rest)
-	}
 	return slices.Concat(warm, []candidate{r}, rest)
 }
 func (a *admission) available(c candidate) (int, time.Duration) {
 	posts := a.Posts - a.posts
 	reserve := time.Duration(0)
-	if c.tier == "warm" {
-		if a.reserved != nil {
-			posts -= a.reserved.cost
-			reserve = time.Duration(float64(a.reserved.cost) * max(1, a.Latency) * 1e9)
-		}
-	} else {
-		budget := a.Probes
-		if a.early && a.reserved != nil {
-			budget = a.reserved.cost
-		}
-		posts = min(posts, budget-a.probes)
+	if c.tier == "warm" && a.reserved != nil {
+		posts -= a.reserved.cost
+		reserve = time.Duration(float64(a.reserved.cost) * max(1, a.Latency) * 1e9)
+	} else if c.tier != "warm" {
+		posts = min(posts, a.Probes-a.probes)
 	}
 	return posts, reserve
 }
-func (a *admission) start(c candidate, th *throttle, now time.Time) (time.Duration, string) {
+func (a *admission) budgetReason(now time.Time) string {
+	c := a.current
 	available, reserve := a.available(c)
 	left := a.deadline.Sub(now)
 	switch {
 	case left <= 0:
-		return 0, "workday_lane_deadline"
+		return "workday_lane_deadline"
 	case a.posts >= a.Posts:
-		return 0, "workday_lane_post_budget"
+		return "workday_lane_post_budget"
 	case c.tier == "warm" && (available <= 0 || left <= reserve):
-		return 0, "workday_lane_recovery_reserve"
+		return "workday_lane_recovery_reserve"
 	case available <= 0:
-		return 0, "workday_lane_probe_budget"
+		return "workday_lane_probe_budget"
+	}
+	return ""
+}
+func (a *admission) start(c candidate, th *throttle, now time.Time, cooling bool) (time.Duration, string) {
+	a.current = c
+	if reason := a.budgetReason(now); reason != "" {
+		return 0, reason
+	}
+	available, reserve := a.available(c)
+	left := a.deadline.Sub(now)
+	switch {
+	case cooling:
+		return 0, "cooldown_active"
 	case th.holds[c.host].After(now):
 		return 0, "workday_lane_host_cooldown"
 	case c.tier == "unverified":

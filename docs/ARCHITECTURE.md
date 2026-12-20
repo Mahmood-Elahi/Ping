@@ -52,9 +52,11 @@ Mapped brands appear in coverage and the dashboard roster only.
 
 Go sends dashboard rows to a fresh worker after reading Supabase. JavaScript
 projects the tabs and requests one Sheets operation at a time. Go owns the
-credentials and sends the next acknowledgement only after a successful HTTP
-response. The final status write follows formatting. A failed publication
-cannot mark a run published.
+credentials and binds worksheet IDs to exact managed names from the protection
+read and confirmed additions. It checks every operation, range and field mask
+before sending a batch. Only a successful HTTP response advances the worker.
+The final status write follows formatting. A failed publication cannot mark a
+run published.
 
 ## Adapter boundary
 
@@ -231,8 +233,12 @@ forward without adding a failure to the source streak.
 
 When adaptive scheduling is enabled, a reviewed telemetry profile sets the
 lane budget. Admission prioritizes verified warm boards and reserves capacity
-for recovery. Staging a board does not count as sending a request. This revision approves no adaptive profile
-or post-pause trial. Unapproved profiles fail before collection. All results still go through finalization.
+for one affordable recovery board after warm work. Explicit POST estimates
+take priority. Unmeasured boards use the larger of the fallback and historical
+floor. Partition planning uses the source budget. The lane charges each physical
+POST at dispatch and checks remaining time again after pacing. This revision
+approves no adaptive profile or post-pause trial. Unapproved profiles fail
+before collection. All results still go through finalization.
 
 SuccessFactors selects the sealed table profile first, then checks reviewed
 recovery contracts. Other targets use baseline parsing. The three routes share

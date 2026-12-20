@@ -127,9 +127,6 @@ func (p *pipeline) validate(ctx context.Context) error {
 		}
 	}
 	if p.mode == "preflight" {
-		if len(raw) != 533 || len(p.scan.brands) != 5 {
-			return errors.New("production registry or mapping count mismatch")
-		}
 		if _, err = newStore(p.timing); err != nil {
 			return err
 		}

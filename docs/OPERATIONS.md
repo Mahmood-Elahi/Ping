@@ -85,10 +85,10 @@ Only the LinkedIn worker reads LinkedIn settings from an optional local
 username and password. Challenges stop the session. See
 [the browser protocol](BROWSER_PROTOCOL.md).
 
-## Scheduled dashboard
+## Manual dashboard
 
-`hourly-job-radar.yml` retains the Hourly Job Radar name, six-hour UTC
-schedule at minute 17, 60-minute timeout and `job-radar-hourly` concurrency
+`hourly-job-radar.yml` runs only by manual dispatch. Scheduled scraping is disabled.
+It retains the Hourly Job Radar name, 60-minute timeout and `job-radar-hourly` concurrency
 group. CI checks the production count of 533 and five parent mappings,
 prepares a mode-restricted service account file, and uses `--durable-sync`.
 It never schedules retention. The separate offline job receives no service

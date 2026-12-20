@@ -174,7 +174,7 @@ func TestRecoveryPlan(t *testing.T) {
 		states[a.HealthKey()] = h
 	}
 	p := plan(targets, states, now, true, false)
-	if p.workday[0] != 20 || len(p.admitted) != 16 || p.workday[1] != 0 || p.deferReason[19] != "workday_recovery_identity_unavailable" || len(p.deferReason) != 4 {
+	if p.workday[0] != 20 || len(p.admitted) != 16 || p.workday[1] != 18 || p.deferReason[0] != "workday_recovery_deferred" || p.deferReason[19] != "workday_recovery_identity_unavailable" || len(p.deferReason) != 4 {
 		t.Fatal(p)
 	}
 	if p := plan(targets, states, now, false, false); p.workday[1] != 19 || len(p.admitted) != 16 {
@@ -198,7 +198,32 @@ func TestRecoveryPlan(t *testing.T) {
 		t.Fatal(n)
 	}
 	a.rejections = 4
-	if _, reason := a.start(*a.reserved, th, now); reason != "workday_lane_probe_429_stop" {
+	if _, reason := a.start(*a.reserved, th, now, false); reason != "workday_lane_probe_429_stop" {
 		t.Fatal(reason)
+	}
+}
+
+func TestGreenhouseDetailHoldRetainsIndex(t *testing.T) {
+	for _, status := range []int{200, 429, 503} {
+		calls := 0
+		sc := scanner{targets: []Target{fakeBoard("a"), fakeBoard("b")}, workers: 1, transport: roundTrip(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				return reply(req, 200, `{"jobs":[{"id":"1","title":"Intern","absolute_url":"https://boards.greenhouse.io/a/jobs/1"},{"id":"2","title":"Analyst","absolute_url":"https://boards.greenhouse.io/a/jobs/2"}]}`), nil
+			}
+			r := reply(req, status, "{}")
+			if status != 429 {
+				r.Header.Set("Retry-After", "60")
+			}
+			return r, nil
+		})}
+		got, err := sc.run(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		first, second := got.Results[0], got.Results[1]
+		if calls != 2 || first.Authoritative() || len(first.Inventory) != 2 || first.Stop != "rate_limited" || second.Invoked || second.Stop != "rate_limit_backpressure" {
+			t.Fatal(status, calls, len(first.Inventory), first.Stop, second.Stop)
+		}
 	}
 }
