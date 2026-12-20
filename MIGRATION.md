@@ -311,3 +311,12 @@ available from the tag. Local cleanup covers only interpreter caches in
 src, scripts and tests, the repository pytest cache, and the temporary
 migration workspace. Untracked audit material and generated user outputs
 remain outside this work.
+
+### Runtime cutover
+
+Removed the reviewed set in a41b77c and cleared 84 ignored bytecode files
+and the local pytest cache. The tracked interpreter audit returned no paths
+(grep status 1). The preserved SQL, registry, fixtures and rollback files have
+no baseline diff. Updated setup, commands, architecture, operations, attribution,
+source authority references, ignore rules and line endings. Historical runbook
+procedures are available at python-final. Final checkout verification follows.

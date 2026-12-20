@@ -2,7 +2,7 @@
 
 This is the normative maintenance guide for direct company-careers sources.
 When prose and executable behavior diverge, preserve fail-closed behavior and
-reconcile the documentation with `source_integrity.py`, `source_health.py`, the
+reconcile the documentation with `target.go`, `finalize.go`, the
 adapter, production configuration, and deterministic tests before activation.
 
 ## Core rule
@@ -148,7 +148,7 @@ advance the cooldown streak.
 Before adding or replacing a row in `config/target_companies.yaml`:
 
 1. Verify the official careers page and exact source URL.
-2. Select a platform in `PLATFORM_SOURCE_CONTRACTS`; add and review a contract
+2. Select a platform in `contracts` in `internal/ping/target.go`; add and review a contract
    before using any new platform key.
 3. Bind the exact source identity and source scope.
 4. Configure approved source/apply hosts.
@@ -171,17 +171,10 @@ Before adding or replacing a row in `config/target_companies.yaml`:
 `DO_NOT_ACTIVATE`. `FAIL_TRANSIENT` is also non-activation and may be retried
 manually later. A deterministic fixture alone is not live recovery evidence.
 
-The primary offline command is:
-
-```powershell
-.\.venv\Scripts\python.exe scripts\validate_source_integrity.py `
-  --company "Company Name" `
-  --strict-onboarding
-```
-
-The canary validator is list-only unless `--run` is supplied. Supplying `--run`
-performs external requests and requires an explicitly reviewed registry,
-company, and budget.
+Run `build/ping validate` and the offline suite for the production
+registry. A candidate requires separate, source-specific validation and
+explicit authorization before any external canary. Historical canary tooling
+and its evidence rules remain available at the `python-final` tag.
 
 ## Rollback contract
 
@@ -248,14 +241,8 @@ HTTP 200, XML MIME, or a feed root alone is insufficient.
 
 ## Contract authority map
 
-- Platform identity and terminal declarations:
-  `src/scraper/company_careers/source_integrity.py`
-- Canonical scan and absence decisions:
-  `src/scraper/company_careers/source_health.py`
-- Result, inventory, and target models:
-  `src/scraper/company_careers/models.py`
-- Source scope normalization: `src/utils/source_scope.py`
-- Lifecycle reconciliation: `src/scraper/company_careers/freshness.py`
-- Activation decisions: `src/scraper/company_careers/phase5_rollout.py`
-- Provider implementation: the corresponding adapter and focused tests
-- Production state: `config/target_companies.yaml`
+- [Platform declarations](../internal/ping/target.go) and [registry checks](../internal/ping/registry.go)
+- [Dispatch](../internal/ping/adapters.go) and [provider replay](../internal/ping/providers_test.go)
+- [Finalization](../internal/ping/finalize.go) and [coverage](../internal/ping/report.go)
+- [Ownership](../internal/ping/ownership.go) and [lifecycle](../internal/ping/lifecycle.go)
+- [Production registry](../config/target_companies.yaml) and [operations](OPERATIONS.md)

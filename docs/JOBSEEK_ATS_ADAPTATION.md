@@ -7,7 +7,7 @@ the corresponding Python monitor/scraper. Upstream is MIT licensed, copyright
 2025 Viktor Shcherbakov. The experiment's upstream license copy and evidence
 are retained in the enclosing pilot evaluation workspace.
 
-The adaptation keeps Ping's Python runtime and its existing identity,
+The Go implementation in `internal/ping/boards.go` preserves the identity,
 inventory/hydration, mutation restart, scope, finalization and lifecycle
 interfaces. Before retaining a page, its entire raw cardinality must fit the
 stable advertised total. A result limit cannot conceal surplus rows. A changed
@@ -29,7 +29,7 @@ Provider references:
 - https://developers.smartrecruiters.com/reference/v1listpostings
 - https://developers.smartrecruiters.com/changelog/jobs-api-posting-api-support-hybrid
 
-`tests/test_jobseek_smartrecruiters_adaptation.py` covers raw overshoot, tail
+The historical adaptation suite at `python-final` covered raw overshoot, tail
 accounting, mutation contraction, metadata, descriptions, malformed and failed
 responses, bounds, empty collections, and actual adapter → scanner → lifecycle
 behavior. Two failed contradictory scans cannot advance absence. Normal
