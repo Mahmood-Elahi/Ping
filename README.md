@@ -46,7 +46,8 @@ Go owns collection, scoring, lifecycle, storage and publishing. A Node ES
 module runs Playwright over a [JSONL subprocess](docs/BROWSER_PROTOCOL.md).
 
 ```sh
-go mod download all
+go mod download
+go mod tidy -diff
 npm ci --ignore-scripts --no-audit --no-fund
 go build -o build/ping ./cmd/ping
 build/ping validate

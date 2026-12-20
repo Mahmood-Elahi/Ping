@@ -320,3 +320,18 @@ and the local pytest cache. The tracked interpreter audit returned no paths
 no baseline diff. Updated setup, commands, architecture, operations, attribution,
 source authority references, ignore rules and line endings. Historical runbook
 procedures are available at python-final. Final checkout verification follows.
+
+### Fresh checkout verification
+
+A local clone of 3fea333 installed from the lockfile. The first npm cache
+lookup was missing Playwright tarballs. After a dependency-only install,
+offline npm ci succeeded. The complete socket-isolated verification script
+passed on its single run. Go reported 69 top-level tests plus 241 subtests
+under the race detector. All seven Node tests passed. No test was skipped.
+The small cmd/ping executable has no package-local tests. Validation and
+dry-run exercised its entry point. Staticcheck, actionlint, ESLint, Prettier
+and baseline diff checks passed. A separate empty-cache check found that
+module download alone omits the test dependency of yaml.v3. The installation
+instructions and test workflow now populate it with go mod tidy -diff.
+Verified both preparation and disconnected tidy with a local module proxy.
+The production build only needs go mod download.
