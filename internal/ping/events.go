@@ -81,6 +81,9 @@ func (e *events) company(_ int, r Result) {
 	if !publicCompany(r.Target.Name) || !contains(r.State, "complete", "incomplete", "failed") {
 		return
 	}
+	if receipt := r.failureReceipt(); receipt != nil {
+		e.send("source_failure", Object{"name": r.Target.Name, "evidence": receipt})
+	}
 	e.send("company", Object{"name": r.Target.Name, "status": r.State, "jobs_fetched": len(r.Jobs), "jobs_retained": len(r.Matches), "reason": publicReason(r)})
 }
 

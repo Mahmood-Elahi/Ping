@@ -286,3 +286,41 @@ func TestPlanSafeguards(t *testing.T) {
 		})
 	}
 }
+
+func TestAdministrativeRPCBoundaries(t *testing.T) {
+	var calls int
+	s := mockStore(t, func(r *http.Request, m Object) (int, any) {
+		calls++
+		switch r.URL.Path {
+		case "/rest/v1/source_incremental_checkpoints":
+			if r.Method != "GET" || r.URL.Query().Get("select") != checkpointColumns {
+				t.Fatal("checkpoint read")
+			}
+			row := Object{"source_scope_key": "scope", "provider_identity": "test", "strategy_version": "1", "config_fingerprint": "cfg"}
+			if calls == 2 {
+				return 200, []Object{row, row}
+			}
+			return 200, []Object{row}
+		case "/rest/v1/rpc/retire_student_job_source_scope":
+			key, _ := scopeKey("Example", "engineering")
+			if r.Method != "POST" || m["p_source_scope_key"] != key || m["p_approved_by"] != "reviewer" || m["p_retired_at"] != iso(testNow) {
+				t.Fatal(m)
+			}
+			return 200, Object{"retired": true}
+		}
+		t.Fatal("unexpected request")
+		return 500, nil
+	})
+	if rows, err := s.checkpoints(t.Context()); err != nil || len(rows) != 1 {
+		t.Fatal(rows, err)
+	}
+	if _, err := s.checkpoints(t.Context()); err == nil {
+		t.Fatal("duplicate checkpoint accepted")
+	}
+	if _, err := s.retire(t.Context(), "Example", "engineering", "", "", testNow); err == nil || calls != 2 {
+		t.Fatal("unguarded retirement")
+	}
+	if _, err := s.retire(t.Context(), "Example", "engineering", "reviewed removal", "reviewer", testNow); err != nil || calls != 3 {
+		t.Fatal(err)
+	}
+}

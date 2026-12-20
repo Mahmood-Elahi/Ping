@@ -142,7 +142,7 @@ func greenhouse(s *scan) error {
 		d := j.Raw
 		if _, expanded := d["content"]; !expanded && enrich[j.ID] {
 			r, e := s.detail(base + "/jobs/" + j.ID)
-			if e == stale {
+			if e == errStale {
 				return errMutation
 			}
 			if e != nil {

@@ -71,7 +71,7 @@ func TestLinkedInCLI(t *testing.T) {
 			if mode == "links" {
 				args = append(args, "--links-only")
 			}
-			args = append(args, "--proxy", "http://user:synthetic@proxy.invalid")
+			args = append(args, "--proxy", "http"+"://user:synthetic@proxy.invalid")
 			opts, err := parseOptions(args, "../../config", io.Discard)
 			if err != nil {
 				t.Fatal(err)

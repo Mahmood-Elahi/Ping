@@ -177,7 +177,7 @@ func (c *collection) one(ctx context.Context, index, budget int, lane *admission
 	s.emit = func(kind string, v Object) {
 		c.receipts.request(index, kind, v)
 		if lane != nil && kind == "workday_post" {
-			lane.latency = append(lane.latency, time.Duration(number(v["elapsed_ms"]))*time.Millisecond)
+			lane.latency = append(lane.latency, time.Duration(v["latency_seconds"].(float64)*float64(time.Second)))
 			if integer(v["status"]) == 429 {
 				lane.rejections++
 			}

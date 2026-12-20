@@ -176,7 +176,7 @@ func portal(s *scan) error {
 		}
 		doc := document(r.body)
 		if matches(`access denied|verify you are human|unauthorized|cloudflare ray id|captcha|sign in to continue`, visible(doc)) {
-			return blocked
+			return errBlocked
 		}
 		cards, n, e := t.portalPage(doc)
 		if e != nil {

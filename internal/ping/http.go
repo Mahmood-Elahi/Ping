@@ -115,8 +115,8 @@ func (s *scan) send(raw string, p any) (Object, error) {
 	return r.object()
 }
 
-var blocked = errors.New("authentication_or_block")
-var stale = errors.New("source_stale")
+var errBlocked = errors.New("authentication_or_block")
+var errStale = errors.New("source_stale")
 var wdListing = regexp.MustCompile(`^https://[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com/wday/cxs/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/jobs$`)
 
 func (s *scan) request(method, raw string, data any, headers map[string]string, listing bool) (response, error) {
@@ -187,9 +187,24 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			s.PagesRequested++
 		}
 		s.emit("dispatch", Object{"channel": channel, "ordinal": s.Requests})
+		s.lastStage, s.lastMethod, s.lastPosition = "detail", method, nil
+		if listing {
+			s.lastStage = "listing"
+		}
 		start := s.clock()
+		var post Object
+		if wd {
+			post = s.throttle.startPost(host(raw), start)
+			if n, ok := obj(data)["offset"].(int); ok && n >= 0 && n <= 20000000 {
+				s.lastPosition = Object{"kind": "offset", "value": n}
+			}
+		}
 		res, e := s.client.Do(req)
 		r := response{url: raw}
+		s.HTTPStatus = 0
+		if wd && e != nil {
+			s.finishPost(post, start, r, e)
+		}
 		if e == nil {
 			r.status = res.StatusCode
 			r.header = res.Header
@@ -203,6 +218,9 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			}
 			if wd && (r.status == 429 || r.status == 503) {
 				s.RetryAt = s.throttle.signal(host(raw), r.status, r.header.Get("Retry-After"), s.clock())
+			}
+			if wd {
+				s.finishPost(post, start, r, nil)
 			}
 			if r.status >= 300 && r.status < 400 && method == "GET" && redirects < 3 {
 				next := absolute(raw, res.Header.Get("Location"))
@@ -248,21 +266,6 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 				res.Body.Close()
 			}
 		}
-		if wd {
-			if r.status > 0 {
-				s.PostResponses++
-			}
-			if r.status >= 400 {
-				s.PostFailures++
-			}
-			if r.status == 429 {
-				s.Post429++
-			}
-			if e != nil {
-				s.PostErrors++
-			}
-			s.emit("workday_post", Object{"host": digest(host(raw))[:16], "status": r.status, "elapsed_ms": s.clock().Sub(start).Milliseconds(), "transport_failure": e != nil})
-		}
 		if s.ctx.Err() != nil {
 			return r, s.ctx.Err()
 		}
@@ -273,10 +276,10 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			return r, nil
 		}
 		if r.status == 404 || r.status == 410 {
-			return r, stale
+			return r, errStale
 		}
 		if r.status == 401 || r.status == 403 || r.status == 407 || r.status == 451 {
-			return r, blocked
+			return r, errBlocked
 		}
 		transient := e != nil || r.status == 408 || r.status == 425 || r.status == 429 || r.status == 500 || r.status == 502 || r.status == 503 || r.status == 504
 		if contains(s.Target.Family(), "source_xml", "static_html") && r.status == 202 {

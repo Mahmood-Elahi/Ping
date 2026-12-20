@@ -181,7 +181,7 @@ func (s *scan) staticListings(t Target, get func(string) (response, error)) erro
 		}
 		doc := document(r.body)
 		if rejectedPage(doc) {
-			return blocked
+			return errBlocked
 		}
 		if t.Family() == "browser_rendered_html" {
 			s.verified()

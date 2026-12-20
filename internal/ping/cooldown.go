@@ -66,6 +66,9 @@ func (h Health) next(r Result, now time.Time) (Health, bool) {
 }
 
 type throttle struct {
+	sequence            int
+	firstPost, lastPost time.Time
+	hostStarts          map[string]time.Time
 	mu                  sync.Mutex
 	holds, signals      map[string]time.Time
 	paused, paced, next time.Time

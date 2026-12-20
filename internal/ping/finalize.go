@@ -86,6 +86,8 @@ type Evidence struct {
 	Truncated      bool     `json:"response_truncated,omitempty"`
 }
 type Result struct {
+	lastStage, lastMethod                            string
+	lastPosition                                     Object
 	studentReasons                                   []string        // one decision per normalized job, before the optional output cap
 	PostResponses, PostFailures, Post429, PostErrors int             `json:"-"`
 	Target                                           Target          `json:"-"`

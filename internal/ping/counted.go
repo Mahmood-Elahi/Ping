@@ -5,6 +5,9 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 // counted accepts provider-validated pages. No empty or short page overrides the total.
@@ -181,7 +184,7 @@ func eightfold(s *scan) error {
 		var modes []string
 		for _, v := range unique(field(m, "workLocationOption"), field(m, "locationFlexibility")) {
 			if matches("remote|hybrid", v) {
-				modes = append(modes, strings.Title(strings.ToLower(strings.ReplaceAll(v, "_", " "))))
+				modes = append(modes, cases.Title(language.English).String(strings.ToLower(strings.ReplaceAll(v, "_", " "))))
 			}
 		}
 		location := strings.Join(locs, " | ")

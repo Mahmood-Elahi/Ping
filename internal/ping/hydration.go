@@ -19,7 +19,7 @@ func paycor(s *scan) error {
 	src := "paycor:" + client
 	check := func(raw string) (*node, error) {
 		if matches(`captcha|turnstile|cf-chl-|session expired`, raw) {
-			return nil, blocked
+			return nil, errBlocked
 		}
 		// Older introductions can return loose table cells without a table.
 		// HTML5 parsers discard their attributes outside a row.
@@ -149,7 +149,7 @@ func peoplesoft(s *scan) error {
 	check := func(r response) (*node, error) {
 		doc := document(r.body)
 		if !hasType(r, "html") || matches("cf-chl-|session expired|verify you are human|captcha challenge", r.body) {
-			return nil, blocked
+			return nil, errBlocked
 		}
 		if !matches(t.IdentityRegex, visible(doc)) {
 			return nil, errIdentity

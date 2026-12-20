@@ -88,14 +88,14 @@ func (s *sheets) request(ctx context.Context, op, suffix string, input Object) (
 		req.Header.Set("Content-Type", "application/json")
 		token, err := s.tokens.Token()
 		if err != nil || !token.Valid() {
-			return nil, fmt.Errorf("Google Sheets service account authorization failed")
+			return nil, fmt.Errorf("the Google Sheets service account authorization failed")
 		}
 		token.SetAuthHeader(req)
 		res, err := s.client.Do(req)
 		if err != nil {
 			var cert *tls.CertificateVerificationError
 			if errors.As(err, &cert) {
-				return nil, fmt.Errorf("Google Sheets certificate verification failed")
+				return nil, fmt.Errorf("the Google Sheets certificate verification failed")
 			}
 			err = transportFailure(ctx, op, err)
 		} else {

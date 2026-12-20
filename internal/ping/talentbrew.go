@@ -186,7 +186,7 @@ func talentBrew(s *scan) error {
 		}
 		doc := document(r.body)
 		if rejectedPage(doc) {
-			return blocked
+			return errBlocked
 		}
 		if !hasType(r, "html") || !matches(t.IdentityRegex, clean(content(doc))) {
 			return errIdentity

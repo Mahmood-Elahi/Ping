@@ -108,7 +108,7 @@ func workday(s *scan) error {
 			}
 			return true, w.walk(root, t.AppliedFacets)
 		}
-		return false, stale
+		return false, errStale
 	}
 	for _, site := range sites {
 		if done, e := try(t.wdHost(), site); done {
@@ -146,7 +146,7 @@ func workday(s *scan) error {
 			}
 		}
 	}
-	return stale
+	return errStale
 }
 
 func (w *wdTraversal) page(f facets, offset int) (Object, error) {
