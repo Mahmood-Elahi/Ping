@@ -1,14 +1,8 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
+# Local builds
 build/
 dist/
-wheels/
-*.egg-info
-.pytest_cache/
 
-# Virtual environments
-.venv
+# Private credentials
 .env
 secrets/
 credentials/
@@ -63,3 +57,7 @@ docs/PIPELINE_CONSOLIDATION.md
 docs/STATUS_SUMMARY.md
 docs/TODO.md
 docs/WEBSOCKET_IMPROVEMENTS.md
+
+# Local builds and dependencies
+/node_modules/
+/ping

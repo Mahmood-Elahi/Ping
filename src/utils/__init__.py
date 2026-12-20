@@ -1,1 +1,0 @@
-"""Shared job discovery utilities."""
