@@ -220,14 +220,14 @@ func (p *pipeline) linkedInSearch(ctx context.Context, w browserTransport) error
 				return nil
 			}
 		}
-		data, err := invoke("linkedin_job", Object{"url": raw})
+		data, err := invoke("linkedin_job", Object{"url": raw, "extract": true})
 		if err != nil {
 			return err
 		}
 		if linkedInJob(field(data, "finalURL")) != linkedInJob(raw) {
 			return errIdentity
 		}
-		job, err := linkedInDetails(field(data, "html"), raw)
+		job, err := linkedInDetails(obj(data["detail"]), raw)
 		if err != nil {
 			return err
 		}
@@ -267,12 +267,12 @@ locations:
 				}
 			}
 			raw := settings.listing(p.keywords, location, page)
-			data, err := invoke("linkedin_links", Object{"url": raw})
+			data, err := invoke("linkedin_links", Object{"url": raw, "extract": true})
 			if err != nil {
 				acquisition = err
 				break locations
 			}
-			pageLinks, more, err := linkedInLinks(field(data, "html"), field(data, "finalURL"), raw)
+			pageLinks, more, err := linkedInLinks(obj(data["listing"]), field(data, "finalURL"), raw)
 			if err != nil {
 				acquisition = err
 				break locations

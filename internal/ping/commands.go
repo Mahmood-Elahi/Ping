@@ -198,10 +198,7 @@ func parseOptions(args []string, dir string, w io.Writer) (options, error) {
 // Run is the command boundary. Child process and provider output never goes
 // through the public event writer.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return runCommand(ctx, args, "config", stdout, stderr)
-}
-func runCommand(ctx context.Context, args []string, dir string, stdout, stderr io.Writer) int {
-	opts, err := parseOptions(args, dir, stderr)
+	opts, err := parseOptions(args, "config", stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		return 0
 	}

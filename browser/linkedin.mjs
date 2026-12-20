@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseEnv } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright'
+import { snapshot } from './linkedin-dom.mjs'
 import { CollectorError } from './errors.mjs'
 
 const browsers = { chromium, firefox, webkit }
@@ -94,7 +95,8 @@ function checkAddress(raw, mode) {
   }
   if (u.username || u.password || ![root, 'https://linkedin.com'].includes(u.origin))
     throw new CollectorError('identity')
-  if (/^\/(checkpoint|challenge|authwall|captcha)/i.test(u.pathname)) throw new CollectorError('blocked')
+  if (/^\/(checkpoint|challenge|authwall|captcha)/i.test(u.pathname))
+    throw new CollectorError('blocked')
   if (mode === 'linkedin_links' && !/^\/jobs\/search\/?$/.test(u.pathname))
     throw new CollectorError('identity')
   if (mode === 'linkedin_job' && !/^\/jobs\/view\/(?:[^/]+-)?\d{1,24}\/?$/.test(u.pathname))
@@ -119,7 +121,9 @@ export async function openLinkedIn(args, accounting, route, credentials = accoun
   accounting.phase = 'startup'
   const auth = await credentials()
   if (auth.profile && browser !== 'chromium') throw new CollectorError('invalid_request')
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('LINKEDIN_')))
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('LINKEDIN_')),
+  )
   const options = { headless, proxy: parseProxy(proxy), env }
   const config = { serviceWorkers: 'block', acceptDownloads: false }
   const engine = browsers[browser]
@@ -135,7 +139,10 @@ export async function openLinkedIn(args, accounting, route, credentials = accoun
   const entry = { close, accounting, mode: 'linkedin_open' }
   try {
     if (auth.profile) {
-      context = await engine.launchPersistentContext(expandHome(auth.profile), { ...options, ...config })
+      context = await engine.launchPersistentContext(expandHome(auth.profile), {
+        ...options,
+        ...config,
+      })
     } else {
       instance = await engine.launch(options)
       context = await instance.newContext(config)
@@ -144,7 +151,8 @@ export async function openLinkedIn(args, accounting, route, credentials = accoun
     await context.route('**/*', async (handler) => {
       const req = handler.request()
       const current = entry.accounting
-      if (!current || ['media', 'image', 'font'].includes(req.resourceType())) return handler.abort()
+      if (!current || ['media', 'image', 'font'].includes(req.resourceType()))
+        return handler.abort()
       if (req.isNavigationRequest()) {
         try {
           checkAddress(req.url())
@@ -154,7 +162,10 @@ export async function openLinkedIn(args, accounting, route, credentials = accoun
         }
       }
       const u = new URL(req.url())
-      if (u.protocol !== 'https:' || (args.private && !/(?:^|\.)(linkedin|licdn)\.com$/.test(u.hostname)))
+      if (
+        u.protocol !== 'https:' ||
+        (args.private && !/(?:^|\.)(linkedin|licdn)\.com$/.test(u.hostname))
+      )
         return handler.abort()
       current.dispatch()
       return route ? route(handler) : handler.continue()
@@ -164,7 +175,9 @@ export async function openLinkedIn(args, accounting, route, credentials = accoun
     accounting.phase = 'authentication'
     accounting.actions++
     const form = !auth.profile && !auth.cookies
-    const res = await page.goto(root + (form ? '/login' : '/feed/'), { waitUntil: 'domcontentloaded' })
+    const res = await page.goto(root + (form ? '/login' : '/feed/'), {
+      waitUntil: 'domcontentloaded',
+    })
     accounting.status = res?.status() ?? 0
     if (entry.blocked || accounting.status !== 200) throw new CollectorError('blocked')
     if (form) {
@@ -209,7 +222,7 @@ async function scrollCards(page, accounting) {
   }
 }
 
-/** The worker returns a bounded job DOM. Go owns parsing, identity and pagination. */
+/** Extract a bounded job DOM. Go verifies source identity and pagination. */
 export async function linkedInDocument(entry, mode, args, accounting) {
   if (!entry || entry.mode !== 'linkedin_open' || entry.blocked) throw new CollectorError('blocked')
   checkAddress(args.url, mode)
@@ -220,7 +233,8 @@ export async function linkedInDocument(entry, mode, args, accounting) {
     accounting.actions++
     const res = await page.goto(args.url, { waitUntil: 'domcontentloaded' })
     accounting.status = res?.status() ?? 0
-    if (entry.blocked || [401, 403, 407, 429].includes(accounting.status)) throw new CollectorError('blocked')
+    if (entry.blocked || [401, 403, 407, 429].includes(accounting.status))
+      throw new CollectorError('blocked')
     if (accounting.status !== 200) throw new CollectorError('http')
     checkAddress(page.url(), mode)
     accounting.phase = 'selector'
@@ -233,7 +247,9 @@ export async function linkedInDocument(entry, mode, args, accounting) {
       await scrollCards(page, accounting)
     } else {
       await page
-        .locator('h1,.jobs-unified-top-card__job-title,.job-details-jobs-unified-top-card__job-title')
+        .locator(
+          'h1,.jobs-unified-top-card__job-title,.job-details-jobs-unified-top-card__job-title',
+        )
         .first()
         .waitFor({ state: 'attached' })
       const expand = page
@@ -247,34 +263,15 @@ export async function linkedInDocument(entry, mode, args, accounting) {
     accounting.phase = 'document'
     checkAddress(page.url(), mode)
     if (entry.blocked) throw new CollectorError('blocked')
-    const html = await page.evaluate(() => {
-      const fragment = (document.querySelector('main') || document.body).cloneNode(true)
-      fragment
-        .querySelectorAll('script,style,template,form,input,iframe,nav,svg,noscript')
-        .forEach((el) => el.remove())
-      for (const el of fragment.querySelectorAll('*')) {
-        for (const name of el.getAttributeNames()) {
-          if (
-            ![
-              'class',
-              'id',
-              'href',
-              'datetime',
-              'disabled',
-              'aria-disabled',
-              'aria-label',
-              'data-occludable-job-id',
-              'data-job-id',
-            ].includes(name) &&
-            !name.startsWith('data-test-')
-          )
-            el.removeAttribute(name)
-        }
-      }
-      return (document.querySelector('title')?.outerHTML ?? '') + fragment.outerHTML
+    const { html, ...fields } = await page.evaluate(snapshot, {
+      mode,
+      extract: args.extract === true,
     })
     if (Buffer.byteLength(html) > 3000000) throw new CollectorError('limit')
-    return { html, finalURL: page.url() }
+    const result = args.extract === true ? fields : { html }
+    if (Buffer.byteLength(JSON.stringify(result)) > 18 * 1024 * 1024)
+      throw new CollectorError('limit')
+    return { ...result, finalURL: page.url() }
   } catch (e) {
     if (entry.blocked) throw new CollectorError('blocked')
     if (e instanceof CollectorError) throw e

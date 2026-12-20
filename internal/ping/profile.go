@@ -1,12 +1,11 @@
 package ping
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 
 	"golang.org/x/text/cases"
@@ -51,8 +50,8 @@ func (d *domains) UnmarshalYAML(n *yaml.Node) error {
 		if c.Label == "" {
 			c.Label = titleCase(name)
 		}
-		if !unit(c.Weight) || !validPatterns(c.Patterns) {
-			return fmt.Errorf("invalid weight or patterns in domains.%s", name)
+		if !validPatterns(c.Patterns) {
+			return fmt.Errorf("invalid patterns in domains.%s", name)
 		}
 		*d = append(*d, c)
 	}
@@ -91,34 +90,14 @@ type Profile struct {
 	Cap        float64            `yaml:"-" json:"multi_domain_bonus_cap"`
 }
 
-func (p *Profile) international() bool {
-	return p != nil && p.Geography.Relocate && contains("international", p.Geography.Acceptable...)
-}
-
-func unit(f float64) bool { return f >= 0 && f <= 1 }
-func nonempty(list []string) bool {
-	for i, s := range list {
-		list[i] = strings.TrimSpace(s)
-		if list[i] == "" {
-			return false
-		}
-	}
-	return len(list) > 0
-}
-
 // The profile uses negative alphanumeric boundaries for AI/ML, C++ and
 // DoD. These matches are boolean, so consuming the boundary is equivalent.
 var profileBoundaries = strings.NewReplacer("(?<![A-Za-z0-9])", "(?:^|[^A-Za-z0-9])", "(?![A-Za-z0-9])", "(?:[^A-Za-z0-9]|$)")
 
-func profilePattern(pattern string) *regexp.Regexp {
-	return re("(?i)" + profileBoundaries.Replace(pattern))
-}
 func validPatterns(list []string) bool {
-	if !nonempty(list) {
-		return false
-	}
-	for _, v := range list {
-		if profilePattern(v) == nil {
+	// Preserve the existing RE2 grammar gate before accepting a custom profile.
+	for _, pattern := range list {
+		if re("(?i)"+profileBoundaries.Replace(strings.TrimSpace(pattern))) == nil {
 			return false
 		}
 	}
@@ -126,7 +105,7 @@ func validPatterns(list []string) bool {
 }
 
 func LoadProfile(path string) (*Profile, error) {
-	data, err := os.ReadFile(path)
+	source, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -134,96 +113,76 @@ func LoadProfile(path string) (*Profile, error) {
 		Candidate struct {
 			Profile `yaml:",inline"`
 			Scoring struct {
-				Weights map[string]float64 `yaml:"component_weights"`
-				Blend   map[string]float64 `yaml:"ranking_blend"`
-				Multi   float64            `yaml:"multi_domain_points_per_weight"`
-				Cap     float64            `yaml:"multi_domain_bonus_cap"`
+				Weights map[string]float64 `yaml:"component_weights" json:"component_weights"`
+				Blend   map[string]float64 `yaml:"ranking_blend" json:"ranking_blend"`
+				Multi   float64            `yaml:"multi_domain_points_per_weight" json:"multi_domain_points_per_weight"`
+				Cap     float64            `yaml:"multi_domain_bonus_cap" json:"multi_domain_bonus_cap"`
 			}
 		} `yaml:"candidate_profile"`
 	}
 	p := &doc.Candidate.Profile
 	p.Term.Preferred, p.Term.Unknown, p.Term.Mismatch = -1, -1, -1
 	p.Duration.Unknown, p.Duration.Unlisted = -1, -1
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	if err := yaml.Unmarshal(source, &doc); err != nil {
 		return nil, err
 	}
 	p.Name = first(p.Name, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
 	p.Term.Season = fold(p.Term.Season)
-	t := p.Term
-	if t.Year < 2000 || t.Month < 1 || t.Month > 12 || t.Season == "" || t.Penalty < 0 || !unit(t.Preferred) || !unit(t.Unknown) || !unit(t.Mismatch) {
-		return nil, fmt.Errorf("invalid target_term")
-	}
-	if len(p.Domains) == 0 || p.Arrangement == nil {
-		return nil, fmt.Errorf("missing candidate_profile domains or work_arrangement")
-	}
-	if len(p.Duration.Scores) == 0 || !unit(p.Duration.Unknown) || !unit(p.Duration.Unlisted) {
-		return nil, fmt.Errorf("invalid duration scores")
-	}
-	for months, v := range p.Duration.Scores {
-		if months <= 0 || !unit(v) {
-			return nil, fmt.Errorf("invalid duration score for %d months", months)
-		}
-	}
-	if !nonempty(p.Geography.Acceptable) || !nonempty(p.Geography.Preferred) {
-		return nil, fmt.Errorf("empty geography list")
-	}
-	for _, k := range []string{"canada", "united_states", "international", "unknown"} {
-		if _, ok := p.Geography.Scores[k]; !ok {
-			return nil, fmt.Errorf("missing geography score for %s", k)
-		}
-	}
-	for k, v := range p.Geography.Scores {
-		if !unit(v) {
-			return nil, fmt.Errorf("invalid geography score for %s", k)
-		}
-	}
-	d := p.Defense
-	if !nonempty(d.Companies) || !validPatterns(d.Decisive) || !validPatterns(d.Context) {
+	if !validPatterns(p.Defense.Decisive) || !validPatterns(p.Defense.Context) {
 		return nil, fmt.Errorf("invalid defense_exclusion")
 	}
-	sc := doc.Candidate.Scoring
-	p.Weights, p.Multi, p.Cap = sc.Weights, sc.Multi, sc.Cap
-	if !(p.Multi >= 0 && p.Cap >= 0 && p.Cap <= 100) || math.IsInf(p.Multi, 0) {
-		return nil, fmt.Errorf("invalid multi-domain scoring")
+	raw, err := json.Marshal(Object{"profile": p, "scoring": doc.Candidate.Scoring})
+	if err != nil {
+		return nil, fmt.Errorf("invalid profile value")
 	}
-	var sum float64
-	for _, key := range []string{"domains", "term", "duration", "geography"} {
-		v, ok := p.Weights[key]
-		if !ok || !unit(v) {
-			return nil, fmt.Errorf("invalid component weight %s", key)
-		}
-		sum += v
+	w := reviewer()
+	defer w.Close()
+	data, err := w.evaluate(context.Background(), "profile", Object{"candidate": json.RawMessage(raw)})
+	if err != nil {
+		return nil, err
 	}
-	if len(p.Weights) != 4 || math.Abs(sum-1) > 1e-9 {
-		return nil, fmt.Errorf("component weights must sum to one")
+	if reason := field(data, "invalid"); reason != "" {
+		return nil, fmt.Errorf("candidate profile: %s", reason)
 	}
-	var role, pref bool
-	p.Role, role = sc.Blend["role_relevance"]
-	p.Preference, pref = sc.Blend["candidate_preference"]
-	if !role || !pref || !unit(p.Role) || !unit(p.Preference) || math.Abs(p.Role+p.Preference-1) > 1e-9 {
-		return nil, fmt.Errorf("invalid ranking_blend")
+	var result Profile
+	if !decode(compact(data), &result) || result.Name == "" {
+		return nil, errProtocol
 	}
-	return p, nil
+	return &result, nil
 }
 
-func patternCount(list []string, text string) int {
+// Match user-supplied patterns with the same RE2 grammar and linear-time
+// engine as the YAML loader. Eligibility and weighting stay in Node.
+func patternHits(patterns []string, text string) int {
 	n := 0
-	for _, v := range list {
-		if profilePattern(v).MatchString(text) {
+	for _, pattern := range patterns {
+		if matches(profileBoundaries.Replace(pattern), text) {
 			n++
 		}
 	}
 	return n
 }
 
-func (j Job) roleLabel() string { return j.Title + " " + strings.Join(j.Departments, " ") }
-
-func (p *Profile) defenseWork(j Job) bool {
-	name := func(s string) string { return strings.TrimSpace(re(`[^a-z0-9]+`).ReplaceAllString(fold(s), " ")) }
-	company := name(j.Company)
-	if slices.ContainsFunc(p.Defense.Companies, func(other string) bool { return company == name(other) }) {
-		return true
+func (p *Profile) reviewJob(j Job, scoring bool) any {
+	if p == nil {
+		return j
 	}
-	label := j.roleLabel()
-	return patternCount(p.Defense.Decisive, label+" "+j.Description) > 0 || patternCount(p.Defense.Context, label) > 0 || patternCount(p.Defense.Context, j.Description) >= 2
+	label := j.Title + " " + strings.Join(j.Departments, " ")
+	hits := Object{
+		"decisive":           patternHits(p.Defense.Decisive, label+" "+j.Description),
+		"contextLabel":       patternHits(p.Defense.Context, label),
+		"contextDescription": patternHits(p.Defense.Context, j.Description),
+	}
+	if scoring {
+		detail := j.Description + " " + strings.Join(j.Offices, " ")
+		domains := make([][2]bool, len(p.Domains))
+		for i, d := range p.Domains {
+			domains[i] = [2]bool{patternHits(d.Patterns, label) > 0, patternHits(d.Patterns, detail) > 0}
+		}
+		hits["domains"] = domains
+	}
+	return struct {
+		Job
+		Hits Object `json:"hits"`
+	}{j, hits}
 }

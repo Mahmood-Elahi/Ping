@@ -7,7 +7,9 @@ const setup = { headless: true, browser: 'chromium', timeoutMs: 2500, proxy: '',
 
 async function call(worker, op, args = {}) {
   const frames = []
-  await worker.run({ v: 1, id: 'a', op, args: { session: 'local', ...args } }, (f) => frames.push(f))
+  await worker.run({ v: 1, id: 'a', op, args: { session: 'local', ...args } }, (f) =>
+    frames.push(f),
+  )
   const result = frames.pop()
   assert.equal(result.requests, frames.length)
   assert.equal(result.type, 'result')
@@ -17,7 +19,10 @@ async function call(worker, op, args = {}) {
 
 test('LinkedIn validates settings and authenticated sessions before job navigation', async () => {
   const worker = createCollector({ credentials: () => assert.fail('opened invalid session') })
-  assert.equal((await call(worker, 'linkedin_job', { url: base + '/jobs/view/1/' })).error.code, 'blocked')
+  assert.equal(
+    (await call(worker, 'linkedin_job', { url: base + '/jobs/view/1/' })).error.code,
+    'blocked',
+  )
   for (const override of [{ timeoutMs: -1 }, { browser: 'other' }, { private: null }]) {
     assert.equal(
       (await call(worker, 'linkedin_open', { ...setup, ...override })).error.code,

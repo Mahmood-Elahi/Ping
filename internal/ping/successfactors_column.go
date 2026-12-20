@@ -202,7 +202,17 @@ func sfColumnized(s *scan) error {
 		if len(seen)+len(rows) > n {
 			return errConflict
 		}
-		for _, v := range rows {
+		var hints []Job
+		if t.SelectiveDetailEnrichment {
+			for _, v := range rows {
+				row := obj(at(v, "response"))
+				hints = append(hints, Job{Title: clean(field(row, "unifiedStandardTitle")), Raw: Object{"listing": row}})
+			}
+			if err := s.priorities(hints); err != nil {
+				return err
+			}
+		}
+		for i, v := range rows {
 			row := obj(at(v, "response"))
 			id := field(row, "id")
 			if !matches(`^\d{1,18}$`, id) {
@@ -230,7 +240,7 @@ func sfColumnized(s *scan) error {
 			j.Offices = unique(locs...)
 			j.Updated = sfDate(field(row, "unifiedStandardStart"))
 			j.Raw = Object{"platform": t.Family(), "endpoint_variant": t.EndpointVariant, "external_job_id": id, "detail_url": link, "apply_url": link, "listing": row, "detail_enrichment": "not_requested"}
-			if !t.SelectiveDetailEnrichment || j.studentSignals().rule != "" {
+			if !t.SelectiveDetailEnrichment || hints[i].priority < 6 {
 				detail, e := s.detail(link)
 				if e == errTransient || e == errLimit {
 					s.unreadable(src, j.ID, errTransient)

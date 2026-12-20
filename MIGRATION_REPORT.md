@@ -5,6 +5,10 @@ The Go and Node checkout builds and passes the public offline suite. The
 baseline is the local annotated tag `python-final` at `ecfe371`. This report
 covers local work on `migration/go-js`. Production systems were untouched.
 
+This is the original migration record. The [current architecture](docs/ARCHITECTURE.md)
+and [offline checks](docs/OPERATIONS.md#offline-validation) reflect the subsequent
+Go and JavaScript rebalance.
+
 ## 1. Runtime architecture
 
 [Architecture](docs/ARCHITECTURE.md) maps the implementation files.
@@ -104,7 +108,7 @@ method and caused 53 instrumentation failures. Affected outputs were excluded.
 No new baseline run or golden regeneration was used for final validation.
 
 A local clone of `3fea333` installed the locked packages, then passed the
-complete [verification script](scripts/verify.sh) on its first run.
+complete verification script at `3fea333:scripts/verify.sh` on its first run.
 Installation and metadata lookup were separate from testing. The final
 setup-only adjustment in `22c026c` was checked with a new module cache,
 file-backed dependency proxy, disconnected tidy, module verification and

@@ -1,6 +1,7 @@
 package ping
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,7 +11,7 @@ import (
 
 type report struct {
 	Results  []Result
-	Brands   []brandMapping
+	Mapped   []Object
 	Original Object
 }
 
@@ -55,45 +56,58 @@ func (r Result) coverage() Object {
 		"error": message, "error_type": null(r.ErrorType), "remediation": remediation,
 	}
 }
-func (r report) coverage() []Object {
-	out := make([]Object, 0, len(r.Results)+len(r.Brands))
-	parents := map[string]Result{}
-	for _, result := range r.Results {
-		out = append(out, result.coverage())
-		name := fold(result.Target.Name)
-		if _, exists := parents[name]; !exists || result.Target.SourceScope == "default" {
-			parents[name] = result
-		}
+
+// Keep exact employer keys and brand annotations on the Go side. The
+// review worker receives only per-source counts for the mapped companies.
+func (r *report) mapBrands(ctx context.Context, w *Worker, brands []brandMapping) error {
+	if len(brands) == 0 {
+		return nil
 	}
-	for _, b := range r.Brands {
-		parent, ok := parents[fold(b.Parent)]
-		n := 0
-		for _, j := range parent.Jobs {
-			if contains(b.Child, j.Brands...) {
-				n++
+	parents := map[string]bool{}
+	mappings := make([]Object, len(brands))
+	for i, b := range brands {
+		key := fold(b.Parent)
+		parents[key] = true
+		mappings[i] = Object{"key": key, "mapping": b}
+	}
+	sources := []Object{}
+	for _, result := range r.Results {
+		key := fold(result.Target.Name)
+		if !parents[key] {
+			continue
+		}
+		counts := map[string]int{}
+		for _, j := range result.Jobs {
+			for _, child := range j.Brands {
+				counts[child]++
 			}
 		}
-		status, scan := "covered_via_parent_source", parent.Status
-		var message, code any
-		warnings := []string{}
-		switch {
-		case !ok:
-			status, scan = "parent_source_not_configured", "not_scanned"
-			warnings = append(warnings, "Canonical parent source is not present in this registry.")
-		case scan == "failed_technical":
-			status = "parent_failed_technical"
-			message, code = parent.coverage()["error"], "inherited_parent_failure"
-			warnings = append(warnings, "Mapping inherited the canonical parent's technical failure.")
-		case n == 0:
-			status = "mapped_no_current_jobs"
-			warnings = append(warnings, "Parent scan succeeded with zero exact mapped jobs.")
-		}
-		out = append(out, Object{"company": b.Child, "platform": b.Source, "status": status, "fetched_count": len(parent.Jobs), "matched_count": n,
-			"mapped_jobs": n, "coverage_relationship": "parent_company_source", "canonical_parent": b.Parent, "parent_source": b.Source,
-			"parent_scan_status": scan, "mapping_enabled": true, "match_field": b.Field, "match_type": "exact_normalized", "accepted_values": b.Values,
-			"error": message, "error_type": code, "remediation": nil, "warnings": warnings})
+		sources = append(sources, Object{"key": key, "scope": result.Target.SourceScope, "status": result.Status, "fetched": len(result.Jobs), "counts": counts, "error": result.coverage()["error"]})
 	}
-	return out
+	data, err := w.evaluate(ctx, "brands", Object{"sources": sources, "mappings": mappings})
+	if err != nil {
+		return err
+	}
+	rows := array(data["rows"])
+	if len(rows) != len(brands) {
+		return errProtocol
+	}
+	for i, v := range rows {
+		m := obj(v)
+		if m["company"] != brands[i].Child || m["canonical_parent"] != brands[i].Parent || m["coverage_relationship"] != "parent_company_source" || m["authoritative_for_absence"] != nil || integer(m["mapped_jobs"]) < 0 {
+			return errProtocol
+		}
+		r.Mapped = append(r.Mapped, m)
+	}
+	return nil
+}
+
+func (r report) coverage() []Object {
+	out := make([]Object, 0, len(r.Results)+len(r.Mapped))
+	for _, result := range r.Results {
+		out = append(out, result.coverage())
+	}
+	return append(out, r.Mapped...)
 }
 func (r report) jobs(matched bool) []Job {
 	var out []Job
@@ -122,7 +136,7 @@ func (r report) fields() Object {
 	}
 	jobs := rowsOf(r.jobs(true))
 	return Object{"total_companies": len(companies), "configured_sources": len(r.Results), "source_scopes": len(scopes),
-		"canonical_sources_checked": len(r.Results), "mapped_child_brands": len(r.Brands), "original_coverage": r.Original,
+		"canonical_sources_checked": len(r.Results), "mapped_child_brands": len(r.Mapped), "original_coverage": r.Original,
 		"total_jobs": len(jobs), "coverage": r.coverage(), "jobs": jobs}
 }
 func (r report) healthSummary() Object {

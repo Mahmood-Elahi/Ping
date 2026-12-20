@@ -12,6 +12,7 @@ import (
 )
 
 type scanner struct {
+	review       *Worker
 	targets      []Target
 	workers      int
 	keywords     string
@@ -52,6 +53,10 @@ func (cfg scanner) run(ctx context.Context) (report, error) {
 	}
 	if cfg.now.IsZero() {
 		cfg.now = cfg.clock().UTC()
+	}
+	if cfg.review == nil {
+		cfg.review = reviewer()
+		defer cfg.review.Close()
 	}
 	if cfg.browser == nil {
 		worker := &Worker{}
@@ -143,11 +148,21 @@ func (cfg scanner) run(ctx context.Context) (report, error) {
 		finish(i, skipped(c.targets[i], order.deferReason[i]))
 	}
 	for _, r := range c.results {
+		if r.reviewErr != nil {
+			return report{}, r.reviewErr
+		}
 		if r.Status == "" {
 			return report{}, fmt.Errorf("source result lost")
 		}
 	}
-	return report{Results: c.results, Brands: c.brands}, ctx.Err()
+	r := report{Results: c.results}
+	if ctx.Err() != nil {
+		return r, ctx.Err()
+	}
+	if err := r.mapBrands(ctx, c.review, c.brands); err != nil {
+		return report{}, err
+	}
+	return r, nil
 }
 
 func skipped(t Target, reason string) Result {
@@ -167,6 +182,7 @@ func (c *collection) one(ctx context.Context, index, budget int, lane *admission
 		return skipped(t, errPause.Error())
 	}
 	s := newScan(ctx, t, c.transport, c.throttle)
+	s.review = c.review
 	s.wait, s.clock, s.browser = c.wait, c.clock, c.browser
 	if t.Family() == "greenhouse" {
 		s.boardHold = &c.boardHold
@@ -226,46 +242,66 @@ func (c *collection) one(ctx context.Context, index, budget int, lane *admission
 			s.ErrorType = "transient_upstream_http"
 		}
 	}
-	if s.State != "failed" && s.Status != "cooldown_skipped" {
-		c.filter(s.Result)
+	if s.reviewErr == nil && (s.State != "failed" && s.Status != "cooldown_skipped" || c.student && len(s.Jobs) > 0) {
+		if err := c.filter(ctx, s.Result); err != nil {
+			s.reviewErr = err
+			s.Matches = nil
+			s.finalize(errSchema)
+		}
 	}
 	s.OriginalURL = first(t.EndpointURL, t.SearchURL, t.ListingURL, t.CareersURL)
 	return *s.Result
 }
 
-func (c *scanner) filter(r *Result) {
+func (c *scanner) filter(ctx context.Context, r *Result) error {
+	diagnosticsOnly := r.State == "failed" || r.Status == "cooldown_skipped"
 	// IBM's full-text search proves a mention, never job ownership.
-	if r.Target.Family() == "ibm_search" {
+	if !diagnosticsOnly && r.Target.Family() == "ibm_search" {
 		r.Jobs, r.Matches, r.Inventory = nil, nil, nil
 		r.Status, r.Usable, r.Authority = "fetched_no_matching_roles", false, "incomplete"
 		r.Complete, r.InventoryComplete = false, false
 		r.State = "incomplete"
-		return
+		return nil
 	}
-	r.Matches = nil
-	if c.student {
-		r.studentReasons = make([]string, len(r.Jobs))
+	if !diagnosticsOnly {
+		r.Matches = nil
+		for i := range r.Jobs {
+			r.Jobs[i].annotateBrands(c.brands)
+		}
 	}
-	for i := range r.Jobs {
-		j := &r.Jobs[i]
-		j.annotateBrands(c.brands)
-		reason := ""
+	args := Object{"student": c.student, "profile": c.profile, "keywords": c.keywords, "locations": c.locations}
+	summaries, err := c.review.batches(ctx, "filter", args, len(r.Jobs), func(i int) any {
+		j := r.Jobs[i]
+		row := Object{"job": c.profile.reviewJob(j, false)}
 		if c.student {
-			reason = j.studentExclusion(c.profile)
-			if reason == "" && !c.profile.international() && j.studentLocation() == "excluded_other_location" {
-				reason = "location"
+			row["sections"] = educationSections(j)
+		}
+		return row
+	}, func(i int, v any) error {
+		if diagnosticsOnly {
+			return nil
+		}
+		j := &r.Jobs[i]
+		decision := obj(v)
+		reason, ok := decision["reason"].(string)
+		if !ok || !contains(reason, "", "keyword", "location", "job_type", "eligibility", "seniority", "new_grad", "graduate_only", "defense") {
+			return errProtocol
+		}
+		if c.student && contains(reason, "", "location", "defense", "graduate_only") {
+			if err := j.annotateEducation(obj(decision["annotation"])); err != nil {
+				return err
 			}
-			r.studentReasons[i] = reason
-		} else if c.keywords != "" && j.relevance(c.keywords, nil)["is_relevant"] != true {
-			reason = "keyword"
-		} else if j.Location != "" && len(unique(c.locations...)) > 0 && locationPointsFor(j.Location, c.locations) != 8 {
-			reason = "location"
 		}
 		if reason != "" {
 			r.Exclusions[reason]++
-			continue
+		} else {
+			r.Matches = append(r.Matches, *j)
 		}
-		r.Matches = append(r.Matches, *j)
+		return nil
+	})
+	r.summaries = summaries
+	if err != nil || diagnosticsOnly {
+		return err
 	}
 	if n := c.maxMatches; n > 0 && len(r.Matches) > n {
 		r.Exclusions["limit"] = len(r.Matches) - n
@@ -278,6 +314,7 @@ func (c *scanner) filter(r *Result) {
 	} else {
 		r.Status = "fetched_no_matching_roles"
 	}
+	return nil
 }
 
 func (c *collection) runAdaptive(ctx context.Context, indices []int, finish func(int, Result)) {

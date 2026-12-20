@@ -11,6 +11,7 @@ import (
 )
 
 type Job struct {
+	priority    int               // temporary group for bounded hydration
 	ID          string            `json:"job_id"`
 	Title       string            `json:"title"`
 	Company     string            `json:"company"`
@@ -139,4 +140,20 @@ func (j Job) Key() (string, error) {
 		return "", fmt.Errorf("unreviewed equivalence")
 	}
 	return "equiv:" + kind + ":" + digest(compact([]string{canonical(j.Company), kind, value})), nil
+}
+
+func nonNil[T any](values []T) []T {
+	if values == nil {
+		return []T{}
+	}
+	return values
+}
+
+func (j Job) fields() Object {
+	brands := unique(append(slices.Clone(j.Brands), labels(j.Raw["child_brands"], "")...)...)
+	slices.SortFunc(brands, func(a, b string) int { return strings.Compare(fold(a), fold(b)) })
+	if j.Raw == nil {
+		j.Raw = Object{}
+	}
+	return Object{"job_id": j.ID, "company": j.Company, "title": j.Title, "location": j.Location, "url": j.URL, "updated_at": j.Updated, "source": j.Source, "departments": nonNil(j.Departments), "offices": nonNil(j.Offices), "description": null(j.Description), "raw_metadata": j.Raw, "source_scope": first(j.Scope, "default"), "cross_source_equivalence": j.Equivalence, "child_brands": brands}
 }

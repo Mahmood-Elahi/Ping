@@ -12,15 +12,7 @@ import (
 	"time"
 )
 
-const linkedInSample = `<title>Software Intern | Example | LinkedIn</title>
-<main data-job-id="1"><h1>Software Intern</h1><div class="jobs-unified-top-card__company-name">Example</div>
-<div class="job-details-jobs-unified-top-card__tertiary-description-container"><span>Toronto, Canada</span><span>Hybrid</span><span>2 days ago</span></div>
-<div class="jobs-description__content"><p>Develop <b>test</b> cases.</p></div>
-<div class="job-details-fit-level-preferences"><strong>Internship</strong></div>
-<button>Easy Apply</button>
-<div class="hirer-card"><a href="/in/local/"><strong>Example Recruiter</strong></a><span class="jobs-poster__title">Recruiter</span></div>
-<ul class="js-similar-jobs-list"><li><a href="/jobs/view/2/"><h3>Hardware Intern</h3></a></li></ul>
-</main>`
+var linkedInSample = Object{"id": "1", "job": Object{"title": "Software Intern", "company": "Example", "location": "Toronto, Canada", "date_posted": "2 days ago", "apply_info": "Easy Apply", "employment_type": "Internship", "work_type": "Hybrid", "hiring_team": []any{Object{"name": "Example Recruiter", "href": "/in/local/"}}}, "related": []any{Object{"title": "Hardware Intern", "card": Object{"href": "/jobs/view/2/"}}}}
 
 type linkedInFixture struct {
 	ops  []string
@@ -33,7 +25,9 @@ func (w *linkedInFixture) call(ctx context.Context, op string, args Object, disp
 	}
 	w.ops = append(w.ops, op)
 	raw := field(args, "url")
-	doc := linkedInSample
+	var detail Object
+	decode(compact(linkedInSample), &detail)
+	data := Object{"detail": detail, "finalURL": raw}
 	switch op {
 	case "linkedin_open", "release":
 		return browserFrame{Data: Object{}}, nil
@@ -43,16 +37,16 @@ func (w *linkedInFixture) call(ctx context.Context, op string, args Object, disp
 		}
 	case "linkedin_links":
 		w.page++
-		if w.page == 1 {
-			doc = `<li data-occludable-job-id="1"><a href="/jobs/view/role-1?trk=x">One</a></li><a href="/jobs/view/1/">One</a><button aria-label="Next">Next</button>`
-		} else {
-			doc = `<div data-job-id="2"></div><div data-job-id="3"></div>`
+		cards := []any{Object{"id": "1", "href": "/jobs/view/role-1?trk=x"}, Object{"href": "/jobs/view/1/"}}
+		if w.page != 1 {
+			cards = []any{Object{"id": "2"}, Object{"id": "3"}}
 		}
+		data["listing"] = Object{"cards": cards, "more": w.page == 1}
 	default:
 		return browserFrame{}, errProtocol
 	}
 	dispatch()
-	return browserFrame{Data: Object{"html": doc, "finalURL": raw}, Requests: 1, Actions: 1, Status: 200}, nil
+	return browserFrame{Data: data, Requests: 1, Actions: 1, Status: 200}, nil
 }
 
 func TestLinkedInCLI(t *testing.T) {
@@ -113,12 +107,12 @@ func TestLinkedInIdentity(t *testing.T) {
 	if !strings.Contains(raw, "keywords=R%26D") || !strings.Contains(raw, "f_E=2%2C4") || !strings.Contains(raw, "start=25") || !strings.Contains(raw, "sortBy=DD") || !strings.Contains(raw, "f_TPR=r604800") {
 		t.Fatal(raw)
 	}
-	for _, markup := range []string{`<li data-occludable-job-id="123"><a href="/jobs/view/1"></a></li>`, `<a href="https://evil.test/jobs/view/1/"></a>`, "<h1>Login</h1>"} {
-		if _, _, err := linkedInLinks(markup, raw, raw); err == nil {
-			t.Fatal("accepted invalid card", markup)
+	for _, card := range []Object{{"id": "123", "href": "/jobs/view/1"}, {"href": "https://evil.test/jobs/view/1/"}, {}} {
+		if _, _, err := linkedInLinks(Object{"cards": []any{card}, "more": false}, raw, raw); err == nil {
+			t.Fatal("accepted invalid card", card)
 		}
 	}
-	if _, _, err := linkedInLinks(`<li data-job-id="1"></li>`, l.listing("R&D", "Toronto", 0), raw); err == nil {
+	if _, _, err := linkedInLinks(Object{"cards": []any{Object{"id": "1"}}, "more": false}, l.listing("R&D", "Toronto", 0), raw); err == nil {
 		t.Fatal("accepted repeated page")
 	}
 	if _, err := linkedInDetails(linkedInSample, linkedInLink("2")); err == nil {

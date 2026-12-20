@@ -86,11 +86,38 @@ The process never submits applications.
   private resource policy allows LinkedIn and its CDN only.
 * `linkedin_links` and `linkedin_job` take the open `session` and a LinkedIn
   HTTPS `url` for the search or job view route. They scroll the list or
-  expand the description, then return `html` and `finalURL` as for render.
-  Output is restricted to the title and a bounded 3 MB job document.
+  expand the description. By default the reply includes `html` and `finalURL`.
+  With `extract: true`, Node returns `listing` or `detail` with `finalURL`
+  from the same sanitized, bounded 3 MB document.
   Go checks search parameters, offsets and numeric IDs, normalizes fields,
   applies the search limit, deduplicates and persists results.
 * Dispatch ordinals, terminal result, release, EOF and exit semantics are
   shared. Login has phase `authentication`. Go allows three page timeouts
   plus five seconds for login, one plus five seconds per page and five
   seconds for release. No LinkedIn operation has absence authority.
+
+## Review worker
+
+`node review/worker.mjs` uses the same version, identifiers, frame reader,
+result envelope and cancellation path as the browser worker. Each operation
+returns one result with zero requests, actions and status. Dispatch frames
+are invalid. Go allows 60 seconds per exchange, 16 MiB per request and
+20 MiB per response. Job batches contain at most 256 rows with a soft
+2 MiB target. Oversized evidence causes an error instead of truncation.
+
+| Operations | Exchange |
+| --- | --- |
+| `profile`, `preferences` | Validate the ordered YAML projection or evaluate candidate preferences |
+| `priority`, `select` | Group listing hints and select bounded inventory positions |
+| `filter`, `diagnostics` | Return one decision per job and combine summaries in registry order |
+| `score`, `order` | Return computed fields, then stable positions across batches |
+| `brands`, `coverage`, `ranked_csv` | Project mapped coverage, review reports and CSV records |
+| `local_open`, `local_exists`, `local_save`, `local_stats` | Use one SQLite connection for a local command and close it on EOF |
+| `sheet_jobs`, `publish`, `sheet_reply` | Accumulate dashboard jobs and advance publication after each acknowledgement |
+
+Review, SQLite and Sheets sessions use separate processes. None receive
+LinkedIn, Supabase or Google credentials. Sheets requests identify operations
+by name. Go supplies the fixed endpoint and authenticates each request.
+A protected managed tab returns `protected` before writes. An invalid frame,
+lost reply or missing decision aborts the affected operation. Review output
+cannot establish terminal evidence or authorize an absence.

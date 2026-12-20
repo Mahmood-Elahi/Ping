@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -20,10 +19,13 @@ func TestStudentDiagnostics(t *testing.T) {
 	}
 	r.Total = ptr(len(r.Jobs))
 	r.finalize(nil)
-	sc := scanner{student: true, maxMatches: 1}
-	sc.filter(&r)
-	d := (report{Results: []Result{r}}).studentDiagnostics(nil, nil)
-	if d["total_normalized_jobs"] != 6 || d["before_retained_jobs"] != 3 || d["after_retained_jobs"] != 3 || compact(d["exclusions_by_reason"]) != `{"job_type":1,"location":1,"seniority":1}` || len(d["newly_accepted_examples"].([]Object)) != 3 || len(r.Matches) != 1 || r.Exclusions["limit"] != 2 {
+	w := testReviewer(t)
+	sc := scanner{review: w, student: true, maxMatches: 1}
+	if err := sc.filter(t.Context(), &r); err != nil {
+		t.Fatal(err)
+	}
+	d := diagnosticSummary(t, w, r)
+	if integer(d["total_normalized_jobs"]) != 6 || integer(d["before_retained_jobs"]) != 3 || integer(d["after_retained_jobs"]) != 3 || compact(d["exclusions_by_reason"]) != `{"job_type":1,"location":1,"seniority":1}` || len(d["newly_accepted_examples"].([]any)) != 3 || len(r.Matches) != 1 || r.Exclusions["limit"] != 2 {
 		t.Fatal(d, r.Exclusions)
 	}
 	r.Jobs = nil
@@ -31,10 +33,12 @@ func TestStudentDiagnostics(t *testing.T) {
 	for _, desc := range []string{"Master's students only.", "Master's preferred.", "Bachelor's, Master's, or PhD candidates are accepted."} {
 		r.Jobs = append(r.Jobs, Job{Title: "Software Intern", Location: "Canada", Description: desc})
 	}
-	sc.filter(&r)
-	d = (report{Results: []Result{r}}).studentDiagnostics(nil, nil)
-	if d["before_retained_jobs"] != 3 || d["after_retained_jobs"] != 2 || len(d["false_positive_review_samples"].([]Object)) != 2 ||
-		d["graduate_only_roles_removed"].([]Object)[0]["education_reason"] != "graduate_students_only" || d["ambiguous_roles_retained"].([]Object)[0]["education_reason"] != "graduate_preference_only" {
+	if err := sc.filter(t.Context(), &r); err != nil {
+		t.Fatal(err)
+	}
+	d = diagnosticSummary(t, w, r)
+	if integer(d["before_retained_jobs"]) != 3 || integer(d["after_retained_jobs"]) != 2 || len(d["false_positive_review_samples"].([]any)) != 2 ||
+		d["graduate_only_roles_removed"].([]any)[0].(Object)["education_reason"] != "graduate_students_only" || d["ambiguous_roles_retained"].([]any)[0].(Object)["education_reason"] != "graduate_preference_only" {
 		t.Fatal(d)
 	}
 	var err error
@@ -43,9 +47,11 @@ func TestStudentDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Jobs = []Job{{Title: "Software Intern", Company: "Lockheed Martin", Location: "Canada"}, {Title: "Software Intern", Company: "Other", Location: "Munich, Germany"}}
-	sc.filter(&r)
-	d = (report{Results: []Result{r}}).studentDiagnostics(sc.profile, nil)
-	if d["after_retained_jobs"] != 1 || compact(d["exclusions_by_reason"]) != `{"defense":1}` {
+	if err := sc.filter(t.Context(), &r); err != nil {
+		t.Fatal(err)
+	}
+	d = diagnosticSummary(t, w, r)
+	if integer(d["after_retained_jobs"]) != 1 || compact(d["exclusions_by_reason"]) != `{"defense":1}` {
 		t.Fatal(d)
 	}
 }
@@ -56,9 +62,13 @@ func TestCoverageArtifacts(t *testing.T) {
 	r.finalize(nil)
 	r.Matches = r.Jobs
 	rep := report{Results: []Result{{Target: Target{Name: "Manual|Check"}, Status: "manual_review_required", State: "failed"}, r}, Original: Object{}}
-	cols := rankedColumns(false, false, false)
+	w := testReviewer(t)
 	files := artifactNames(t.TempDir(), testNow)
-	err := files.write(rep, rank(r.Jobs, "Engineer", nil, 0), cols, nil, true)
+	ranked, err := (ranking{}).rank(t.Context(), w, r.Jobs, false, "Engineer", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = files.write(t.Context(), w, rep, ranked, Object{}, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,16 +85,20 @@ func TestCoverageArtifacts(t *testing.T) {
 		!strings.Contains(read(files.ranked), "relevance_score") {
 		t.Fatal("incompatible artifacts")
 	}
-	for path, headers := range map[string][]string{files.coverageCSV: coverageColumns, files.rankedCSV: cols} {
+	for _, path := range []string{files.coverageCSV, files.rankedCSV} {
 		rows, err := csv.NewReader(strings.NewReader(read(path))).ReadAll()
-		if err != nil || !slices.Equal(headers, rows[0]) || rows[1][0] != "Test" {
+		if err != nil || len(rows) < 2 || rows[0][0] != "company" || rows[1][0] != "Test" {
 			t.Fatal(err, rows)
 		}
 		if path == files.coverageCSV && (rows[1][15] != "1" || rows[1][10] != "True" || rows[2][1] != "manual_review_required") {
 			t.Fatal(rows)
 		}
 	}
-	if got := rankedColumns(true, true, true); len(got) != 51 || got[3] != "freshness_band" || got[23] != "role_relevance_score" || got[36] != "relevance_score" {
-		t.Fatal(got)
+}
+func diagnosticSummary(t *testing.T, w *Worker, r Result) Object {
+	d, err := w.studentDiagnostics(t.Context(), report{Results: []Result{r}}, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return d
 }

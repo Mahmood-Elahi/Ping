@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -125,125 +126,115 @@ func (s *sheets) request(ctx context.Context, op, suffix string, input Object) (
 	}
 }
 
-func (s *sheets) prepare(ctx context.Context, values tabValues) (map[string]int, error) {
-	fields := "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),protectedRanges(protectedRangeId))"
-	m, err := s.request(ctx, "read sheet protections", "?fields="+url.QueryEscape(fields), nil)
-	if err != nil {
-		return nil, err
+func (s *sheets) roster(p publication) ([]Object, error) {
+	rows := make([]Object, len(p.Companies))
+	for i, m := range p.Companies {
+		name := field(m, "name", "company")
+		group := s.groups[industryKey(name)]
+		if group == "" {
+			return nil, fmt.Errorf("missing industry for %q", name)
+		}
+		rows[i] = maps.Clone(m)
+		rows[i]["industry"] = group
 	}
-	sheets := array(m["sheets"])
-	invalid := errors.New("invalid worksheet metadata")
-	if len(sheets) == 0 {
-		return nil, invalid
-	}
-	ids, seen := map[string]int{}, map[int]bool{}
-	var resize, add []Object
-	var missing []string
-	for _, item := range sheets {
-		meta := obj(item)
-		props := obj(meta["properties"])
-		title := field(props, "title")
-		id := integer(props["sheetId"])
-		if _, exists := ids[title]; exists || id < 0 || title == "" || seen[id] {
-			return nil, invalid
-		}
-		ids[title], seen[id] = id, true
-		if !contains(title, managedTabs...) {
-			continue
-		}
-		if ranges, ok := meta["protectedRanges"]; ok && (array(ranges) == nil || len(array(ranges)) != 0) {
-			return nil, fmt.Errorf("managed worksheet is protected: %s", title)
-		}
-		n, c := integer(at(props, "gridProperties.rowCount")), integer(at(props, "gridProperties.columnCount"))
-		if n < 1 || c < 1 {
-			return nil, invalid
-		}
-		grid := Object{}
-		if n < len(values[title]) {
-			grid["rowCount"] = len(values[title]) + 10
-		}
-		if c < len(values[title][0]) {
-			grid["columnCount"] = len(values[title][0])
-		}
-		if len(grid) > 0 {
-			resize = append(resize, gridUpdate(id, grid))
-		}
-	}
-	for _, title := range managedTabs {
-		if _, ok := ids[title]; !ok {
-			missing = append(missing, title)
-			grid := Object{"rowCount": max(100, len(values[title])+10), "columnCount": len(values[title][0])}
-			add = append(add, Object{"addSheet": Object{"properties": Object{"title": title, "gridProperties": grid}}})
-		}
-	}
-	if len(add) > 0 {
-		out, err := s.request(ctx, "add sheets", ":batchUpdate", Object{"requests": add})
-		if err != nil {
-			return nil, err
-		}
-		replies := array(out["replies"])
-		if len(replies) != len(missing) {
-			return nil, invalid
-		}
-		for i, title := range missing {
-			p := obj(at(replies[i], "addSheet.properties"))
-			id := integer(p["sheetId"])
-			if p["title"] != title || id < 0 || seen[id] {
-				return nil, invalid
-			}
-			ids[title], seen[id] = id, true
-		}
-	}
-	if len(resize) > 0 {
-		if _, err := s.request(ctx, "resize sheets", ":batchUpdate", Object{"requests": resize}); err != nil {
-			return nil, err
-		}
-	}
-	return ids, nil
-}
-
-func (s *sheets) write(ctx context.Context, title string, rows [][]any) error {
-	// Keep large job tabs below typical Sheets request size recommendations.
-	// Every retry addresses the same range. RAW preserves literal formula-like data.
-	for start := 0; start < len(rows); {
-		stop, size := start, 0
-		for stop < len(rows) && size < 1500000 {
-			size += len(compact(rows[stop])) + 1
-			stop++
-		}
-		area := fmt.Sprintf("'%s'!A%d", title, start+1)
-		data := Object{"valueInputOption": "RAW", "data": []Object{{"range": area, "values": rows[start:stop]}}}
-		if _, err := s.request(ctx, "write "+title, "/values:batchUpdate", data); err != nil {
-			return err
-		}
-		start = stop
-	}
-	return nil
+	return rows, nil
 }
 
 func (s *sheets) publish(ctx context.Context, data dashboardData, p publication, cfg Timing, now time.Time) (Object, error) {
-	values, err := p.tabs(data, s.groups, cfg, now, s.window)
+	roster, err := s.roster(p)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := s.prepare(ctx, values)
+	w := reviewer()
+	defer w.Close()
+	_, err = w.batches(ctx, "sheet_jobs", Object{}, len(data.Jobs), func(i int) any {
+		m := maps.Clone(data.Jobs[i])
+		maps.Copy(m, cfg.posting(m, now))
+		m["recently_discovered"] = discovered(m, now, s.window)
+		m["industry"] = s.groups[industryKey(field(m, "company"))]
+		if t := sheetTime(m["first_seen_at"]); !t.IsZero() {
+			m["first_seen_at"] = timestamp(t)
+			m["seen_micros"] = t.UnixMicro()
+		} else {
+			m["first_seen_at"] = ""
+		}
+		return m
+	}, func(_ int, v any) error {
+		if v != true {
+			return errProtocol
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	for _, title := range managedTabs {
-		if _, err = s.request(ctx, "clear "+title, "/values:batchClear", Object{"ranges": []string{"'" + title + "'"}}); err != nil {
+	latest := maps.Clone(data.Latest)
+	if latest == nil {
+		latest = Object{}
+	}
+	for _, k := range []string{"started_at", "completed_at"} {
+		latest[k] = sheetTimestamp(latest[k])
+	}
+	args := Object{"roster": roster, "statuses": p.Statuses, "coverage": p.Coverage, "latest": latest}
+	if p.Statuses == nil {
+		args["statuses"] = Object{}
+	}
+	if p.Coverage == nil {
+		args["coverage"] = Object{}
+	}
+	for op := "publish"; ; op = "sheet_reply" {
+		step, err := w.evaluate(ctx, op, args)
+		if err != nil {
 			return nil, err
 		}
-		if err = s.write(ctx, title, values[title]); err != nil {
+		done, ok := step["done"].(bool)
+		value := obj(step["value"])
+		if !ok || value == nil {
+			return nil, errProtocol
+		}
+		if done {
+			for _, k := range []string{"new_jobs", "active_jobs", "companies"} {
+				if integer(value[k]) < 0 {
+					return nil, errProtocol
+				}
+			}
+			return value, nil
+		}
+		args, err = s.executeSheetRequest(ctx, field(value, "op"), obj(value["input"]))
+		if err != nil {
 			return nil, err
 		}
 	}
-	if _, err = s.request(ctx, "format sheets", ":batchUpdate", Object{"requests": values.formatting(ids)}); err != nil {
-		return nil, err
+}
+
+// The worker never receives credentials, the destination or an arbitrary
+// request URL. Go binds operation names to a fixed Sheets API surface.
+func (s *sheets) executeSheetRequest(ctx context.Context, op string, input Object) (Object, error) {
+	const fields = "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),protectedRanges(protectedRangeId))"
+	if op == "read sheet protections" && input == nil {
+		return s.request(ctx, op, "?fields="+url.QueryEscape(fields), nil)
 	}
-	final := append(values[statusTab][:1:1], p.statusRows(data.Latest, true)...)
-	if err = s.write(ctx, statusTab, final); err != nil {
-		return nil, err
+	if input == nil {
+		return nil, errProtocol
 	}
-	return Object{"new_jobs": len(values[newJobs]) - 1, "active_jobs": len(values[activeJobs]) - 1, "companies": len(values[companiesTab]) - 1}, nil
+	if contains(op, "add sheets", "resize sheets", "format sheets") {
+		return s.request(ctx, op, ":batchUpdate", input)
+	}
+	verb, title, _ := strings.Cut(op, " ")
+	if !contains(title, managedTabs...) {
+		return nil, errProtocol
+	}
+	quoted := "'" + title + "'"
+	switch verb {
+	case "clear":
+		if len(array(input["ranges"])) == 1 && field(input, "ranges.0") == quoted {
+			return s.request(ctx, op, "/values:batchClear", input)
+		}
+	case "write":
+		row, ok := strings.CutPrefix(field(input, "data.0.range"), quoted+"!A")
+		if ok && re(`^[1-9][0-9]*$`).MatchString(row) && input["valueInputOption"] == "RAW" && len(array(input["data"])) == 1 {
+			return s.request(ctx, op, "/values:batchUpdate", input)
+		}
+	}
+	return nil, errProtocol
 }

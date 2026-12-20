@@ -42,8 +42,11 @@ See [Source Contracts](docs/SOURCE_CONTRACTS.md) before changing any source.
 ## Quick start
 
 Use Go 1.27.5 and Node.js 22.23.4 from the checkout root.
-Go owns collection, scoring, lifecycle, storage and publishing. A Node ES
-module runs Playwright over a [JSONL subprocess](docs/BROWSER_PROTOCOL.md).
+Go coordinates concurrent collection, HTTP, lifecycle and Supabase. Node.js
+ES modules handle Playwright, eligibility, ranking, local SQLite, reports and
+Sheets publication through [JSONL workers](docs/BROWSER_PROTOCOL.md).
+Keep the checkout available to the executable. Even offline profile
+validation uses Node.
 
 ```sh
 go mod download
@@ -61,7 +64,7 @@ and its OS libraries during setup. On Linux x86-64 or ARM64 run
 
 ```sh
 ./node_modules/.bin/playwright install --with-deps chromium
-bash scripts/verify.sh
+node scripts/verify.mjs
 ```
 
 The test launcher restricts sockets to local Unix IPC and fails if it

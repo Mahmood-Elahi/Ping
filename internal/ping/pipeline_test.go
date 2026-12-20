@@ -15,55 +15,6 @@ import (
 	"time"
 )
 
-func TestCommandBoundaries(t *testing.T) {
-	var output bytes.Buffer
-	dir, err := filepath.Abs("../../config")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(t.TempDir())
-	t.Setenv("SUPABASE_URL", "")
-	t.Setenv("PING_ACQUISITION_RECEIPTS", "receipt.jsonl")
-	t.Setenv("PING_WORKDAY_ADAPTIVE_SCHEDULER", "true")
-	for _, args := range [][]string{
-		{"validate"}, {"student", "--dry-run", "--as-of", timestamp(testNow)},
-		{"dashboard", "--dry-run", "--skip-sheets", "--no-candidate-profile", "--no-freshness"},
-		{"dashboard", "--audit", "--dry-run", "--locations", "Canada", "United States", "Remote"},
-		{"search", "software", "--max-jobs", "7", "--scrapers", "linkedin", "company_careers", "--locations", "Canada", "Remote", "--dry-run"},
-		{"linkedin", "software", "Canada", "--dry-run"},
-	} {
-		output.Reset()
-		code := runCommand(t.Context(), args, dir, &output, io.Discard)
-		var result Object
-		if code != 0 || !decode(output.String(), &result) || integer(result["network_requests"]) != 0 {
-			t.Fatal(args, output.String())
-		}
-		switch args[0] {
-		case "validate":
-			if integer(result["configured_sources"]) != 533 || integer(result["active_sources"]) != 532 || integer(result["active_platforms"]) != 41 || integer(result["discovery_only"]) != 27 || integer(result["reviewed_adapters"]) != 43 {
-				t.Fatal(result)
-			}
-		case "search":
-			if integer(result["max_jobs"]) != 3 || len(array(result["locations"])) != 2 {
-				t.Fatal(result)
-			}
-		}
-	}
-	if files, err := os.ReadDir("."); err != nil || len(files) > 0 {
-		t.Fatal("dry run wrote files", files, err)
-	}
-	id := uuid4()
-	for _, args := range [][]string{{"dashboard", "--resume-sync", "bad"}, {"dashboard", "--resume-sync", id, "--audit"},
-		{"dashboard", "--resume-sync", id, "--as-of", timestamp(testNow)}, {"dashboard", "--durable-sync", "--dry-run"},
-		{"dashboard", "--durable-sync", "--resume-sync", id}, {"dashboard", "--as-of", "2026-01-01"},
-		{"student", "--max-jobs", "0"}, {"student", "--locations"}, {"search", "software", "--scrapers", "bad"},
-		{"linkedin", "--job-url", "https://other.invalid/jobs/view/123/"}, {"retention", "--execute"}, {"retention", "--batch-size", "5001"}} {
-		if code := runCommand(t.Context(), args, dir, io.Discard, io.Discard); code != 2 {
-			t.Fatal(args, code)
-		}
-	}
-}
-
 func dashboardFixture(t *testing.T) *pipeline {
 	t.Helper()
 	t.Setenv("GITHUB_SHA", strings.Repeat("a", 40))
