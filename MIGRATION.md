@@ -12,7 +12,7 @@ workflow dispatch, remote write, canary, migration or source activation is part 
 - [x] Implement bounded transport, retries, health, central finalization and Workday scheduling.
 - [x] Implement and replay provider variants and browser protocols. Reconcile dispatch to registry.
 - [x] Verify persistence, resume, retention, Sheets and CLI with offline doubles.
-- [ ] Review deletion manifest and preserve evidence before removing superseded paths.
+- [x] Review deletion manifest and preserve evidence before removing superseded paths.
 - [ ] Update workflow and docs. Verify clean checkout, tests, race, lint, benchmark and tracked file audit.
 
 ## Decisions
@@ -298,3 +298,16 @@ mappings. A synthetic credential test passed, including failure on a missing
 mapping. A source health failure after a non-durable commit patches the
 existing scan without losing its counters. Confirmed with an HTTP double.
 The durable path keeps the sealed input and releases the lease on error.
+
+### Approved removal set
+
+DELETIONS.csv enumerates 281 interpreter sources including the historical
+test harness, four environment and packaging files, and two profiles moved
+byte for byte. The manifest matches the tracked removal set. Checks against
+python-final found no edits to the original sources, config, reports, SQL or
+tests. Keep public evidence, all 57 rollback records and the private evidence
+manifest. Historical one-off analysis and activation procedures remain
+available from the tag. Local cleanup covers only interpreter caches in
+src, scripts and tests, the repository pytest cache, and the temporary
+migration workspace. Untracked audit material and generated user outputs
+remain outside this work.
