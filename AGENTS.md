@@ -9,10 +9,8 @@ names, and the GitHub repository may still contain `role-radar` or `job-radar`.
 Before changing this repository:
 
 1. Run `git status --short` and preserve all unrelated or uncommitted work.
-2. Read `README.md` plus the relevant authoritative document:
-   - `docs/ARCHITECTURE.md`
-   - `docs/SOURCE_CONTRACTS.md`
-   - `docs/OPERATIONS.md`
+2. Read `README.md`, especially Architecture, Technical Highlights, Correctness
+   and Validation, and Running Ping.
 3. Treat `config/target_companies.yaml` as production. Candidate, canary,
    rollback, proposed, historical, and validated fixtures are not production
    inputs unless the loader explicitly says otherwise.
