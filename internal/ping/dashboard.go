@@ -170,7 +170,14 @@ func (p *pipeline) synchronize(ctx context.Context) (err error) {
 		return nil
 	})
 	if err != nil {
-		return failed("source_health_persistence", err)
+		// The source transactions and scan counters have already committed.
+		// Preserve the journal for durable recovery or mark the existing row.
+		if sealed != "" {
+			return err
+		}
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		return errors.Join(err, s.publicationStatus(finish, snap.Plan.ID, "health_failed", result.diagnostics, time.Since(p.started)))
 	}
 	if p.resume == "" {
 		p.cooldowns(health)

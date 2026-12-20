@@ -324,3 +324,15 @@ func TestAdministrativeRPCBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHealthFailureAfterCommit(t *testing.T) {
+	s := mockStore(t, func(r *http.Request, m Object) (int, any) {
+		if r.Method != "PATCH" || r.URL.Query().Get("id") != "eq.example" || m["jobs_inserted"] != nil || m["success"] != false || m["failure_stage"] != "source_health_persistence" || at(m, "diagnostics.scan_success") != true {
+			t.Fatal(m)
+		}
+		return 200, []Object{m}
+	})
+	if err := s.publicationStatus(t.Context(), "example", "health_failed", Object{}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+}

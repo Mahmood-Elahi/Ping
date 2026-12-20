@@ -282,3 +282,19 @@ passed for this boundary, forged reports, scanner redaction, Workday dispatch
 accounting on early failure, duplicate checkpoints and guarded retirement RPC
 arguments. Go staticcheck, ESLint and actionlint passed after correcting
 deprecations and lint findings. Workflows were only linted locally.
+
+### Last contract review before removal
+
+Found a gap in PCSx receipt and shared budget handling. Eightfold now records
+each traversal separately, expands only for a reachable total, observes the
+shared 1,000-page ceiling and tracks up to two physical attempts per page.
+The original three adapter examples passed. Six targeted cases passed for
+the historical terminal fixture, retry, replacement, repeated mutation,
+unreachable total and missing count. The legacy fixture predates expansion
+fields. The test checks the added projection separately.
+
+Restored the scheduled preflight guards for exactly 533 sources and five
+mappings. A synthetic credential test passed, including failure on a missing
+mapping. A source health failure after a non-durable commit patches the
+existing scan without losing its counters. Confirmed with an HTTP double.
+The durable path keeps the sealed input and releases the lease on error.

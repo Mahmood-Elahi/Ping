@@ -81,6 +81,9 @@ func (e *events) company(_ int, r Result) {
 	if !publicCompany(r.Target.Name) || !contains(r.State, "complete", "incomplete", "failed") {
 		return
 	}
+	if r.pcsx[0] != nil {
+		e.send("eightfold_terminal", r.eightfoldEvent())
+	}
 	if receipt := r.failureReceipt(); receipt != nil {
 		e.send("source_failure", Object{"name": r.Target.Name, "evidence": receipt})
 	}

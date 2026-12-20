@@ -15,14 +15,16 @@ import (
 )
 
 type event struct {
-	V                         int
-	Type, Name, Stage, Status string
-	Fetched                   int `json:"jobs_fetched"`
-	Retained                  int `json:"jobs_retained"`
-	Ranked                    int `json:"final_ranked_jobs"`
-	Authoritative             int `json:"authoritative_sources"`
-	Configured                int `json:"configured_sources"`
-	Evidence                  struct{ Adapter, Stage, Detail string }
+	V                                   int
+	Type, Name, Stage, Status, Coverage string
+	Restarted                           bool
+	Authority                           bool `json:"absence_authority"`
+	Fetched                             int  `json:"jobs_fetched"`
+	Retained                            int  `json:"jobs_retained"`
+	Ranked                              int  `json:"final_ranked_jobs"`
+	Authoritative                       int  `json:"authoritative_sources"`
+	Configured                          int  `json:"configured_sources"`
+	Evidence                            struct{ Adapter, Stage, Detail string }
 }
 
 func oneOf(s, options string) bool { return slices.Contains(strings.Fields(options), s) }
@@ -47,10 +49,13 @@ func render(in io.Reader, w io.Writer, companies map[string]string) error {
 			if oneOf(e.Stage, "configuration google_sheets_initialization supabase_initialization journal_check journal_freeze lifecycle_state_retrieval company_scanning job_ranking supabase_synchronization source_health_persistence dashboard_data_retrieval google_sheets_publication publication_status_persistence") && oneOf(e.Status, "started succeeded failed skipped") {
 				fmt.Fprintln(w, "Ping report: Stage", e.Stage, e.Status)
 			}
-		case "company", "source_failure":
+		case "company", "source_failure", "eightfold_terminal":
 			family, ok := companies[e.Name]
 			if !ok || strings.Contains(e.Name, "::") || strings.Contains(e.Name, "##[") || strings.ContainsAny(e.Name, "\r\n") {
 				continue
+			}
+			if e.Type == "eightfold_terminal" && family == "eightfold" && oneOf(e.Coverage, "complete incomplete failed") && (!e.Authority || e.Coverage == "complete") {
+				fmt.Fprintf(w, "Ping report: Eightfold terminal %q %s restarted=%t absence=%t\n", e.Name, e.Coverage, e.Restarted, e.Authority)
 			}
 			if e.Type == "company" && oneOf(e.Status, "complete incomplete failed") && e.Retained <= e.Fetched {
 				fmt.Fprintf(w, "Ping report: Company %q %s fetched=%d retained=%d\n", e.Name, e.Status, e.Fetched, e.Retained)
