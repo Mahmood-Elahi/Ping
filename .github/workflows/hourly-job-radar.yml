@@ -45,7 +45,7 @@ jobs:
 
       - name: Install locked dependencies
         run: |
-          go mod download all
+          go mod download
           go mod verify
           npm ci --ignore-scripts --no-audit --no-fund
 
