@@ -1,6 +1,6 @@
 # Ping migration
 
-Local branch `migration/go-js`. Resume from the first open box. No scan, deployment,
+Local branch `migration/go-js`. See the [final report](MIGRATION_REPORT.md). No scan, deployment,
 workflow dispatch, remote write, canary, migration or source activation is part of this work.
 
 ## Progress
@@ -13,7 +13,7 @@ workflow dispatch, remote write, canary, migration or source activation is part 
 - [x] Implement and replay provider variants and browser protocols. Reconcile dispatch to registry.
 - [x] Verify persistence, resume, retention, Sheets and CLI with offline doubles.
 - [x] Review deletion manifest and preserve evidence before removing superseded paths.
-- [ ] Update workflow and docs. Verify clean checkout, tests, race, lint, benchmark and tracked file audit.
+- [x] Update workflow and docs. Verify clean checkout, tests, race, lint, benchmark and tracked file audit.
 
 ## Decisions
 
@@ -28,12 +28,17 @@ x/text provides Unicode NFKC and case folding needed by persisted keys.
 ncruces/go-sqlite3 preserves the existing local jobs database through database/sql
 without requiring a system SQLite or C compiler for normal builds.
 
-## Open verification
+## Evidence limits
 
 Offline examples cannot establish current provider health, private history, live integration
 permissions, or performance under actual rate limits. Do not enable scheduled collection
 on the strength of these tests. Keep the tag and use the original checkout for historical
 validators and benchmark reproduction.
+
+## Chronological checkpoints
+
+Earlier open items below describe the state at each commit. The checklist
+and final report above reflect the completed offline campaign.
 
 ### Registry and authority checkpoint
 
@@ -335,3 +340,15 @@ module download alone omits the test dependency of yaml.v3. The installation
 instructions and test workflow now populate it with go mod tidy -diff.
 Verified both preparation and disconnected tidy with a local module proxy.
 The production build only needs go mod download.
+
+### Completion
+
+Code-only cloc totals fell from 107,942 to 28,164 including unchanged SQL.
+Single-core Go medians were 79.982 ms for the registry, 12.364 ms for HTML
+and 4.224 ms for metadata authority. Node's warm intercepted render and
+release median was 71.399 ms without a paired baseline. The final public
+suite includes 2,923 JSONL records. No private or live parity is inferred.
+All 287 manifest entries match the no-renames deletion diff. The local
+branch retains the baseline tag. The initial untracked audit directory is
+untouched. See MIGRATION_REPORT.md for commands, coverage, exclusions,
+measurement boundaries and the history.
