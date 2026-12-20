@@ -23,6 +23,7 @@ import (
 
 type adapter func(*scan) error
 type scan struct {
+	review    *Worker
 	boardHold *atomic.Bool
 	browser   browserTransport
 	*Result

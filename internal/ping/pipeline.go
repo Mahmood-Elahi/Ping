@@ -253,6 +253,9 @@ func (p *pipeline) saveLocal(ctx context.Context, jobs []Job) error {
 }
 
 func (p *pipeline) collect(ctx context.Context, prior State) (syncInput, error) {
+	w := reviewer()
+	defer w.Close()
+	p.scan.review = w
 	start := time.Now()
 	in := syncInput{started: p.scan.now}
 	if p.publisher != nil {
@@ -278,9 +281,10 @@ func (p *pipeline) collect(ctx context.Context, prior State) (syncInput, error) 
 	err = p.events.stage("job_ranking", func() error {
 		jobs := r.jobs(true)
 		if !p.scan.student {
-			in.ranked = rank(jobs, p.keywords, p.locations, 0)
+			var err error
+			in.ranked, err = (ranking{}).rank(ctx, w, jobs, false, p.keywords, p.locations)
 			artifactRows = in.ranked
-			return nil
+			return err
 		}
 		settings := ranking{Profile: p.scan.profile, Now: in.started, DiscoveryDays: in.window}
 		if p.timing != nil {
@@ -302,8 +306,12 @@ func (p *pipeline) collect(ctx context.Context, prior State) (syncInput, error) 
 				}
 			}
 		}
-		diagnostics = r.studentDiagnostics(p.scan.profile, life)
-		ranked, err := settings.students(jobs)
+		var err error
+		diagnostics, err = w.studentDiagnostics(ctx, r, life)
+		if err != nil {
+			return err
+		}
+		ranked, err := settings.rank(ctx, w, jobs, true, "", nil)
 		if err != nil {
 			return err
 		}
@@ -325,8 +333,8 @@ func (p *pipeline) collect(ctx context.Context, prior State) (syncInput, error) 
 	}
 	p.events.send("ranking_summary", Object{"final_ranked_jobs": len(in.ranked)})
 	paths := artifactNames(p.output, time.Now())
-	cols := rankedColumns(p.scan.student, p.scan.profile != nil, p.timing != nil)
-	if err := paths.write(r, artifactRows, cols, diagnostics, p.db == nil); err != nil {
+	cols := Object{"student": p.scan.student, "preferences": p.scan.profile != nil, "timing": p.timing != nil}
+	if err := paths.write(ctx, w, r, artifactRows, cols, diagnostics, p.db == nil); err != nil {
 		return in, err
 	}
 	in.coveragePath, in.rankedPath = paths.markdown, paths.ranked

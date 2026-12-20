@@ -3,7 +3,6 @@ package ping
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +21,7 @@ import (
 // frame is lost to a timeout or the subprocess crashes.
 type Worker struct {
 	linkedIn bool
+	review   bool
 	Script   string
 	mu       sync.Mutex
 	cmd      *exec.Cmd
@@ -53,7 +53,7 @@ type browserTransport interface {
 	call(context.Context, string, Object, func()) (browserFrame, error)
 }
 
-var errProtocol = errors.New("invalid browser protocol")
+var errProtocol = errors.New("invalid Node protocol")
 
 func (w *Worker) start() error {
 	if w.cmd != nil {
@@ -127,11 +127,15 @@ func (w *Worker) call(ctx context.Context, op string, args Object, dispatch func
 	}
 	id := nextID()
 	input := compact(Object{"v": 1, "op": op, "id": id, "args": args})
-	if len(input) > 1<<20 {
+	limit := 1 << 20
+	if w.review {
+		limit = 16 << 20
+	}
+	if len(input) > limit {
 		return empty, errLimit
 	}
 	if e := w.start(); e != nil {
-		return empty, fmt.Errorf("start browser worker: %w", e)
+		return empty, fmt.Errorf("start Node worker: %w", e)
 	}
 	proc := w.cmd.Process
 	done := make(chan struct{})
@@ -164,11 +168,14 @@ func (w *Worker) exchange(id, input string, dispatch func()) (browserFrame, erro
 	for w.out.Scan() {
 		b := w.out.Bytes()
 		var f browserFrame
-		if !utf8.Valid(b) || json.Unmarshal(b, &f) != nil || f.V != 1 || f.ID != id {
+		if !utf8.Valid(b) || !decode(string(b), &f) || f.V != 1 || f.ID != id {
 			return empty, errProtocol
 		}
 		switch f.Type {
 		case "dispatch":
+			if w.review {
+				return empty, errProtocol
+			}
 			if f.Ordinal != requests+1 || f.OK != nil {
 				return empty, errProtocol
 			}
@@ -177,7 +184,7 @@ func (w *Worker) exchange(id, input string, dispatch func()) (browserFrame, erro
 				dispatch()
 			}
 		case "result":
-			if f.OK == nil || f.Requests != requests || f.Actions < 0 || f.Status < 0 || f.Status > 599 {
+			if w.review && (f.Actions != 0 || f.Status != 0) || f.OK == nil || f.Requests != requests || f.Actions < 0 || f.Status < 0 || f.Status > 599 {
 				return empty, errProtocol
 			}
 			if *f.OK {
@@ -190,6 +197,11 @@ func (w *Worker) exchange(id, input string, dispatch func()) (browserFrame, erro
 				return empty, errProtocol
 			}
 			switch f.Error.Code {
+			case "protected":
+				if w.review {
+					return f, errors.New("managed worksheet is protected")
+				}
+				return f, errProtocol
 			case "identity":
 				return f, errIdentity
 			case "blocked":

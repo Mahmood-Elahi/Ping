@@ -17,56 +17,6 @@ import (
 	"golang.org/x/oauth2"
 )
 
-func TestSheetsGolden(t *testing.T) {
-	type sample struct {
-		Input  []any
-		Want   any
-		Origin string
-	}
-	for _, c := range examples[sample](t, "dashboard_job_row") {
-		assertJSON(t, c.Origin, jobRow(obj(c.Input[0])), c.Want)
-	}
-	for _, file := range []string{"company_rows", "system_status_rows"} {
-		for _, c := range examples[sample](t, file) {
-			p := publication{Statuses: map[string]string{}}
-			for name, s := range obj(c.Input[1]) {
-				p.Statuses[name] = str(s)
-			}
-			if file == "company_rows" {
-				for _, m := range array(c.Input[0]) {
-					p.Companies = append(p.Companies, obj(m))
-				}
-				assertJSON(t, c.Origin, p.companyRows(), c.Want)
-			} else {
-				p.Coverage = obj(c.Input[2])
-				assertJSON(t, c.Origin, p.statusRows(obj(c.Input[0]), false), c.Want)
-			}
-		}
-	}
-	for _, c := range examples[struct {
-		Inputs []struct {
-			Name    string
-			N, ID   int
-			Headers []string
-		}
-		Want   any
-		Origin string
-	}](t, "formatting") {
-		values, ids := tabValues{}, map[string]int{}
-		for i, w := range c.Inputs {
-			var headers []string
-			for _, col := range columns(w.Name) {
-				headers = append(headers, col.title)
-			}
-			if w.Name != managedTabs[i] || !slices.Equal(headers, w.Headers) {
-				t.Fatal(headers, w)
-			}
-			values[w.Name], ids[w.Name] = make([][]any, w.N), w.ID
-		}
-		assertJSON(t, c.Origin, values.formatting(ids), c.Want)
-	}
-}
-
 func TestSheetsRegistry(t *testing.T) {
 	groups, err := loadIndustries("../../config/company_industries.yaml")
 	if err != nil {
@@ -87,11 +37,13 @@ func TestSheetsRegistry(t *testing.T) {
 	for _, b := range brands {
 		p.Companies = append(p.Companies, Object{"name": b.Child})
 	}
-	if _, err = p.tabs(dashboardData{}, groups, testTiming(t), testNow, 7); err != nil {
+	api := sampleSheet(t, func(*http.Request, Object) (int, any) { t.Fatal("unexpected Sheets request"); return 0, nil })
+	api.groups = groups
+	if _, err = api.roster(p); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []string{"nonexistent", "  1Password   Inc.  ", ""} {
-		if _, err = p.tabs(dashboardData{Jobs: []Object{{"company": c}}}, groups, Timing{}, testNow, 7); err == nil {
+		if _, err = api.publish(t.Context(), dashboardData{Jobs: []Object{{"company": c}}}, p, Timing{}, testNow); err == nil {
 			t.Fatal("unmapped job", c)
 		}
 	}

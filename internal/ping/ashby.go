@@ -140,14 +140,26 @@ func ashby(s *scan) error {
 		jobs = append(jobs, j)
 	}
 	s.verified()
-	jobs = prioritize(jobs, t.MaxJobs)
+	if len(jobs) > t.MaxJobs || hosted && len(jobs) > 20 {
+		if err := s.priorities(jobs); err != nil {
+			return err
+		}
+	}
+	selected, selErr := s.selectJobs(jobs, t.MaxJobs, "")
+	if selErr != nil {
+		return selErr
+	}
 	enrich := map[string]bool{}
 	if hosted {
-		for _, j := range prioritize(jobs, 20) {
+		details, err := s.selectJobs(selected, 20, "")
+		if err != nil {
+			return err
+		}
+		for _, j := range details {
 			enrich[j.ID] = true
 		}
 	}
-	for _, j := range jobs {
+	for _, j := range selected {
 		if enrich[j.ID] {
 			r, e := s.detail(j.URL)
 			if e != nil {

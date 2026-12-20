@@ -40,16 +40,9 @@ func TestLocalJobs(t *testing.T) {
 	if _, err := db.save(ctx, Object{"title": "anonymous"}); err == nil {
 		t.Fatal("accepted unowned job")
 	}
-	var info, apply, description string
-	if err := db.QueryRow("select job_insights,apply_info from jobs where source_url=?", j.URL).Scan(&info, &apply); err != nil {
-		t.Fatal(err)
-	}
 	var insights Object
-	if !decode(info, &insights) || field(insights, "child_brands.0") != "Child" || field(insights, "company_careers_job_id") != j.ID || apply != compact(Object{"apply_url": j.URL}) {
-		t.Fatal(info, apply)
-	}
-	if err := db.QueryRow("select job_description from jobs where easy_apply").Scan(&description); err != nil || description != "task\ntask 2\nRequirements:\nskill" {
-		t.Fatal(err, description)
+	if !decode(field(j.localRow(testNow), "job_insights"), &insights) || field(insights, "child_brands.0") != "Child" || field(insights, "company_careers_job_id") != j.ID {
+		t.Fatal(insights)
 	}
 	stats, err := db.stats(ctx)
 	if err != nil || integer(stats["total_jobs"]) != 2 {

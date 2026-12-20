@@ -3,7 +3,10 @@
 Run commands from the checkout root. [Setup](../README.md#quick-start)
 installs the versions in `go.mod`, `.nvmrc` and `package-lock.json`.
 Go and Node are the application runtimes. Browser collection requires the
-matching Playwright browser and native OS libraries.
+matching Playwright browser and native OS libraries. Run the Go executable
+with `node` on PATH and the `browser/` and `review/` directories available.
+The pinned Node version may print an experimental warning for its built-in
+SQLite driver during local saves.
 
 ## Command safety
 
@@ -30,12 +33,14 @@ a successful process.
 
 ## Offline validation
 
-`bash scripts/verify.sh` requires Linux amd64 or arm64, seccomp, Bash,
+`node scripts/verify.mjs` requires Linux amd64 or arm64, seccomp,
 a race-capable Go toolchain with a C compiler, Git, Node and the cached
 dependencies and browser. It builds a launcher that denies non-Unix sockets
 and io_uring, then checks dependency consistency, formatting, vet, builds,
 tracked credential shapes, registry integrity, dry-run, JavaScript syntax,
-Go race tests and Node tests. It writes Go results to `build/go-test.jsonl`.
+Go race tests and Node tests. Results are in `build/go-test.jsonl` and
+`build/node-test.tap`. CLI tests build temporary Go executables. Each suite
+runs under the socket filter.
 The provider suite uses synthetic HTTP transports and intercepted browser
 routes. No credential, application database or provider access is needed.
 
@@ -91,8 +96,10 @@ secrets. A successful offline run cannot authorize a production launch.
 
 Regular stdout and stderr stay private. The worker process has no GitHub
 command file variables. `PING_PUBLIC_REPORT_PATH` points to a pre-created
-temporary JSONL file. A Go renderer checks company names against the roster
-and uses fixed labels and bounded counts in the log and step summary.
+temporary JSONL file. The Go `ci-report` command supplies the exact registry
+roster to `scripts/ci-report.mjs`, which checks names and uses fixed labels
+and bounded counts. The `scripts/dashboard-ci.mjs` workflow steps keep the
+raw logs private and send only this output to the log and step summary.
 Search for `Ping report: Source failure`. Unknown and unobserved details
 must remain unknown. A failed stage may leave an incomplete report.
 The final cleanup removes private logs, credentials and sidecars.

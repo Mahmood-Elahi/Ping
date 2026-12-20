@@ -2,7 +2,6 @@ package ping
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -53,9 +52,6 @@ func TestProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertObject(t, p.Name, got, examples[scoreCase](t, "profile")[0].Want)
-	if !p.international() || testProfiles(t)["local"].international() {
-		t.Error("relocation gate")
-	}
 	path := filepath.Join(t.TempDir(), "invalid.yaml")
 	data, err := os.ReadFile("../../config/candidate_profile.yaml")
 	if err != nil {
@@ -71,25 +67,10 @@ func TestProfile(t *testing.T) {
 		}
 	}
 }
-func TestStudentGates(t *testing.T) {
-	profiles := testProfiles(t)
-	for _, c := range examples[struct{ Title, Location, Origin, Want string }](t, "location") {
-		if got := (Job{Title: c.Title, Location: c.Location}).studentLocation(); got != c.Want {
-			t.Errorf("%s %q: %s want %s", c.Origin, c.Location, got, c.Want)
-		}
-	}
-	for i, c := range examples[struct {
-		Job                   Job
-		Origin, Profile, Want string
-	}](t, "exclusion") {
-		if got := c.Job.studentExclusion(profiles[c.Profile]); got != c.Want {
-			t.Errorf("%d %s %q: %s want %s", i, c.Origin, c.Job.Title, got, c.Want)
-		}
-	}
-}
-func TestPreferences(t *testing.T) {
-	profiles := testProfiles(t)
-	for i, c := range examples[scoreCase](t, "preference") {
-		assertObject(t, fmt.Sprint(i, " ", c.Origin), profiles[c.Profile].preferences(c.Job, c.Location), c.Want)
-	}
+func init() { reviewScript, _ = filepath.Abs("../../review/worker.mjs") }
+
+func testReviewer(t *testing.T) *Worker {
+	w := reviewer()
+	t.Cleanup(func() { w.Close() })
+	return w
 }

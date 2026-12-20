@@ -133,10 +133,22 @@ func greenhouse(s *scan) error {
 		j.Updated = field(a, "updated_at")
 		jobs = append(jobs, j)
 	}
-	selected := prioritizeBrands(jobs, t.MaxJobs, t.JobAttributionField)
+	if len(jobs) > min(t.MaxJobs, 20) || t.SelectiveDetailEnrichment {
+		if err := s.priorities(jobs); err != nil {
+			return err
+		}
+	}
+	selected, selErr := s.selectJobs(jobs, t.MaxJobs, t.JobAttributionField)
+	if selErr != nil {
+		return selErr
+	}
 	enrich := map[string]bool{}
-	for _, j := range prioritize(selected, 20) {
-		enrich[j.ID] = !t.SelectiveDetailEnrichment || j.studentSignals().rule != ""
+	details, selErr := s.selectJobs(selected, 20, "")
+	if selErr != nil {
+		return selErr
+	}
+	for _, j := range details {
+		enrich[j.ID] = !t.SelectiveDetailEnrichment || j.priority < 6
 	}
 	for _, j := range selected {
 		d := j.Raw

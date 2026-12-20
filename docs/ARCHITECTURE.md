@@ -18,8 +18,9 @@ cmd/ping → registry + profile + freshness configuration
 
 ## Primary components
 
-The executable calls one Go package in `internal/ping`. Go owns policy
-and storage. Node manages browser sessions and returns DOM snapshots.
+The Go executable coordinates the pipeline in `internal/ping`. It owns
+source authority, lifecycle and persistence to Supabase. Separate Node.js
+processes handle browser navigation, role review, SQLite and Sheets.
 See the [worker protocol](BROWSER_PROTOCOL.md) for framing and cancellation.
 
 | Files | Responsibility |
@@ -29,19 +30,39 @@ See the [worker protocol](BROWSER_PROTOCOL.md) for framing and cancellation.
 | scanner.go, http.go, cooldown.go, schedule.go | Concurrent work, request budgets, holds, retries and admission |
 | node.go, browser.go, linkedin.go, browser/*.mjs | Subprocess lifecycle, navigation, authentication and DOM extraction |
 | job.go, finalize.go, report.go | Normalization, inventory, authority and coverage |
-| student.go, education.go, profile.go, ranking.go | Eligibility, scoring and review order |
+| review.go, student.go, education.go, profile.go, ranking.go | Batching, HTML and RE2 evidence, date and identity joins, validation of returned positions |
+| review/{profile,eligibility,education,selection,preferences,ranking,rules}.mjs | Profile policy, student gates, detail priority, preference scoring and stable ordering |
 | ownership.go, lifecycle.go, freshness.go, retention.go | Persisted identity, state transitions and time policy |
-| artifacts.go, local.go | Local review files and SQLite |
+| artifacts.go, review/{brands,diagnostics,reports}.mjs | Atomic local files, parent coverage, student diagnostics, Markdown and CSV |
+| local.go, review/local.mjs | Local search and student results in the existing SQLite schema |
 | store*.go, payload.go, sync*.go, journal.go | PostgREST reads, chunking, per-scope commit and recovery |
-| sheets*.go | OAuth, ten managed views, formatting and publication status |
+| sheets*.go | OAuth, HTTP retries, approved Sheets operations, industry lookup and timestamps |
+| review/{views,sheets}.mjs | Ten managed views, protection checks, writes, formatting and publication status |
 | events.go, receipts.go, telemetry.go | Bounded public events and acquisition receipts |
+
+## Review and publication
+
+The review worker operates on ordered batches. Go decodes YAML and HTML
+entities and evaluates user-supplied regular expressions with RE2. JavaScript
+validates profile values and uses the matching evidence to decide eligibility,
+score preferences and explain each score. Go checks returned indices, applies
+exact deduplication and retention, and joins the original jobs to their
+lifecycle annotations. Diagnostics describe matches before output limits.
+Mapped brands appear in coverage and the dashboard roster only.
+
+Go sends dashboard rows to a fresh worker after reading Supabase. JavaScript
+projects the tabs and requests one Sheets operation at a time. Go owns the
+credentials and sends the next acknowledgement only after a successful HTTP
+response. The final status write follows formatting. A failed publication
+cannot mark a run published.
 
 ## Adapter boundary
 
 Each source owns a session and cookie jar. Six workers by default process
 HTTP sources. One serial consumer handles the browser. Go commits results
-in registry order and reports completions as they arrive. A worker failure
-is contained to its source. Context cancellation interrupts pacing and
+in registry order and reports completions as they arrive. A provider failure
+is contained to its source. Losing required review decisions stops the
+pipeline before synchronization. Context cancellation interrupts pacing and
 requests, and bounds subprocess shutdown.
 
 Adapters add normalized jobs, inventory identities, item failures and

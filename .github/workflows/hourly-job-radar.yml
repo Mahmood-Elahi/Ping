@@ -62,60 +62,22 @@ jobs:
         run: ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: Verify Chromium launches
-        run: |
-          build/offline node --input-type=module <<'JS'
-          import { chromium } from 'playwright'
-          const browser = await chromium.launch()
-          try {
-            const page = await browser.newPage()
-            await page.setContent('<title>Ping</title>')
-            if (await page.title() !== 'Ping') throw new Error('Chromium preflight failed')
-          } finally {
-            await browser.close()
-          }
-          JS
+        run: build/offline node scripts/dashboard-ci.mjs browser
 
       - name: Prepare production credentials
-        shell: bash
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-        run: |
-          set -euo pipefail
-
-          missing=0
-          [[ -n "${SUPABASE_URL:-}" ]] || missing=1
-          [[ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]] || missing=1
-          [[ -n "${GOOGLE_SERVICE_ACCOUNT_JSON:-}" ]] || missing=1
-          [[ -n "${GOOGLE_SHEET_ID:-}" ]] || missing=1
-
-          if (( missing )); then
-            printf '::error::Required production GitHub Secrets are missing.\n' >&2
-            exit 1
-          fi
-
-          credentials_path="${RUNNER_TEMP}/google-service-account.json"
-          umask 077
-          printf '%s' "${GOOGLE_SERVICE_ACCOUNT_JSON}" > "${credentials_path}"
-          if [[ ! -s "${credentials_path}" ]]; then
-            printf '::error::Failed to create the Google credentials file under RUNNER_TEMP.\n' >&2
-            exit 1
-          fi
-          printf 'GOOGLE_CREDENTIALS_PATH=%s\n' "${credentials_path}" >> "${GITHUB_ENV}"
+        run: node scripts/dashboard-ci.mjs prepare
 
       - name: Preflight production configuration
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-        run: |
-          umask 077
-          private="$RUNNER_TEMP/ping-private-ci"
-          mkdir -p "$private"
-          unset GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY
-          build/offline build/ping preflight > "$private/production-preflight.log" 2>&1
+        run: node scripts/dashboard-ci.mjs preflight
 
       - name: Update student dashboard
         env:
@@ -127,22 +89,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
-        shell: bash
-        run: |
-          opts=(--durable-sync)
-          if [[ -n "${PING_RESUME_SCAN_ID}" ]]; then
-            opts=(--resume-sync "${PING_RESUME_SCAN_ID}")
-          fi
-          umask 077
-          private="$RUNNER_TEMP/ping-private-ci"
-          report="$private/dashboard-update.report.jsonl"
-          : > "$report"
-          status=0
-          env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY \
-            PING_PUBLIC_REPORT_PATH="$report" build/ping dashboard "${opts[@]}" \
-            > "$private/dashboard-update.log" 2>&1 || status=$?
-          build/offline build/ci-report < "$report" | tee "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+        run: node scripts/dashboard-ci.mjs update
 
       - name: Retain sanitized acquisition receipts
         if: ${{ always() }}
@@ -155,12 +102,4 @@ jobs:
 
       - name: Remove temporary private files
         if: ${{ always() }}
-        shell: bash
-        run: |
-          rm -f "${RUNNER_TEMP}/ping-acquisition.jsonl"
-          rm -f "${RUNNER_TEMP}/google-service-account.json"
-          rm -f "${RUNNER_TEMP}/ping-private-ci/production-preflight.log"
-          rm -f "${RUNNER_TEMP}/ping-private-ci/dashboard-update.log"
-          rm -f "${RUNNER_TEMP}/ping-private-ci/production-preflight.report.jsonl"
-          rm -f "${RUNNER_TEMP}/ping-private-ci/dashboard-update.report.jsonl"
-          rmdir "${RUNNER_TEMP}/ping-private-ci" 2>/dev/null || true
+        run: node scripts/dashboard-ci.mjs cleanup
