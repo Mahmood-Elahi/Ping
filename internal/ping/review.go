@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-var reviewScript = "review/worker.mjs"
+var reviewScript = "internal/review/worker.mjs"
 
 func reviewer() *Worker { return &Worker{Script: reviewScript, review: true} }
 

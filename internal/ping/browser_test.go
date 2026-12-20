@@ -139,7 +139,7 @@ func TestWorkerRoundTrip(t *testing.T) {
 }
 
 func TestWorkerInvalidInput(t *testing.T) {
-	w := &Worker{Script: "../../browser/worker.mjs"}
+	w := &Worker{Script: "../browser/worker.mjs"}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	f, e := w.call(ctx, "render", Object{"session": "offline", "url": "file:///local"}, nil)

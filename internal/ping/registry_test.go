@@ -17,7 +17,7 @@ func TestRegistry(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	f, e := os.Open("testdata/registry.jsonl")
+	f, e := os.Open("../testdata/registry.jsonl")
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -67,7 +67,7 @@ func TestProfile(t *testing.T) {
 		}
 	}
 }
-func init() { reviewScript, _ = filepath.Abs("../../review/worker.mjs") }
+func init() { reviewScript, _ = filepath.Abs("../review/worker.mjs") }
 
 func testReviewer(t *testing.T) *Worker {
 	w := reviewer()

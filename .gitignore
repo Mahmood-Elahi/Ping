@@ -36,27 +36,11 @@ tasks/
 *.log
 archive/
 DEPLOYMENT.md
-assets/*
-!assets/
-!assets/roleradar-logo.svg
-!assets/roleradar-social-preview.svg
-!assets/roleradar-social-preview.png
 
 # Private candidate templates and binary office artifacts
 data/*.docx
 data/*CV*
 data/*CoverLetter*
-
-# Stale upstream/internal docs kept locally but not shipped
-docs/CHANGELOG.md
-docs/DATABASE_MIGRATION_COMPLETE.md
-docs/DATABASE_STORAGE_IMPLEMENTATION.md
-docs/DEVELOPMENT.md
-docs/INTEGRATION_COMPLETE.md
-docs/PIPELINE_CONSOLIDATION.md
-docs/STATUS_SUMMARY.md
-docs/TODO.md
-docs/WEBSOCKET_IMPROVEMENTS.md
 
 # Local builds and dependencies
 /node_modules/
