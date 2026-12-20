@@ -11,26 +11,43 @@ const validKey = (value) => typeof value === 'string' && /^[A-Za-z0-9_-]{1,96}$/
 function approved(raw, hosts) {
   try {
     const u = new URL(raw)
-    return u.protocol === 'https:' && !u.username && !u.password && !u.port &&
-      hosts.includes(u.hostname) && !/\/(login|signin|session|captcha|challenge)/i.test(u.pathname)
+    return (
+      u.protocol === 'https:' &&
+      !u.username &&
+      !u.password &&
+      !u.port &&
+      hosts.includes(u.hostname) &&
+      !/\/(login|signin|session|captcha|challenge)/i.test(u.pathname)
+    )
   } catch {
     return false
   }
 }
 
 function validateRender(a) {
-  if (!Array.isArray(a.hosts) || !a.hosts.length ||
-      a.hosts.some(h => typeof h !== 'string' || !/^[a-z0-9.-]+$/.test(h)) ||
-      !approved(a.url, a.hosts) || !integer(a.timeoutMs, 1, 30000) ||
-      !integer(a.maxBytes, 1, 3000000) || !integer(a.scrollSteps, 0, 3) ||
-      !integer(a.budget, 1, 2500) || typeof a.selector !== 'string' ||
-      !a.selector.trim() || a.selector.length > 2048) {
+  if (
+    !Array.isArray(a.hosts) ||
+    !a.hosts.length ||
+    a.hosts.some((h) => typeof h !== 'string' || !/^[a-z0-9.-]+$/.test(h)) ||
+    !approved(a.url, a.hosts) ||
+    !integer(a.timeoutMs, 1, 30000) ||
+    !integer(a.maxBytes, 1, 3000000) ||
+    !integer(a.scrollSteps, 0, 3) ||
+    !integer(a.budget, 1, 2500) ||
+    typeof a.selector !== 'string' ||
+    !a.selector.trim() ||
+    a.selector.length > 2048
+  ) {
     throw new CollectorError('invalid_request')
   }
 }
 
 /** The optional route function supplies deterministic, network-free responses in tests. */
-export function createCollector({ launch = () => chromium.launch({ headless: true }), route, credentials } = {}) {
+export function createCollector({
+  launch = () => chromium.launch({ headless: true }),
+  route,
+  credentials,
+} = {}) {
   let browser
   const contexts = new Map()
 
@@ -46,7 +63,7 @@ export function createCollector({ launch = () => chromium.launch({ headless: tru
     const context = await browser.newContext({ serviceWorkers: 'block' })
     const entry = { context, key, pages: 0, bytes: 0, dispatch: null }
     contexts.set(a.session, entry)
-    await context.route('**/*', async handler => {
+    await context.route('**/*', async (handler) => {
       const request = handler.request()
       const kind = request.resourceType()
       if (!entry.dispatch || ['font', 'media', 'image'].includes(kind)) return handler.abort()
@@ -112,8 +129,10 @@ export function createCollector({ launch = () => chromium.launch({ headless: tru
     } catch (e) {
       if (entry.rejected) throw new CollectorError('identity')
       if (e instanceof CollectorError) throw e
-      throw new CollectorError(e.name === 'TimeoutError' ? 'timeout' : 'browser',
-        accounting.phase === 'navigation')
+      throw new CollectorError(
+        e.name === 'TimeoutError' ? 'timeout' : 'browser',
+        accounting.phase === 'navigation',
+      )
     } finally {
       entry.dispatch = null
     }
@@ -123,8 +142,13 @@ export function createCollector({ launch = () => chromium.launch({ headless: tru
   async function run(request, emit) {
     const { id, op, args } = request
     const accounting = {
-      phase: 'input', actions: 0, requests: 0, status: 0,
-      dispatch() { emit({ v: 1, id, type: 'dispatch', ordinal: ++accounting.requests }) },
+      phase: 'input',
+      actions: 0,
+      requests: 0,
+      status: 0,
+      dispatch() {
+        emit({ v: 1, id, type: 'dispatch', ordinal: ++accounting.requests })
+      },
     }
     const reply = { v: 1, id, type: 'result' }
     try {
@@ -172,8 +196,11 @@ async function* frames(input) {
       parts.push(chunk.subarray(start, i))
       if (i < chunk.length) {
         let req
-        try { req = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts))) }
-        catch { throw new CollectorError('framing') }
+        try {
+          req = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(parts)))
+        } catch {
+          throw new CollectorError('framing')
+        }
         if (req?.v !== 1 || !validKey(req.id) || !validKey(req.op)) throw new CollectorError('framing')
         yield req
         parts = []
@@ -186,7 +213,7 @@ async function* frames(input) {
 }
 
 export async function serve(collector = createCollector()) {
-  const stop = code => {
+  const stop = (code) => {
     process.exitCode = code
     process.stdin.destroy()
     void collector.close().catch(() => {})
@@ -194,7 +221,7 @@ export async function serve(collector = createCollector()) {
   process.once('SIGINT', () => stop(130))
   process.once('SIGTERM', () => stop(143))
   try {
-    const emit = frame => process.stdout.write(JSON.stringify(frame) + '\n')
+    const emit = (frame) => process.stdout.write(JSON.stringify(frame) + '\n')
     for await (const request of frames(process.stdin)) {
       await collector.run(request, emit)
       if (process.exitCode) break

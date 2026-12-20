@@ -294,7 +294,7 @@ locations:
 						if ctx.Err() != nil {
 							return ctx.Err()
 						}
-						if errors.Is(err, blocked) || errors.Is(err, errProtocol) || errors.Is(err, errIdentity) {
+						if errors.Is(err, errBlocked) || errors.Is(err, errProtocol) || errors.Is(err, errIdentity) {
 							acquisition = err
 							break locations
 						}

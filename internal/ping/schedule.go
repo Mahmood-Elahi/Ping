@@ -135,7 +135,7 @@ func loadAdmission(path string) (*admissionProfile, error) {
 		return nil, err
 	}
 	if !approvedProfiles[digest(string(raw))] {
-		return nil, fmt.Errorf("Workday admission profile has no release approval")
+		return nil, fmt.Errorf("the Workday admission profile has no release approval")
 	}
 	var p admissionProfile
 	d := json.NewDecoder(bytes.NewReader(raw))

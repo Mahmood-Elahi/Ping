@@ -276,7 +276,7 @@ func embeddedData(s *scan) error {
 			}
 			doc := document(r.body)
 			if rejectedPage(doc) {
-				return blocked
+				return errBlocked
 			}
 			items, e = s.scriptItems(doc)
 			if e != nil {

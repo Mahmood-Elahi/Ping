@@ -40,7 +40,7 @@ func (t Target) checkDocument(final, body string) error {
 	}
 	text, title := visible(doc), text(doc, "title")
 	if matches(`access denied|request blocked|cloudflare challenge|verify you are human|consent required|session required|session expired|page not found|something went wrong|service unavailable`, text) || matches(`captcha|\b(sign in|log in|login)\b`, title) || len(text) < 5000 && matches("captcha", text) {
-		return blocked
+		return errBlocked
 	}
 	ids := selectAll(doc, listingSelector(t.BrowserIdentitySelector))
 	if len(ids) == 0 {

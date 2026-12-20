@@ -99,3 +99,32 @@ func TestWorkdayAdmissionAndBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestPostAccounting(t *testing.T) {
+	for _, status := range []int{429, 200, 0} {
+		target := workdayTarget(t)
+		target.MaxResponseBytes = 1
+		s := newScan(t.Context(), target, roundTrip(func(req *http.Request) (*http.Response, error) {
+			if status == 0 {
+				return nil, fmt.Errorf("private")
+			}
+			r := reply(req, status, "private")
+			r.Header.Set("Retry-After", "120")
+			return r, nil
+		}), nil)
+		s.clock = func() time.Time { return testNow }
+		var post Object
+		s.emit = func(kind string, m Object) {
+			if kind == "workday_post" {
+				post = m
+			}
+		}
+		s.collect(workday)
+		if s.Posts != 1 || s.PostResponses+s.PostErrors != 1 || post["sequence"] != 1 || s.Authoritative() || status == 429 && (post["retry_after"] != "parsed" || post["cooldown_until"] == nil) {
+			t.Fatal(post)
+		}
+		if f := s.failureReceipt(); f == nil || field(f, "http.stage") != "listing" || field(f, "adapter") != "workday" {
+			t.Fatal(f)
+		}
+	}
+}

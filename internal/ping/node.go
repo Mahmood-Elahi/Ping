@@ -193,7 +193,7 @@ func (w *Worker) exchange(id, input string, dispatch func()) (browserFrame, erro
 			case "identity":
 				return f, errIdentity
 			case "blocked":
-				return f, blocked
+				return f, errBlocked
 			case "limit":
 				return f, errLimit
 			case "invalid_request":

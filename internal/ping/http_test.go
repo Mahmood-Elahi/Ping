@@ -22,7 +22,7 @@ func TestTransport(t *testing.T) {
 		status, budget, count int
 		header                string
 		err                   error
-	}{{503, 2, 2, "", nil}, {503, 1, 1, "", errTransient}, {503, 2, 1, "5", errTransient}, {429, 2, 1, "", errTransient}, {302, 2, 1, "", errIdentity}, {404, 2, 1, "", stale}, {401, 2, 1, "", blocked}} {
+	}{{503, 2, 2, "", nil}, {503, 1, 1, "", errTransient}, {503, 2, 1, "5", errTransient}, {429, 2, 1, "", errTransient}, {302, 2, 1, "", errIdentity}, {404, 2, 1, "", errStale}, {401, 2, 1, "", errBlocked}} {
 		n := 0
 		s := newScan(t.Context(), Target{MaxResponseBytes: 2, ProtocolRequestBudget: c.budget}, roundTrip(func(r *http.Request) (*http.Response, error) {
 			n++

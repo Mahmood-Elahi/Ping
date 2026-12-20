@@ -6,7 +6,9 @@ import { createCollector } from './worker.mjs'
 
 const script = fileURLToPath(new URL('./worker.mjs', import.meta.url))
 const request = {
-  v: 1, id: '1', op: 'render',
+  v: 1,
+  id: '1',
+  op: 'render',
   args: {
     url: 'https://example.test/jobs',
     hosts: ['example.test'],
@@ -21,7 +23,7 @@ const request = {
 
 async function run(worker, args = {}, op = 'render') {
   const out = []
-  await worker.run({ ...request, op, args: { ...request.args, ...args } }, f => out.push(f))
+  await worker.run({ ...request, op, args: { ...request.args, ...args } }, (f) => out.push(f))
   const result = out.pop()
   assert.equal(result.type, 'result')
   assert.equal(result.requests, out.length)
@@ -32,11 +34,22 @@ async function run(worker, args = {}, op = 'render') {
 
 test('invalid addresses and bounds fail before launch', async () => {
   let launches = 0
-  const worker = createCollector({ launch: () => { launches++ } })
+  const worker = createCollector({
+    launch: () => {
+      launches++
+    },
+  })
   for (const args of [
-    { url: 'http://example.test' }, { url: 'https://other.test' }, { url: 'https://example.test/login' },
-    { url: 'https://user:pass@example.test' }, { selector: '' }, { timeoutMs: 30001 }, { scrollSteps: 4 },
-    { maxBytes: 3000001 }, { budget: 0 }, { session: '' },
+    { url: 'http://example.test' },
+    { url: 'https://other.test' },
+    { url: 'https://example.test/login' },
+    { url: 'https://user:pass@example.test' },
+    { selector: '' },
+    { timeoutMs: 30001 },
+    { scrollSteps: 4 },
+    { maxBytes: 3000001 },
+    { budget: 0 },
+    { session: '' },
   ]) {
     const reply = await run(worker, args)
     assert.equal(reply.error.code, 'invalid_request')
@@ -47,12 +60,18 @@ test('invalid addresses and bounds fail before launch', async () => {
 
 test('worker keeps protocol stdout clean and rejects damaged frames', () => {
   const input = JSON.stringify({ v: 1, op: 'unknown', id: 'unknown', args: { session: 'test' } })
-  const invoke = data => spawnSync(process.execPath, [script], { input: data, timeout: 8000, encoding: 'utf8' })
+  const invoke = (data) =>
+    spawnSync(process.execPath, [script], { input: data, timeout: 8000, encoding: 'utf8' })
   const ok = invoke(input + '\n' + input + '\n')
   assert.equal(ok.status, 0)
   assert.equal(ok.stderr, '')
   assert.equal(ok.stdout.trim().split('\n').length, 2)
-  assert.ok(ok.stdout.trim().split('\n').every(s => JSON.parse(s).error.code === 'invalid_request'))
+  assert.ok(
+    ok.stdout
+      .trim()
+      .split('\n')
+      .every((s) => JSON.parse(s).error.code === 'invalid_request'),
+  )
   for (const data of ['{}\n', 'broken\n', input, 'x'.repeat(1024 * 1024 + 1) + '\n']) {
     const child = invoke(data)
     assert.equal(child.status, 2)
@@ -61,10 +80,10 @@ test('worker keeps protocol stdout clean and rejects damaged frames', () => {
   }
 })
 
-test('context isolation, rendered DOM, blocked resources and action accounting', async t => {
+test('context isolation, rendered DOM, blocked resources and action accounting', async (t) => {
   const seen = []
   const worker = createCollector({
-    route: route => {
+    route: (route) => {
       const path = new URL(route.request().url()).pathname
       seen.push(path)
       return route.fulfill({
@@ -93,13 +112,15 @@ test('context isolation, rendered DOM, blocked resources and action accounting',
   assert.deepEqual(seen, ['/jobs', '/jobs', '/jobs'])
 })
 
-test('selector timeout, provider hold, navigation change, scroll and payload caps', async t => {
+test('selector timeout, provider hold, navigation change, scroll and payload caps', async (t) => {
   const worker = createCollector({
-    route: route => {
+    route: (route) => {
       const path = new URL(route.request().url()).pathname
       if (path === '/hold') return route.fulfill({ status: 429 })
-      const body = path === '/navigate' ? '<script>location.href="https://other.test/login"</script>' :
-        '<html><a class="job">Intern</a></html>'
+      const body =
+        path === '/navigate'
+          ? '<script>location.href="https://other.test/login"</script>'
+          : '<html><a class="job">Intern</a></html>'
       return route.fulfill({ contentType: 'text/html', body })
     },
   })

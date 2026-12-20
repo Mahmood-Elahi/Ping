@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -250,6 +249,6 @@ func TestSheetsAuth(t *testing.T) {
 		}
 	}
 	if count != 3 {
-		t.Fatal(fmt.Sprintf("expected token reuse, got %d calls", count))
+		t.Fatalf("expected token reuse, got %d calls", count)
 	}
 }

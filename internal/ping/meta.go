@@ -26,7 +26,7 @@ func meta(s *scan) error {
 			last = s.clock()
 			if e == nil && method == "POST" {
 				if matches(`access denied|captcha|challenge-platform|cloudflare challenge|request blocked|verify you are human`, r.body) {
-					return r, blocked
+					return r, errBlocked
 				}
 				if strings.TrimSpace(r.body) == "" || matches(`bad gateway|gateway timeout|proxy error|service unavailable|temporarily unavailable|upstream connect error|upstream request timeout`, r.body) {
 					e = errTransient

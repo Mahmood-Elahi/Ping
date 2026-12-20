@@ -262,3 +262,23 @@ credential boundaries, expanded DOM, URL checks, linked job data, partial
 failure, both CLI output labels, links-only mode and local deduplication.
 This adapter has synthetic HTML fixtures and tagged mock CLI expectations.
 The original repository had no replayable authenticated page recordings.
+
+### Workflow and offline boundary
+
+The production schedule, concurrency key, job name, inputs, secrets, checkout,
+cache, upload pins and receipt retention are preserved. Verified the two new
+setup action tags against upstream Git refs. Added a secret-free PR test job.
+The dashboard logs to a private file. A separate Go command revalidates the
+report against the production roster and emits fixed labels and counts.
+The public summary is intentionally smaller than the tagged diagnostic
+renderer. Failure events use nulls for unavailable observations. A Go scanner
+keeps the ten credential patterns, binary filter, size limit and history mode.
+One-off redaction stays at the baseline tag.
+
+golang.org/x/sys/unix supplies Linux syscall numbers, seccomp structures and
+prctl for the offline launcher. The filter denies Internet sockets and
+io_uring during tests, including browser subprocesses. Targeted race tests
+passed for this boundary, forged reports, scanner redaction, Workday dispatch
+accounting on early failure, duplicate checkpoints and guarded retirement RPC
+arguments. Go staticcheck, ESLint and actionlint passed after correcting
+deprecations and lint findings. Workflows were only linted locally.
