@@ -1,0 +1,42 @@
+name: Ping offline tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, migration/go-js]
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Scan the checked-out tree for credentials
+        run: go run ./cmd/check-secrets
+
+      - name: Install locked dependencies
+        run: |
+          go mod download
+          go mod tidy -diff
+          go mod verify
+          npm ci --ignore-scripts --no-audit --no-fund
+
+      - run: ./node_modules/.bin/playwright install --with-deps chromium
+      - run: node scripts/verify.mjs
