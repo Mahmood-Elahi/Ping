@@ -2,7 +2,7 @@
 
 Ping is the user-facing product name and uses the tagline **“New roles. Less
 noise.”** Keep stable technical identifiers unchanged unless a task explicitly
-authorizes a compatibility migration: Python/package/module names, database
+authorizes a compatibility migration: package/module names, database
 objects, environment variables, workflow identifiers, user agents, artifact
 names, and the GitHub repository may still contain `role-radar` or `job-radar`.
 

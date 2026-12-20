@@ -7,80 +7,48 @@ procedures live in [Operations](OPERATIONS.md).
 ## System flow
 
 ```text
-Search CLI / student scan / scheduled dashboard
-            |
-            v
-    JobSearchPipeline
-       /          \
-LinkedIn       CompanyCareersScanner
-Playwright        |
-             target registry
-                  |
-             adapter dispatch
-                  |
-       AdapterResult + SourceScanMetadata
-                  |
-          finalize_source_scan
-          /                  \
- normalized jobs       coverage/health
-          |                  |
- eligibility + relevance    |
- candidate preference       |
- lifecycle/freshness        |
-          \                  /
-       artifacts / staged Supabase sync
-                         |
-                  Google Sheets views
+cmd/ping → registry + profile + freshness configuration
+         → scanner → HTTP adapters or Playwright over JSONL
+                   → normalized jobs, inventory, failures and evidence
+         → finalizer → coverage and source health
+         → eligibility, preference, lifecycle and ranking
+         → review files and optional local SQLite
+         → sealed dashboard input → staged Supabase sync → managed Sheets
 ```
-
-The central design decision is that acquisition output and source authority are
-different things. An adapter reports what it observed. The central finalizer
-alone decides whether those observations prove a complete, healthy,
-identity-valid inventory that may authorize absence.
 
 ## Primary components
 
-| Path | Responsibility |
+The executable calls one Go package in `internal/ping`. Go owns policy
+and storage. Node manages browser sessions and returns DOM snapshots.
+See the [worker protocol](BROWSER_PROTOCOL.md) for framing and cancellation.
+
+| Files | Responsibility |
 |---|---|
-| `main.py` | LinkedIn and direct employer search CLI |
-| `src/utils/job_search_pipeline.py` | Shared student scan setup, search, artifacts and optional SQLite deduplication |
-| `scripts/update_student_dashboard.py` | Coordinates scanning, Supabase synchronization and publication |
-| `src/integrations/dashboard_sync_recovery.py` | Seals and validates snapshots and manages recovery leases for durable sync |
-| `src/scraper/search/linkedin_scraper/` | Playwright LinkedIn acquisition |
-| `src/scraper/company_careers/scanner.py` | Registry dispatch, finalization, filtering, ranking, and coverage |
-| `src/scraper/company_careers/adapters/` | Provider-specific enumeration and normalization |
-| `src/scraper/company_careers/models.py` | Targets, jobs, adapter results, scan metadata, and coverage records |
-| `src/scraper/company_careers/source_integrity.py` | Reviewed platform contracts and offline onboarding audit |
-| `src/scraper/company_careers/source_health.py` | Canonical scan/health and absence-authority decisions |
-| `src/scraper/company_careers/freshness.py` | Lifecycle reconciliation, date parsing, freshness, and urgency |
-| `src/scraper/company_careers/incremental.py` | Disabled-by-default incremental/checkpoint domain primitives |
-| `src/integrations/supabase_job_store.py` | Staged source-scope persistence and administrative retirement |
-| `src/integrations/google_sheets_publisher.py` | Managed dashboard projections |
-| `config/target_companies.yaml` | Normal production source registry |
+| commands.go, pipeline.go, dashboard.go | Flags, scan orchestration, staging and publication order |
+| target.go, registry.go, adapters.go | Reviewed fields, stable keys, overlays and provider dispatch |
+| scanner.go, http.go, cooldown.go, schedule.go | Concurrent work, request budgets, holds, retries and admission |
+| node.go, browser.go, linkedin.go, browser/*.mjs | Subprocess lifecycle, navigation, authentication and DOM extraction |
+| job.go, finalize.go, report.go | Normalization, inventory, authority and coverage |
+| student.go, education.go, profile.go, ranking.go | Eligibility, scoring and review order |
+| ownership.go, lifecycle.go, freshness.go, retention.go | Persisted identity, state transitions and time policy |
+| artifacts.go, local.go | Local review files and SQLite |
+| store*.go, payload.go, sync*.go, journal.go | PostgREST reads, chunking, per-scope commit and recovery |
+| sheets*.go | OAuth, ten managed views, formatting and publication status |
+| events.go, receipts.go, telemetry.go | Bounded public events and acquisition receipts |
 
 ## Adapter boundary
 
-Production dispatchers return `AdapterResult`:
+Each source owns a session and cookie jar. Six workers by default process
+HTTP sources. One serial consumer handles the browser. Go commits results
+in registry order and reports completions as they arrive. A worker failure
+is contained to its source. Context cancellation interrupts pacing and
+requests, and bounds subprocess shutdown.
 
-```text
-AdapterResult
-|-- jobs: normalized JobRecord values
-|-- inventory_items: stable provider-owned identities
-|-- scan: SourceScanMetadata observations
-|-- item_failures: unreadable or rejected item outcomes
-`-- capabilities_used: descriptive metadata only
-```
-
-`SourceScanMetadata` records counts, requests/pages, terminal observations,
-identity, redirects, pagination evidence, mutation, safety limits, inventory
-authority, and health diagnostics. These fields do not self-authorize. The
-finalizer converts them into canonical `complete`, `incomplete`, or `failed`
-state.
-
-The scanner requires an explicit result. Adapters using session metadata
-capture their observations at the adapter boundary. The scanner clears session
-aliases between sources. HTTP workers run concurrently while browser navigation
-stays on the thread that owns Playwright. Results retain registry order.
+Adapters add normalized jobs, inventory identities, item failures and
+observations to a scan. The finalizer checks identity and accounting before
+assigning state. `Result.Authoritative` rechecks the evidence when lifecycle
+and persistence consume it. A mutation restart discards the first inventory
+and retains consumed requests.
 
 ## Identity hierarchy
 
@@ -178,7 +146,7 @@ prunes jobs older than 60 days and confirmed closures in separate bounded
 batches. Staleness affects output eligibility. Maintenance keeps finalized sync
 history for seven days and protects application-linked records.
 
-For a clean database, `sql/supabase_schema.sql` is canonical. The ordered
+Follow the bootstrap instructions in `sql/supabase_schema.sql` and the staged sync migrations for a clean database. The ordered
 migration path is:
 
 1. `20260924_staged_source_sync.sql`
@@ -242,9 +210,8 @@ forward without adding a failure to the source streak.
 
 When adaptive scheduling is enabled, a reviewed telemetry profile sets the
 lane budget. Admission prioritizes verified warm boards and reserves capacity
-for recovery. Staging a board does not count as sending a request. A reviewed
-resumption trial can continue an interrupted traversal subject to identity,
-time, budget and throttle checks. All results still go through finalization.
+for recovery. Staging a board does not count as sending a request. This revision approves no adaptive profile
+or post-pause trial. Unapproved profiles fail before collection. All results still go through finalization.
 
 SuccessFactors selects the sealed table profile first, then checks reviewed
 recovery contracts. Other targets use baseline parsing. The three routes share
@@ -253,10 +220,10 @@ before dispatch.
 
 ## Incremental architecture
 
-The incremental module owns result authority, run modes, material fingerprints
-and bounded checkpoint validation. Production acquisition uses full crawls.
-The Greenhouse and SmartRecruiters policies explicitly disable incremental
-selection. Supabase persists accepted checkpoint state atomically.
+Production acquisition uses full crawls. No provider is enabled for
+incremental selection. The Go store validates bounded checkpoint data and
+passes a candidate to the unchanged SQL transaction only for a qualifying
+scope.
 
 If future evidence supports an incremental path, it must bind checkpoint state
 to source scope, provider identity, config fingerprint, and strategy version;
@@ -279,7 +246,7 @@ mapping is incomplete or ambiguous. `Applications` remains user-controlled.
 ## Extension points
 
 Adding a company on an existing reviewed platform is a registry/onboarding
-change. Adding a source type requires an adapter, a `PLATFORM_SOURCE_CONTRACTS`
+change. Adding a source type requires an adapter, a `contracts`
 entry, deterministic fixtures, scanner registration, and an isolated candidate
 before any production proposal. In either case, follow the complete onboarding,
 activation, and rollback gates in [Source Contracts](SOURCE_CONTRACTS.md).

@@ -41,69 +41,43 @@ See [Source Contracts](docs/SOURCE_CONTRACTS.md) before changing any source.
 
 ## Quick start
 
-Python 3.11 is the repository baseline.
+Use Go 1.27.5 and Node.js 22.23.4 from the checkout root.
+Go owns collection, scoring, lifecycle, storage and publishing. A Node ES
+module runs Playwright over a [JSONL subprocess](docs/BROWSER_PROTOCOL.md).
 
-```powershell
-git clone https://github.com/Mahmood-Elahi/Ping.git
-Set-Location Ping
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install uv
-uv sync --locked --dev
-python -m playwright install chromium
-Copy-Item .env.example .env
+```sh
+go mod download all
+npm ci --ignore-scripts --no-audit --no-fund
+go build -o build/ping ./cmd/ping
+build/ping validate
+build/ping dashboard --dry-run
+build/ping search "Software Engineer" --scrapers company_careers --dry-run
 ```
 
-On macOS or Linux, activate with `source .venv/bin/activate` and copy the
-environment template with `cp .env.example .env`.
+After dependency installation, these checks run offline without credentials.
+For browser collection or the full test suite, install the pinned browser
+and its OS libraries during setup. On Linux x86-64 or ARM64 run
 
-`pyproject.toml` is the dependency declaration and `uv.lock` is the
-cross-platform lock. `requirements.txt` is a generated, pinned runtime export
-used by the scheduled GitHub Actions workflow. See [Operations](docs/OPERATIONS.md)
-for the export command. Run `python -m pytest -q` for offline verification.
-
-Run a direct company-careers search:
-
-```powershell
-.\.venv\Scripts\python.exe main.py search "Software Engineer" `
-  --locations "Canada" "Remote" `
-  --scrapers company_careers `
-  --max-jobs 5
+```sh
+./node_modules/.bin/playwright install --with-deps chromium
+bash scripts/verify.sh
 ```
 
-Run both acquisition paths:
-
-```powershell
-.\.venv\Scripts\python.exe main.py search "Software Engineer" `
-  --locations "Canada" "Remote" `
-  --scrapers linkedin company_careers `
-  --max-jobs 5
-```
-
-These search commands contact external sites. For a no-network dashboard
-preflight, use:
-
-```powershell
-.\.venv\Scripts\python.exe scripts\update_student_dashboard.py --dry-run
-```
+The test launcher restricts sockets to local Unix IPC and fails if it
+cannot install the filter. The race detector requires a C toolchain.
+See [Operations](docs/OPERATIONS.md) for command effects and recovery.
 
 ## Configuration and credentials
 
-Copy `.env.example` to `.env` and set only the integrations you use. Important
-groups are:
+Export only the integration variables you need. [.env.example](.env.example)
+lists the names. The LinkedIn worker can also read a local `.env`.
+Keep the Supabase service role and Google credentials private.
 
-- LinkedIn: `LINKEDIN_USERNAME`, `LINKEDIN_PASSWORD`, or the documented cookie
-  and profile alternatives.
-- Supabase: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
-- Google Sheets: `GOOGLE_SHEET_ID`, `GOOGLE_CREDENTIALS_PATH`.
-
-Never commit credentials. The Supabase service-role key is backend-only.
-
-The active direct-source registry is `config/target_companies.yaml`. Candidate,
-canary, rollback, and historical validation registries are intentionally
-separate and are not normal production inputs. Student relevance, industry,
-freshness, and retention settings live under `config/` as named in
-[Operations](docs/OPERATIONS.md).
+The production input is [target_companies.yaml](config/target_companies.yaml)
+with reviewed reliability repairs. The 533 rows include 532 active sources,
+27 of them discovery-only, and one parked manual review. Candidate and
+rollback files stay outside normal dispatch. Use `build/ping validate` to
+inspect the registry without contacting employers.
 
 ## Outputs
 
@@ -129,7 +103,7 @@ six industry views. The manually maintained `Applications` tab is never
 managed by Ping.
 
 Apply `sql/supabase_schema.sql` for a clean database or the ordered migrations
-listed in [Architecture](docs/ARCHITECTURE.md). Verify with `--dry-run` before
+listed in [Architecture](docs/ARCHITECTURE.md) under separate authorization. Verify with `--dry-run` before
 any external operation. Normal updates can mutate Supabase and Sheets; see the
 operations safety table before running them.
 
@@ -141,6 +115,9 @@ operations safety table before running them.
   completeness, activation, rollback, and retirement rules.
 - [Operations](docs/OPERATIONS.md) — setup, configuration, commands, outputs,
   dashboard operation, and deterministic verification.
+
+The [migration report](MIGRATION_REPORT.md) records the baseline, parity
+samples, test environment and limits of the offline evidence.
 
 Codex sessions must also follow [AGENTS.md](AGENTS.md).
 
