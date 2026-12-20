@@ -154,53 +154,38 @@ func apple(s *scan) error {
 	})
 }
 
-func eightfold(s *scan) error {
-	t := s.Target
+func (t Target) eightfoldJob(m Object) (Job, error) {
 	h := host(t.EndpointURL)
-	if t.EndpointVariant != "pcsx" || !matches(`^[a-z0-9.-]+\.[a-z]{2,}$`, t.OrganizationID) || strings.TrimRight(t.CareersURL, "/") != "https://"+h+"/careers" || t.EndpointURL != "https://"+h+"/api/pcsx/search" {
-		return errIdentity
+	link := strings.Split(absolute(strings.TrimRight(t.CareersURL, "/")+"/", field(m, "positionUrl")), "#")[0]
+	pos := capture(`/careers/job/([0-9]+)/*$`, link)
+	if !allowed(link, h) || pos == "" || !strings.HasPrefix(link, "https://"+h+"/careers/job/") {
+		return Job{}, errIdentity
 	}
-	return s.counted(10, func(off int) ([]any, int, error) {
-		m, e := s.fetch(t.EndpointURL, Object{"domain": t.OrganizationID, "query": "", "location": "", "start": off})
-		if e != nil {
-			return nil, 0, e
+	id := first(field(m, "atsJobId", "displayJobId"), pos)
+	src := "eightfold:" + h
+	locs := labels(m["locations"], "")
+	if len(locs) == 0 {
+		locs = labels(m["standardizedLocations"], "")
+	}
+	var modes []string
+	for _, v := range unique(field(m, "workLocationOption"), field(m, "locationFlexibility")) {
+		if matches("remote|hybrid", v) {
+			modes = append(modes, cases.Title(language.English).String(strings.ToLower(strings.ReplaceAll(v, "_", " "))))
 		}
-		if integer(m["status"]) != 200 {
-			return nil, 0, errSchema
-		}
-		return array(at(m, "data.positions")), integer(at(m, "data.count")), nil
-	}, func(m Object) (Job, error) {
-		link := strings.Split(absolute(strings.TrimRight(t.CareersURL, "/")+"/", field(m, "positionUrl")), "#")[0]
-		pos := capture(`/careers/job/([0-9]+)/*$`, link)
-		if !allowed(link, h) || pos == "" || !strings.HasPrefix(link, "https://"+h+"/careers/job/") {
-			return Job{}, errIdentity
-		}
-		id := first(field(m, "atsJobId", "displayJobId"), pos)
-		src := "eightfold:" + h
-		locs := labels(m["locations"], "")
-		if len(locs) == 0 {
-			locs = labels(m["standardizedLocations"], "")
-		}
-		var modes []string
-		for _, v := range unique(field(m, "workLocationOption"), field(m, "locationFlexibility")) {
-			if matches("remote|hybrid", v) {
-				modes = append(modes, cases.Title(language.English).String(strings.ToLower(strings.ReplaceAll(v, "_", " "))))
-			}
-		}
-		location := strings.Join(locs, " | ")
-		mode := strings.Join(modes, " / ")
-		if mode != "" && !strings.Contains(fold(location), fold(mode)) {
-			location = strings.Join(unique(location, mode), " | ")
-		}
-		j := t.job(src, src+":"+id, clean(field(m, "name")), location, link)
-		j.Offices = locs
-		j.Departments = unique(field(m, "department"))
-		j.Description = htmlText(field(m, "jobDescription", "description", "job_description"))
-		j.Updated = dateOnly(field(m, "postedTs"))
-		if n := integer(m["postedTs"]); n >= 0 && n <= 253402300799 {
-			j.Updated = time.Unix(int64(n), 0).UTC().Format(time.DateOnly)
-		}
-		j.Raw = Object{"platform": "eightfold", "endpoint_variant": t.EndpointVariant, "organization_id": t.OrganizationID, "external_job_id": id, "position_id": pos, "position": m}
-		return j, nil
-	})
+	}
+	location := strings.Join(locs, " | ")
+	mode := strings.Join(modes, " / ")
+	if mode != "" && !strings.Contains(fold(location), fold(mode)) {
+		location = strings.Join(unique(location, mode), " | ")
+	}
+	j := t.job(src, src+":"+id, clean(field(m, "name")), location, link)
+	j.Offices = locs
+	j.Departments = unique(field(m, "department"))
+	j.Description = htmlText(field(m, "jobDescription", "description", "job_description"))
+	j.Updated = dateOnly(field(m, "postedTs"))
+	if n := integer(m["postedTs"]); n >= 0 && n <= 253402300799 {
+		j.Updated = time.Unix(int64(n), 0).UTC().Format(time.DateOnly)
+	}
+	j.Raw = Object{"platform": "eightfold", "endpoint_variant": t.EndpointVariant, "organization_id": t.OrganizationID, "external_job_id": id, "position_id": pos, "position": m}
+	return j, nil
 }

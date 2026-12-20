@@ -147,7 +147,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 		if s.boardHold != nil && s.boardHold.Load() {
 			return response{}, errPause
 		}
-		if s.Requests >= s.budget || listing && s.PagesRequested >= 1000 && !wd {
+		if s.Requests >= s.budget || listing && s.PagesRequested >= 1000 && !wd && s.Target.Family() != "eightfold" {
 			return response{}, errLimit
 		}
 		req, e := http.NewRequestWithContext(s.ctx, method, raw, bytes.NewReader(body))
@@ -183,7 +183,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			s.Posts++
 		}
 		s.Requests++
-		if listing {
+		if listing && (attempt == 0 || s.Target.Family() != "eightfold") {
 			s.PagesRequested++
 		}
 		s.emit("dispatch", Object{"channel": channel, "ordinal": s.Requests})
@@ -302,7 +302,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			}
 			continue
 		}
-		if s.Target.Family() == "sap_successfactors" && method == "GET" && r.status != 429 && r.header.Get("Retry-After") == "" {
+		if contains(s.Target.Family(), "sap_successfactors", "eightfold") && method == "GET" && r.status != 429 && r.header.Get("Retry-After") == "" {
 			if attempt > 0 {
 				return r, errTransient
 			}
@@ -311,6 +311,9 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 				return r, e
 			}
 			continue
+		}
+		if s.Target.Family() == "eightfold" {
+			return r, errTransient
 		}
 		if s.Target.Family() == "static_html" {
 			if attempt > 0 || r.status == 429 || s.Target.ListingURL == yycURL || s.retryAfter || s.Requests >= s.budget {

@@ -179,7 +179,10 @@ func (s *store) publicationStatus(ctx context.Context, id, status string, diagno
 	diag := maps.Clone(diagnostics)
 	diag["scan_success"], diag["publication_status"], diag["runtime_seconds"] = true, status, rounded(elapsed.Seconds(), 3)
 	values := Object{"completed_at": iso(s.clock()), "success": status != "failed", "diagnostics": diag, "failure_stage": nil, "error_message": nil}
-	if status == "failed" {
+	if status == "health_failed" {
+		diag["publication_status"] = "skipped"
+		values["success"], values["failure_stage"], values["error_message"] = false, "source_health_persistence", "Source health persistence failed"
+	} else if status == "failed" {
 		values["failure_stage"] = "google_sheets_publication"
 		values["error_message"] = "Dashboard publication failed"
 	}

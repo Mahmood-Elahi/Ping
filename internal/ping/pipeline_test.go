@@ -259,3 +259,26 @@ func TestPublicDiagnostics(t *testing.T) {
 		t.Fatal(err, b.String())
 	}
 }
+
+func TestProductionPreflight(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "account.json")
+	if err := os.WriteFile(file, []byte(`{"type":"service_account","client_email":"local@example.invalid","private_key":"synthetic"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOOGLE_CREDENTIALS_PATH", file)
+	t.Setenv("GOOGLE_SHEET_ID", "synthetic")
+	t.Setenv("SUPABASE_URL", "https://database.invalid")
+	t.Setenv("SUPABASE_SERVICE_ROLE_KEY", "test")
+	p := pipeline{options: options{mode: "preflight", dir: "../../config", scrapers: []string{"company_careers"}}, outputWriter: io.Discard}
+	if err := p.configure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.validate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p.scan.brands = p.scan.brands[:4]
+	if err := p.validate(t.Context()); err == nil {
+		t.Fatal("production preflight accepted missing mapping")
+	}
+}
