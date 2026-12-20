@@ -99,7 +99,7 @@ func (cfg scanner) run(ctx context.Context) (report, error) {
 			c.observe(i, r)
 		}
 	}
-	scanOne := func(i int) { finish(i, c.one(ctx, i, 0, nil)) }
+	scanOne := func(i int) { finish(i, c.one(ctx, i, nil)) }
 	workday := func() {
 		if c.adaptive != nil {
 			c.runAdaptive(ctx, order.workday, finish)
@@ -170,7 +170,7 @@ func skipped(t Target, reason string) Result {
 		Mode: "full_authoritative", Authority: "incomplete", Exclusions: map[string]int{}, ErrorType: reason, Hydrated: true, Evidence: Evidence{Stop: reason}}
 }
 
-func (c *collection) one(ctx context.Context, index, budget int, lane *admission) (out Result) {
+func (c *collection) one(ctx context.Context, index int, lane *admission) (out Result) {
 	t := c.targets[index]
 	if ctx.Err() != nil {
 		return skipped(t, "cancelled")
@@ -187,9 +187,7 @@ func (c *collection) one(ctx context.Context, index, budget int, lane *admission
 	if t.Family() == "greenhouse" {
 		s.boardHold = &c.boardHold
 	}
-	if budget > 0 {
-		s.budget = min(s.budget, budget)
-	}
+	s.lane = lane
 	s.emit = func(kind string, v Object) {
 		c.receipts.request(index, kind, v)
 		if lane != nil && kind == "workday_post" {
@@ -226,6 +224,19 @@ func (c *collection) one(ctx context.Context, index, budget int, lane *admission
 	}
 	c.receipts.event("invoke", index, Object{"metered": true})
 	s.collect(fn)
+	if lane != nil {
+		if !c.clock().Before(lane.deadline) {
+			s.laneStop = "workday_lane_deadline"
+		}
+		if s.laneStop != "" {
+			r := skipped(t, s.laneStop)
+			r.Invoked, r.Posts, r.Requests = s.Invoked, s.Posts, s.Requests
+			r.PagesRequested, r.PagesCompleted = s.PagesRequested, s.PagesCompleted
+			r.PostResponses, r.PostFailures, r.Post429, r.PostErrors = s.PostResponses, s.PostFailures, s.Post429, s.PostErrors
+			r.RetryAt = s.RetryAt
+			return r
+		}
+	}
 	if s.Stop == errPause.Error() || s.Stop == errHold.Error() {
 		s.Status, s.ErrorType = "cooldown_skipped", s.Stop
 		if s.Stop == errPause.Error() {
@@ -335,40 +346,30 @@ func (c *collection) runAdaptive(ctx context.Context, indices []int, finish func
 		x := queue[0]
 		queue = queue[1:]
 		t := c.targets[x.index]
-		pause, reason := lane.start(x, c.throttle, c.clock())
-		if c.states[x.key].active(c.now) {
-			reason = "cooldown_active"
-		}
+		pause, reason := lane.start(x, c.throttle, c.clock(), c.states[x.key].active(c.now))
 		if ctx.Err() != nil {
 			reason = "workday_lane_deadline"
-		}
-		if reason != "" && lane.reserved != nil && x.tier == "warm" && contains(reason, "workday_lane_recovery_reserve", "workday_lane_board_post_estimate", "workday_lane_board_time_estimate") {
-			later = append(later, x)
-			continue
 		}
 		if pause > 0 && reason == "" && c.wait(ctx, pause) != nil {
 			reason = "workday_lane_deadline"
 		}
 		var result Result
 		if reason == "" {
-			budget, reserve := lane.available(x)
-			sub, stop := context.WithTimeout(ctx, end.Sub(c.clock())-reserve)
-			result = c.one(sub, x.index, budget, &lane)
-			stop()
-			lane.posts += result.Posts
-			if x.tier != "warm" {
-				lane.probes += result.Posts
-			}
+			result = c.one(ctx, x.index, &lane)
 		} else {
 			result = skipped(t, reason)
 			if until := c.throttle.holds[x.host]; until.After(c.clock()) {
 				result.RetryAt = &until
 			}
 		}
+		if result.Posts == 0 && lane.reserved != nil && x.tier == "warm" &&
+			contains(result.Stop, "workday_lane_recovery_reserve", "workday_lane_board_post_estimate", "workday_lane_board_time_estimate") {
+			later = append(later, x)
+			continue
+		}
 		finish(x.index, result)
 		if lane.reserved != nil && lane.reserved.index == x.index {
 			lane.reserved = nil
-			lane.early = false
 			queue = slices.Concat(later, queue)
 			later = nil
 		}

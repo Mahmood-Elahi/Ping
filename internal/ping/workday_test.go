@@ -128,3 +128,84 @@ func TestPostAccounting(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkdayMeasuredCostAndReservation(t *testing.T) {
+	target := workdayTarget(t)
+	key := target.HealthKey()
+	a := admission{admissionProfile: admissionProfile{Costs: map[string]int{key: 1}, Floors: map[string]int{key: 8}, Unknown: 3, Posts: 10, Probes: 3, Latency: 1}, deadline: testNow.Add(time.Minute)}
+	cost := func() int { return a.candidates([]int{0}, []Target{target}, nil, testNow)[0].cost }
+	if cost() != 1 {
+		t.Fatal("measured cost overridden")
+	}
+	delete(a.Costs, key)
+	if cost() != 8 {
+		t.Fatal("historical floor ignored")
+	}
+	a.Floors[key] = 2
+	if cost() != 3 {
+		t.Fatal("fallback ignored")
+	}
+	warm := candidate{index: 0, key: "warm", host: "warm", tier: "warm", cost: 7}
+	probe := candidate{index: 1, key: "probe", host: "probe", tier: "recovery", cost: 1}
+	a.Costs = map[string]int{"warm": 7, "probe": 1}
+	th := newThrottle()
+	queue := a.reserve([]candidate{warm, probe}, th, testNow)
+	if queue[0] != warm || a.reserved == nil || *a.reserved != probe {
+		t.Fatal(queue)
+	}
+	if n, _ := a.available(probe); n != 3 {
+		t.Fatal(n)
+	}
+	th.signal(probe.host, 429, "600", testNow)
+	until := th.signal(probe.host, 503, "15", testNow)
+	if until == nil || !until.Equal(testNow.Add(10*time.Minute)) {
+		t.Fatal(until)
+	}
+	if _, reason := a.start(probe, th, testNow, false); reason != "workday_lane_host_cooldown" {
+		t.Fatal(reason)
+	}
+	if _, reason := a.start(probe, th, testNow, true); reason != "cooldown_active" {
+		t.Fatal(reason)
+	}
+}
+
+func TestWorkdayPhysicalLaneBudget(t *testing.T) {
+	for _, want := range []string{"workday_lane_post_budget", "workday_lane_probe_budget", "workday_lane_recovery_reserve", "workday_lane_deadline"} {
+		target := workdayTarget(t)
+		now := testNow
+		lane := admission{admissionProfile: admissionProfile{Latency: 1, Posts: 3, Probes: 2}, deadline: now.Add(time.Minute)}
+		lane.current = candidate{tier: "warm", cost: 1}
+		switch want {
+		case "workday_lane_post_budget":
+			lane.Posts = 2
+		case "workday_lane_probe_budget":
+			lane.current.tier = "recovery"
+		case "workday_lane_recovery_reserve":
+			lane.reserved = &candidate{cost: 1}
+		case "workday_lane_deadline":
+			lane.deadline = now.Add(2 * time.Second)
+		}
+		calls := 0
+		rt := roundTrip(func(req *http.Request) (*http.Response, error) {
+			calls++
+			var rows []Object
+			for i := range 20 {
+				rows = append(rows, Object{"title": "Engineer", "externalPath": fmt.Sprintf("/job/Canada/Engineer_R%d", 100000+calls*20+i)})
+			}
+			n := 2000
+			vals := []Object{{"id": "CA", "count": 1000}, {"id": "US", "count": 1000}}
+			if calls > 1 {
+				n = 1000
+				vals = vals[:1]
+			}
+			return reply(req, 200, compact(Object{"total": n, "jobPostings": rows, "facets": []Object{{"facetParameter": "country", "values": vals}}})), nil
+		})
+		c := collection{scanner: &scanner{targets: []Target{target}, transport: rt}, throttle: newThrottle()}
+		c.clock = func() time.Time { return now }
+		c.wait = func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }
+		s := c.one(t.Context(), 0, &lane)
+		if calls != 2 || s.Posts != calls || lane.posts != calls || s.Stop != want || s.PostResponses != calls || s.Status != "cooldown_skipped" || len(s.Inventory) != 0 || s.Authoritative() {
+			t.Fatal(want, calls, s.Stop, s.Health)
+		}
+	}
+}

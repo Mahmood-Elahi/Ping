@@ -70,16 +70,18 @@ function* prepare(tabs) {
   const seen = new Set()
   const resize = []
   function remember(title, id) {
-    if (!title || Object.hasOwn(ids, title) || !validID(id) || seen.has(id))
+    if (Object.hasOwn(ids, title) || !validID(id) || seen.has(id))
       throw new Error('invalid worksheet metadata')
     ids[title] = id
     seen.add(id)
   }
   for (const sheet of metadata.sheets) {
     const { sheetId, title, gridProperties } = sheet.properties
-    const name = title.trim()
-    remember(name, sheetId)
-    if (!managed.includes(name)) continue
+    if (typeof title !== 'string' || !title.trim()) throw new Error('invalid worksheet metadata')
+    const name = managed.find((tab) => tab.toLowerCase() === title.trim().toLowerCase())
+    if (name && name !== title) throw new Error('ambiguous worksheet metadata')
+    remember(title, sheetId)
+    if (!name) continue
     if (
       Object.hasOwn(sheet, 'protectedRanges') &&
       (!Array.isArray(sheet.protectedRanges) || sheet.protectedRanges.length)

@@ -30,7 +30,9 @@ func TestTransport(t *testing.T) {
 				return reply(r, 200, "{}"), nil
 			}
 			resp := reply(r, c.status, "")
-			resp.Header.Set("Retry-After", c.header)
+			if c.header != "" {
+				resp.Header.Set("Retry-After", c.header)
+			}
 			return resp, nil
 		}), nil)
 		s.wait = instant
@@ -104,5 +106,96 @@ func TestHealth(t *testing.T) {
 	h, _ = h.next(r, now)
 	if h.Success == nil || h.Streak != 0 || h.Until != nil {
 		t.Fatal(h)
+	}
+}
+
+func TestLeverDepartmentAuthority(t *testing.T) {
+	target := Target{Name: "Example", Platform: "lever", Slug: "example", DepartmentAllowlist: []string{"Corporate"}}
+	target.defaults(false)
+	posting := func(id, dept string) Object {
+		return Object{"id": id, "hostedUrl": "https://jobs.lever.co/example/" + id, "text": "Engineer", "categories": Object{"department": dept}}
+	}
+	good, other := posting("one", "Corporate"), posting("two", "Other")
+	for _, c := range []struct {
+		rows  []Object
+		valid bool
+		jobs  int
+	}{
+		{[]Object{good}, true, 1}, {[]Object{other}, false, 0}, {[]Object{good, other}, false, 1}, {[]Object{posting("three", "")}, false, 0},
+	} {
+		s := newScan(t.Context(), target, roundTrip(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Query().Get("department") != "Corporate" {
+				t.Fatal(req.URL)
+			}
+			return reply(req, 200, compact(c.rows)), nil
+		}), nil)
+		s.collect(lever)
+		if s.Authoritative() != c.valid || s.ScopeUnproven == c.valid || len(s.Jobs) != c.jobs {
+			t.Fatal(s.Health, s.ScopeUnproven, len(s.Jobs))
+		}
+	}
+	for _, link := range []string{"https://other.jobs.lever.co/example/one", "https://jobs.lever.co/example/one/other", "https://jobs.lever.co/example/one;other"} {
+		good["hostedUrl"] = link
+		s := newScan(t.Context(), target, roundTrip(func(req *http.Request) (*http.Response, error) { return reply(req, 200, compact([]Object{good})), nil }), nil)
+		s.collect(lever)
+		if s.Health != identityFailure || s.Authoritative() {
+			t.Fatal(link, s.Health)
+		}
+	}
+}
+
+func TestProviderHold(t *testing.T) {
+	for _, family := range []string{"greenhouse", "lever", "eightfold", "icims", "mcloud_cws", "sap_successfactors", "adp", "ashby"} {
+		for _, status := range []int{200, 302, 429, 503} {
+			target := Target{Platform: family, EndpointVariant: "posting_api_v1"}
+			target.defaults(false)
+			s := newScan(t.Context(), target, roundTrip(func(req *http.Request) (*http.Response, error) {
+				r := reply(req, status, "[]")
+				if status == 200 {
+					r.Header.Set("Retry-After", "60")
+				} else if status != 429 {
+					r.Header["retry-after"] = []string{""}
+				}
+				return r, nil
+			}), nil)
+			s.wait = instant
+			s.collect(func(s *scan) error {
+				if _, e := s.get("https://example.test", nil); e != errTransient {
+					t.Fatal(family, status, e)
+				}
+				if _, e := s.detail("https://example.test/detail"); e != errPause {
+					t.Fatal(family, status, e)
+				}
+				s.verified()
+				s.atomic()
+				return nil
+			})
+			if s.Authoritative() || s.Health != temporary || s.Requests != 1 || s.PagesCompleted != 0 {
+				t.Fatal(family, status, s.Health, s.Requests)
+			}
+		}
+	}
+}
+
+func TestMCloudResponseIdentity(t *testing.T) {
+	for _, mode := range []string{"filtered", "history", "redirect"} {
+		target := Target{Platform: "mcloud_cws"}
+		target.defaults(false)
+		s := newScan(t.Context(), target, roundTrip(func(req *http.Request) (*http.Response, error) {
+			r := reply(req, 200, "{}")
+			switch mode {
+			case "filtered":
+				req.URL.RawQuery += "&department=Sales"
+			case "history":
+				req.Response = &http.Response{StatusCode: 302}
+			case "redirect":
+				r.StatusCode = 302
+				r.Header.Set("Location", "/other")
+			}
+			return r, nil
+		}), nil)
+		if _, err := s.get("https://example.test/search", Object{"page": 1}); err != errIdentity || s.Requests != 1 {
+			t.Fatal(mode, err)
+		}
 	}
 }

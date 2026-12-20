@@ -158,12 +158,14 @@ func greenhouse(s *scan) error {
 				return errMutation
 			}
 			if e != nil {
-				if e == errLimit || e == errIdentity {
-					return e
-				}
-				s.Rejected++
-				if s.HTTPStatus == 429 || r.header.Get("Retry-After") != "" {
+				if s.providerHeld || e == errPause {
+					// Keep the verified board summaries but stop optional enrichment.
+					s.providerHeld = true
 					enrich = nil
+				} else if e == errLimit || e == errIdentity {
+					return e
+				} else {
+					s.Rejected++
 				}
 			} else {
 				if len(r.body) > 1000000 {
@@ -200,6 +202,9 @@ func greenhouse(s *scan) error {
 		}
 	}
 	s.Total = ptr(len(jobs))
+	if s.providerHeld {
+		return errTransient
+	}
 	if len(jobs) >= t.MaxJobs {
 		return errLimit
 	}

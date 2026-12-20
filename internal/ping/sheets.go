@@ -182,6 +182,7 @@ func (s *sheets) publish(ctx context.Context, data dashboardData, p publication,
 	if p.Coverage == nil {
 		args["coverage"] = Object{}
 	}
+	access := sheetAccess{}
 	for op := "publish"; ; op = "sheet_reply" {
 		step, err := w.evaluate(ctx, op, args)
 		if err != nil {
@@ -200,7 +201,7 @@ func (s *sheets) publish(ctx context.Context, data dashboardData, p publication,
 			}
 			return value, nil
 		}
-		args, err = s.executeSheetRequest(ctx, field(value, "op"), obj(value["input"]))
+		args, err = s.executeSheetRequest(ctx, access, field(value, "op"), obj(value["input"]))
 		if err != nil {
 			return nil, err
 		}
@@ -209,30 +210,73 @@ func (s *sheets) publish(ctx context.Context, data dashboardData, p publication,
 
 // The worker never receives credentials, the destination or an arbitrary
 // request URL. Go binds operation names to a fixed Sheets API surface.
-func (s *sheets) executeSheetRequest(ctx context.Context, op string, input Object) (Object, error) {
+func (s *sheets) executeSheetRequest(ctx context.Context, access sheetAccess, op string, input Object) (Object, error) {
 	const fields = "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),protectedRanges(protectedRangeId))"
-	if op == "read sheet protections" && input == nil {
-		return s.request(ctx, op, "?fields="+url.QueryEscape(fields), nil)
+	if op == "read sheet protections" && input == nil && len(access) == 0 {
+		meta, err := s.request(ctx, op, "?fields="+url.QueryEscape(fields), nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, sheet := range array(meta["sheets"]) {
+			props := obj(obj(sheet)["properties"])
+			title, _ := props["title"].(string)
+			if ranges, ok := obj(sheet)["protectedRanges"]; ok && contains(title, managedTabs...) && (array(ranges) == nil || len(array(ranges)) != 0) {
+				return nil, errors.New("managed worksheet is protected")
+			}
+			if !access.remember(props) {
+				return nil, errProtocol
+			}
+		}
+		if len(access) == 0 {
+			return nil, errProtocol
+		}
+		return meta, nil
 	}
-	if input == nil {
+	if input == nil || len(access) == 0 {
 		return nil, errProtocol
 	}
 	if contains(op, "add sheets", "resize sheets", "format sheets") {
-		return s.request(ctx, op, ":batchUpdate", input)
+		requests := array(input["requests"])
+		if len(input) != 1 || len(requests) == 0 || !access.allowedBatch(op, requests) {
+			return nil, errProtocol
+		}
+		result, err := s.request(ctx, op, ":batchUpdate", input)
+		if err != nil || op == "format sheets" {
+			return result, err
+		}
+		replies := array(result["replies"])
+		if op == "add sheets" && len(replies) != len(requests) {
+			return nil, errProtocol
+		}
+		for i, item := range requests {
+			if op == "add sheets" {
+				props := obj(at(replies[i], "addSheet.properties"))
+				if props["title"] != at(item, "addSheet.properties.title") || !access.remember(props) {
+					return nil, errProtocol
+				}
+			} else {
+				props := obj(at(item, "updateSheetProperties.properties"))
+				maps.Copy(obj(access[integer(props["sheetId"])]["gridProperties"]), obj(props["gridProperties"]))
+			}
+		}
+		return result, nil
 	}
 	verb, title, _ := strings.Cut(op, " ")
-	if !contains(title, managedTabs...) {
+	if !contains(title, managedTabs...) || !access.has(title) {
 		return nil, errProtocol
 	}
 	quoted := "'" + title + "'"
 	switch verb {
 	case "clear":
-		if len(array(input["ranges"])) == 1 && field(input, "ranges.0") == quoted {
+		if len(input) == 1 && len(array(input["ranges"])) == 1 && at(input, "ranges.0") == quoted {
 			return s.request(ctx, op, "/values:batchClear", input)
 		}
 	case "write":
-		row, ok := strings.CutPrefix(field(input, "data.0.range"), quoted+"!A")
-		if ok && re(`^[1-9][0-9]*$`).MatchString(row) && input["valueInputOption"] == "RAW" && len(array(input["data"])) == 1 {
+		data := obj(at(input, "data.0"))
+		area, _ := data["range"].(string)
+		row, ok := strings.CutPrefix(area, quoted+"!A")
+		if ok && len(input) == 2 && len(data) == 2 && array(data["values"]) != nil &&
+			re(`^[1-9][0-9]*$`).MatchString(row) && input["valueInputOption"] == "RAW" && len(array(input["data"])) == 1 {
 			return s.request(ctx, op, "/values:batchUpdate", input)
 		}
 	}

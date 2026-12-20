@@ -27,15 +27,17 @@ type scan struct {
 	boardHold *atomic.Bool
 	browser   browserTransport
 	*Result
-	ctx        context.Context
-	client     *http.Client
-	clock      func() time.Time
-	wait       func(context.Context, time.Duration) error
-	throttle   *throttle
-	budget     int
-	retried    bool
-	retryAfter bool
-	emit       func(string, Object)
+	ctx          context.Context
+	client       *http.Client
+	clock        func() time.Time
+	wait         func(context.Context, time.Duration) error
+	throttle     *throttle
+	lane         *admission
+	laneStop     string
+	budget       int
+	retried      bool
+	providerHeld bool
+	emit         func(string, Object)
 }
 
 func delay(ctx context.Context, d time.Duration) error {
@@ -120,6 +122,12 @@ var errBlocked = errors.New("authentication_or_block")
 var errStale = errors.New("source_stale")
 var wdListing = regexp.MustCompile(`^https://[a-z0-9-]+\.wd[0-9]+\.myworkdayjobs\.com/wday/cxs/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/jobs$`)
 
+// Check both sides of the pacing wait. A reservation can expire during it.
+func (s *scan) laneBlocked() bool {
+	s.laneStop = s.lane.budgetReason(s.clock())
+	return s.laneStop != ""
+}
+
 func (s *scan) request(method, raw string, data any, headers map[string]string, listing bool) (response, error) {
 	if !HTTPS(raw) {
 		return response{}, errIdentity
@@ -145,7 +153,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 		if s.ctx.Err() != nil {
 			return response{}, s.ctx.Err()
 		}
-		if s.boardHold != nil && s.boardHold.Load() {
+		if s.providerHeld || s.boardHold != nil && s.boardHold.Load() {
 			return response{}, errPause
 		}
 		if s.Requests >= s.budget || listing && s.PagesRequested >= 1000 && !wd && s.Target.Family() != "eightfold" {
@@ -175,12 +183,24 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			if s.HTTPStatus == 429 {
 				return response{}, errHold
 			}
+			if s.lane != nil && s.laneBlocked() {
+				return response{}, errLimit
+			}
 			until, e := s.throttle.admit(s.ctx, host(raw), s.clock, s.wait)
+			if s.lane != nil && s.laneBlocked() {
+				return response{}, errLimit
+			}
 			if e != nil {
 				s.RetryAt = until
 				return response{}, e
 			}
 			channel = "listing"
+			if s.lane != nil {
+				s.lane.posts++
+				if s.lane.current.tier != "warm" {
+					s.lane.probes++
+				}
+			}
 			s.Posts++
 		}
 		s.Requests++
@@ -202,6 +222,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 		}
 		res, e := s.client.Do(req)
 		r := response{url: raw}
+		retryAfter := false
 		s.HTTPStatus = 0
 		if wd && e != nil {
 			s.finishPost(post, start, r, e)
@@ -209,11 +230,17 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 		if e == nil {
 			r.status = res.StatusCode
 			r.header = res.Header
-			s.retryAfter = r.header.Get("Retry-After") != ""
+			retryAfter = len(r.header.Values("Retry-After")) > 0 || len(r.header["retry-after"]) > 0
 			s.HTTPStatus = r.status
-			s.emit("response", Object{"status": r.status, "host_sha256": digest(host(raw)), "retry_after": r.header.Get("Retry-After") != ""})
-			if s.boardHold != nil && (r.status == 429 || len(r.header.Values("Retry-After")) > 0) {
-				s.boardHold.Store(true)
+			s.emit("response", Object{"status": r.status, "host_sha256": digest(host(raw)), "retry_after": retryAfter})
+			family := s.Target.Family()
+			holdOnPressure := contains(family, "greenhouse", "lever", "eightfold", "icims", "mcloud_cws", "sap_successfactors", "adp") ||
+				family == "ashby" && s.Target.EndpointVariant == "posting_api_v1"
+			if holdOnPressure && (r.status == 429 || retryAfter) {
+				s.providerHeld = true
+				if s.boardHold != nil {
+					s.boardHold.Store(true)
+				}
 				res.Body.Close()
 				return r, errTransient
 			}
@@ -233,7 +260,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 					continue
 				}
 			}
-			if res.Request == nil || res.Request.URL.String() != raw || r.status >= 300 && r.status < 400 {
+			if res.Request == nil || res.Request.URL.String() != raw || family == "mcloud_cws" && res.Request.Response != nil || r.status >= 300 && r.status < 400 {
 				res.Body.Close()
 				s.Approved = ptr(false)
 				return r, errIdentity
@@ -303,7 +330,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			}
 			continue
 		}
-		if contains(s.Target.Family(), "sap_successfactors", "eightfold") && method == "GET" && r.status != 429 && r.header.Get("Retry-After") == "" {
+		if contains(s.Target.Family(), "sap_successfactors", "eightfold") && method == "GET" {
 			if attempt > 0 {
 				return r, errTransient
 			}
@@ -317,7 +344,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			return r, errTransient
 		}
 		if s.Target.Family() == "static_html" {
-			if attempt > 0 || r.status == 429 || s.Target.ListingURL == yycURL || s.retryAfter || s.Requests >= s.budget {
+			if attempt > 0 || r.status == 429 || s.Target.ListingURL == yycURL || retryAfter || s.Requests >= s.budget {
 				return r, errTransient
 			}
 			attempt++
@@ -326,7 +353,7 @@ func (s *scan) request(method, raw string, data any, headers map[string]string, 
 			}
 			continue
 		}
-		if method != "GET" || s.Target.Family() == "meta" || s.retried || r.status == 429 || r.header.Get("Retry-After") != "" || s.Requests >= s.budget {
+		if method != "GET" || s.Target.Family() == "meta" || s.retried || r.status == 429 || retryAfter || s.Requests >= s.budget {
 			return r, errTransient
 		}
 		s.retried = true
@@ -340,6 +367,9 @@ func (s *scan) run(fn adapter, restart, partial bool) {
 	s.Invoked = true
 	for {
 		err := fn(s)
+		if s.providerHeld && (err == nil || err == errMutation) {
+			err = errTransient
+		}
 		if err == errMutation && restart && s.Restarts == 0 {
 			s.Restarts++
 			s.Jobs = nil
@@ -348,12 +378,14 @@ func (s *scan) run(fn adapter, restart, partial bool) {
 			s.Evidence = Evidence{PagesRequested: s.PagesRequested, PagesCompleted: s.PagesCompleted}
 			continue
 		}
-		if err == errTransient && partial && len(s.Jobs) > 0 && s.validated() {
-			s.Stop = "request_failure"
+		if err == errTransient && (partial || s.providerHeld) && len(s.Jobs) > 0 && s.validated() {
 			s.ErrorType = "request_error"
 			s.finalize(errUnproven)
 			s.Health = temporary
 			s.Stop = "request_failure"
+			if s.providerHeld {
+				s.Stop, s.ErrorType = "rate_limited", "rate_limited"
+			}
 		} else {
 			s.finalize(err)
 		}

@@ -292,11 +292,12 @@ func (r *Result) finalize(err error) {
 	r.Hydrated = r.Unreadable+r.RejectedItems == 0
 	code := r.check(len(r.Inventory), len(r.Jobs), r.Unreadable, r.RejectedItems)
 	if err != nil {
+		prior := code
 		code = err.Error()
 		switch err {
 		case errLimit:
-			if codeBefore := r.check(len(r.Inventory), len(r.Jobs), r.Unreadable, r.RejectedItems); codeBefore == totalMissing {
-				code = codeBefore
+			if prior == totalMissing {
+				code = prior
 			}
 			r.Limited = true
 		case errMutation:

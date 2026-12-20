@@ -1,9 +1,6 @@
 name: Hourly Job Radar
 
 on:
-  schedule:
-    # GitHub Actions cron schedules use UTC.
-    - cron: "17 */6 * * *"
   workflow_dispatch:
     inputs:
       resume_scan_id:
